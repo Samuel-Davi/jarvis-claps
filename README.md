@@ -1,0 +1,81 @@
+# jarvis-claps
+
+Ativador por **duas palmas** para o OpenJarvis rodando localmente.
+
+Bata duas palmas → ouve um bipe → fale → a fala é transcrita pelo servidor do
+OpenJarvis e a resposta do modelo aparece no terminal.
+
+## Como funciona
+
+- O áudio vem do `pw-record` (PipeWire) como PCM cru por um pipe. Enquanto
+  espera as palmas, o script **só mede o volume**: nada é gravado nem salvo em disco.
+- Depois da ativação, a fala é gravada **na memória** até ~1,5 s de silêncio
+  (com limite máximo de tempo) e enviada para:
+  - `POST http://127.0.0.1:8000/v1/speech/transcribe` (campo `file` + `language`)
+  - `POST http://127.0.0.1:8000/v1/chat/completions`
+- O host é fixo em `127.0.0.1` no código. Proxies do ambiente são ignorados.
+- Não inicia sozinho: nada é instalado na inicialização do sistema.
+
+## Requisitos
+
+- PipeWire com `pw-record` e `pw-play` (padrão no Ubuntu).
+- Servidor do OpenJarvis rodando, com STT disponível:
+  `jarvis gui` (sobe API + interface) ou `jarvis start` (só a API).
+- `uv` (já instalado pelo OpenJarvis) para criar o venv.
+
+## Instalação (venv próprio, separado do OpenJarvis)
+
+```bash
+cd ~/Desktop/myarchives/studies/github/jarvis-claps
+uv venv --python 3.13 .venv
+uv pip install --python .venv/bin/python -r requirements.txt
+```
+
+Única dependência: `numpy`.
+
+## Uso
+
+```bash
+# 1) Verificar a API (não usa o microfone)
+.venv/bin/python claps.py --testar-servidor
+
+# 2) Calibrar: mede ruído ambiente, 3 palmas e uma frase; mostra sugestões
+.venv/bin/python claps.py --calibrar
+.venv/bin/python claps.py --calibrar --salvar   # grava limiar e silencio_rms no config.toml
+
+# 3) Escutar
+.venv/bin/python claps.py
+.venv/bin/python claps.py -v    # com medidor de volume, útil para ajustar o limiar
+```
+
+Ajustes ficam em `config.toml` (limiar, intervalo entre palmas, silêncio,
+tempo máximo, modelo, idioma, `system_prompt`, bipe).
+
+O silêncio do fim da fala é cortado antes do envio (fica só `manter_silencio_s`).
+No servidor, o áudio recebido é gravado num arquivo temporário em `/tmp`
+(tmpfs, na memória) só durante a transcrição e apagado logo em seguida.
+
+## Como parar
+
+- `Ctrl+C` no terminal onde está rodando. O `pw-record` é encerrado junto.
+- Se o terminal foi fechado de forma abrupta e algo ficou para trás:
+  `pgrep -a pw-record` para ver, e `kill <PID>` para encerrar.
+
+## Desinstalar
+
+Tudo fica dentro desta pasta (o venv inclusive). Para remover:
+
+```bash
+rm -rf ~/Desktop/myarchives/studies/github/jarvis-claps
+```
+
+Nada foi alterado no OpenJarvis, no sistema ou nos arquivos de shell. O `uv`
+pode manter uma cópia do numpy no cache compartilhado (`~/.cache/uv`); isso é
+opcional de limpar e afeta outros projetos que usam o uv.
+
+## Limitações
+
+- Bater na mesa, estalar os dedos ou portas batendo podem disparar. Calibre e
+  ajuste `limiar` / `duracao_max_ms`.
+- O microfone fica fechado enquanto a transcrição e o chat estão em andamento.
+- A transcrição em CPU leva alguns segundos por frase.

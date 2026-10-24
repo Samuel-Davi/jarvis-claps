@@ -1,0 +1,596 @@
+#!/usr/bin/env python3
+"""jarvis-claps — ativador por duas palmas para o OpenJarvis local.
+
+Fluxo: escuta o microfone (só mede volume, nada vai para o disco) -> detecta
+duas palmas -> bipe -> grava a fala na memória até o silêncio -> transcreve em
+/v1/speech/transcribe -> envia o texto para /v1/chat/completions -> imprime.
+
+O áudio vem do `pw-record` (PipeWire) como PCM cru por pipe. Só fala com
+127.0.0.1. Uso:
+
+    .venv/bin/python claps.py                 # escuta e ativa
+    .venv/bin/python claps.py --calibrar      # mede ruído, palmas e fala
+    .venv/bin/python claps.py --calibrar --salvar
+    .venv/bin/python claps.py --testar-servidor   # não usa o microfone
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import math
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+import tomllib
+import urllib.error
+import urllib.request
+import uuid
+import wave
+from collections import deque
+from pathlib import Path
+
+import numpy as np
+
+HOST = "127.0.0.1"  # fixo de propósito: nunca falar com outra máquina
+PASTA = Path(__file__).resolve().parent
+CONFIG_PADRAO = PASTA / "config.toml"
+
+# Ignora HTTP_PROXY/HTTPS_PROXY do ambiente: as requisições vão direto ao localhost.
+_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+# ---------------------------------------------------------------------------
+# Configuração
+# ---------------------------------------------------------------------------
+
+def carregar_config(caminho: Path) -> dict:
+    with caminho.open("rb") as f:
+        cfg = tomllib.load(f)
+    srv = cfg.get("servidor", {})
+    if "host" in srv and srv["host"] != HOST:
+        sys.exit(f"Recusado: este script só fala com {HOST} (config tem host={srv['host']!r}).")
+    porta = srv.get("porta", 8000)
+    if not isinstance(porta, int) or not 1 <= porta <= 65535:
+        sys.exit(f"Porta inválida no config: {porta!r}")
+    return cfg
+
+
+def salvar_valores(caminho: Path, valores: dict[str, float]) -> None:
+    """Troca só os números das chaves dadas, preservando comentários e formatação."""
+    texto = caminho.read_text(encoding="utf-8")
+    for chave, valor in valores.items():
+        padrao = re.compile(rf"^(\s*{re.escape(chave)}\s*=\s*)[0-9.]+(.*)$", re.MULTILINE)
+        texto, n = padrao.subn(rf"\g<1>{valor:.3f}\g<2>", texto, count=1)
+        if n != 1:
+            sys.exit(f"Não encontrei a chave {chave!r} no {caminho.name}; nada foi salvo.")
+    caminho.write_text(texto, encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Áudio (PipeWire)
+# ---------------------------------------------------------------------------
+
+class Microfone:
+    """Lê blocos de PCM s16 mono do `pw-record` por pipe. Nada é escrito em disco."""
+
+    def __init__(self, cfg: dict):
+        a = cfg["audio"]
+        self.taxa = int(a["taxa_hz"])
+        self.amostras_bloco = int(self.taxa * a["bloco_ms"] / 1000)
+        self.bytes_bloco = self.amostras_bloco * 2
+        self.dispositivo = a.get("dispositivo", "")
+        self.proc: subprocess.Popen | None = None
+        self.amostras_lidas = 0
+
+    @property
+    def tempo(self) -> float:
+        """Tempo do stream em segundos, contado pelas amostras lidas."""
+        return self.amostras_lidas / self.taxa
+
+    def abrir(self) -> None:
+        cmd = ["pw-record", "--rate", str(self.taxa), "--channels", "1",
+               "--format", "s16", "--raw"]
+        if self.dispositivo:
+            cmd += ["--target", self.dispositivo]
+        cmd.append("-")
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.amostras_lidas = 0
+
+    def fechar(self) -> None:
+        if self.proc is not None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+            self.proc = None
+
+    def ler_bloco(self) -> np.ndarray:
+        """Retorna um bloco como float32 em [-1, 1]."""
+        assert self.proc is not None and self.proc.stdout is not None
+        dados = self.proc.stdout.read(self.bytes_bloco)
+        if len(dados) < self.bytes_bloco:
+            raise RuntimeError("pw-record parou de enviar áudio (microfone indisponível?)")
+        self.amostras_lidas += self.amostras_bloco
+        return np.frombuffer(dados, dtype="<i2").astype(np.float32) / 32768.0
+
+    def descartar(self, segundos: float) -> None:
+        fim = self.tempo + segundos
+        while self.tempo < fim:
+            self.ler_bloco()
+
+    def __enter__(self):
+        self.abrir()
+        return self
+
+    def __exit__(self, *exc):
+        self.fechar()
+
+
+def medir(bloco: np.ndarray) -> tuple[float, float]:
+    """(pico, rms) de um bloco, sem o DC offset do microfone (subtrai a média do bloco)."""
+    ac = bloco - bloco.mean()
+    return float(np.max(np.abs(ac))), float(np.sqrt(np.mean(ac * ac)))
+
+
+class MedianaMovel:
+    """Mediana dos últimos `n` valores (com menos valores no início, usa os que houver).
+
+    Com n=5, picos de até 2 blocos (ex.: tecla, clique) não alteram o resultado.
+    """
+
+    def __init__(self, n: int):
+        self.valores: deque[float] = deque(maxlen=max(1, int(n)))
+
+    def adicionar(self, valor: float) -> float:
+        self.valores.append(valor)
+        return statistics.median(self.valores)
+
+
+def suavizar(valores: list[float], n: int) -> list[float]:
+    mm = MedianaMovel(n)
+    return [mm.adicionar(v) for v in valores]
+
+
+def tocar_bipe(cfg: dict) -> None:
+    b = cfg["bipe"]
+    if not b.get("ativo", True):
+        return
+    taxa = 48000
+    n = int(taxa * b["duracao_ms"] / 1000)
+    t = np.arange(n) / taxa
+    onda = np.sin(2 * math.pi * b["freq_hz"] * t) * float(b["volume"])
+    rampa = min(n // 2, int(taxa * 0.01))  # 10 ms de fade para não estalar
+    if rampa:
+        env = np.ones(n)
+        env[:rampa] = np.linspace(0, 1, rampa)
+        env[-rampa:] = np.linspace(1, 0, rampa)
+        onda *= env
+    pcm = (np.clip(onda, -1, 1) * 32767).astype("<i2").tobytes()
+    try:
+        subprocess.run(["pw-play", "--rate", str(taxa), "--channels", "1",
+                        "--format", "s16", "--raw", "-"],
+                       input=pcm, stderr=subprocess.DEVNULL, timeout=5, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        print("\a", end="", flush=True)
+
+
+# ---------------------------------------------------------------------------
+# Detecção de palmas
+# ---------------------------------------------------------------------------
+
+class DetectorPalmas:
+    """Duas palmas = dois picos curtos acima do limiar, separados por [min, max] s."""
+
+    def __init__(self, cfg: dict):
+        p = cfg["palmas"]
+        self.limiar = float(p["limiar"])
+        self.dur_max = p["duracao_max_ms"] / 1000
+        self.int_min = float(p["intervalo_min_s"])
+        self.int_max = float(p["intervalo_max_s"])
+        self.reiniciar()
+
+    def reiniciar(self) -> None:
+        self.inicio_pico: float | None = None
+        self.pico_longo = False
+        self.ultima_palma: float | None = None
+
+    def processar(self, pico: float, t: float) -> bool:
+        """Recebe o pico do bloco que começa em `t`. Retorna True ao detectar duas palmas."""
+        if pico >= self.limiar:
+            if self.inicio_pico is None:
+                self.inicio_pico = t
+            elif t - self.inicio_pico > self.dur_max:
+                self.pico_longo = True  # som sustentado (fala, música): não é palma
+            return False
+
+        if self.inicio_pico is None:
+            return False
+        inicio, longo = self.inicio_pico, self.pico_longo
+        self.inicio_pico, self.pico_longo = None, False
+        if longo:
+            self.ultima_palma = None
+            return False
+
+        if self.ultima_palma is not None:
+            intervalo = inicio - self.ultima_palma
+            if intervalo < self.int_min:
+                return False  # eco/rebote da mesma palma
+            if intervalo <= self.int_max:
+                self.ultima_palma = None
+                return True
+        self.ultima_palma = inicio
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Gravação após a ativação
+# ---------------------------------------------------------------------------
+
+def posicionar_apos_bipe(cfg: dict, mic: Microfone) -> None:
+    """Toca o bipe com o microfone ainda aberto e descarta o trecho do stream que o contém.
+
+    O pw-record continua escrevendo no pipe durante o bipe (cabem ~2 s); o áudio
+    do bipe fica na fila e é descartado pelo relógio de amostras. Se o bipe
+    demorar demais (pipe perto de encher), reabre o microfone e descarta o
+    transitório de abertura.
+    """
+    g = cfg["gravacao"]
+    t_stream = mic.tempo
+    t0 = time.monotonic()
+    tocar_bipe(cfg)
+    decorrido = time.monotonic() - t0
+    if decorrido > float(g["bipe_max_s"]):
+        mic.fechar()
+        mic.abrir()
+        mic.descartar(float(g["descartar_abertura_s"]))
+        return
+    alvo = t_stream + decorrido + float(g["descartar_apos_bipe_s"])
+    mic.descartar(max(0.0, alvo - mic.tempo))
+
+
+def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False) -> bytes | None:
+    """Grava na memória até o silêncio. Retorna um WAV (bytes) ou None se ninguém falou.
+
+    Decisões usam o RMS suavizado (mediana móvel de `suavizacao_blocos`). A fala
+    começa após `inicio_fala_blocos` blocos suavizados seguidos acima de
+    `silencio_rms`; termina com `silencio_s` contínuos abaixo dele.
+    """
+    g = cfg["gravacao"]
+    lim = float(g["silencio_rms"])
+    n_suav = int(g["suavizacao_blocos"])
+    n_inicio = int(g["inicio_fala_blocos"])
+    bloco_s = mic.amostras_bloco / mic.taxa
+    # Blocos recentes guardados antes de confirmar a fala, para não cortar o começo.
+    pre: deque[tuple[np.ndarray, float, float]] = deque(maxlen=n_suav + n_inicio + 5)
+    mm = MedianaMovel(n_suav)
+
+    blocos: list[np.ndarray] = []
+    rms_brutos: list[float] = []
+    suaves: list[float] = []
+    blocos_com_som = 0  # quantos blocos havia até o último bloco suavizado acima do limiar
+    acima_seguidos = 0
+    falando = False
+    inicio = mic.tempo
+    ultimo_som = inicio
+    proximo_medidor = 0.0
+    motivo = "silêncio"
+
+    while True:
+        bloco = mic.ler_bloco()
+        t = mic.tempo
+        _, rms = medir(bloco)
+        suave = mm.adicionar(rms)
+
+        if not falando:
+            pre.append((bloco, rms, suave))
+            acima_seguidos = acima_seguidos + 1 if suave >= lim else 0
+            if acima_seguidos >= n_inicio:
+                falando = True
+                for b, r, s in pre:
+                    blocos.append(b)
+                    rms_brutos.append(r)
+                    suaves.append(s)
+                blocos_com_som = len(blocos)
+                ultimo_som = t
+            elif t - inicio >= g["espera_fala_s"]:
+                if verboso:
+                    print(f"\r  nenhuma fala acima de {lim:.3f} em {g['espera_fala_s']} s"
+                          f" (último RMS suavizado {suave:.3f})" + " " * 10)
+                return None
+        else:
+            blocos.append(bloco)
+            rms_brutos.append(rms)
+            suaves.append(suave)
+            if suave >= lim:
+                ultimo_som = t
+                blocos_com_som = len(blocos)
+            elif t - ultimo_som >= g["silencio_s"]:
+                break
+
+        if verboso and t >= proximo_medidor:
+            print(f"\r  {t - inicio:4.1f}s  rms suav {suave:.3f}  limiar {lim:.3f}  "
+                  f"{'FALANDO' if falando else 'esperando'}   ", end="", flush=True)
+            proximo_medidor = t + 0.1
+        if t - inicio >= g["max_gravacao_s"]:
+            motivo = "limite máximo"
+            break
+
+    # Corta o silêncio final, mantendo só `manter_silencio_s` depois do último som.
+    manter = blocos_com_som + math.ceil(float(g["manter_silencio_s"]) / bloco_s)
+    enviado = blocos[:manter]
+    if verboso:
+        print()
+        _resumo_gravacao(suaves, rms_brutos, lim, bloco_s, len(enviado), motivo)
+    elif motivo == "limite máximo":
+        print("  (limite máximo de gravação atingido)")
+
+    audio = np.concatenate(enviado)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(mic.taxa)
+        w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
+    return buf.getvalue()
+
+
+def _resumo_gravacao(suaves: list[float], rms_brutos: list[float], lim: float,
+                     bloco_s: float, n_enviados: int, motivo: str) -> None:
+    maior = atual = 0
+    for s in suaves:
+        atual = atual + 1 if s < lim else 0
+        maior = max(maior, atual)
+    p50, p90 = np.percentile(rms_brutos, [50, 90])
+    print(f"  gravado {len(suaves) * bloco_s:.2f}s, enviado {n_enviados * bloco_s:.2f}s "
+          f"(parou por {motivo})")
+    print(f"  RMS p50 {p50:.3f}  p90 {p90:.3f}  | limiar {lim:.3f}  | "
+          f"maior silêncio contínuo {maior * bloco_s:.2f}s")
+
+
+# ---------------------------------------------------------------------------
+# Cliente HTTP (só 127.0.0.1)
+# ---------------------------------------------------------------------------
+
+def _url(cfg: dict, caminho: str) -> str:
+    return f"http://{HOST}:{cfg['servidor']['porta']}{caminho}"
+
+
+def _requisitar(req: urllib.request.Request, timeout: float) -> dict:
+    try:
+        with _HTTP.open(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        corpo = e.read().decode("utf-8", "replace")[:300]
+        raise RuntimeError(f"HTTP {e.code} em {req.full_url}: {corpo}") from None
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        raise RuntimeError(f"Sem resposta de {req.full_url}: {e}") from None
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        raise RuntimeError(f"Resposta que não é JSON válido de {req.full_url}: {e}") from None
+
+
+def transcrever(cfg: dict, wav: bytes) -> dict:
+    """POST multipart: campo `file` (obrigatório) e `language` (opcional)."""
+    fronteira = uuid.uuid4().hex
+    partes = [
+        f"--{fronteira}\r\n"
+        'Content-Disposition: form-data; name="file"; filename="audio.wav"\r\n'
+        "Content-Type: audio/wav\r\n\r\n".encode() + wav + b"\r\n"
+    ]
+    idioma = cfg["servidor"].get("idioma", "")
+    if idioma:
+        partes.append(
+            f'--{fronteira}\r\nContent-Disposition: form-data; name="language"\r\n\r\n'
+            f"{idioma}\r\n".encode()
+        )
+    corpo = b"".join(partes) + f"--{fronteira}--\r\n".encode()
+    req = urllib.request.Request(
+        _url(cfg, "/v1/speech/transcribe"), data=corpo, method="POST",
+        headers={"Content-Type": f"multipart/form-data; boundary={fronteira}"},
+    )
+    return _requisitar(req, cfg["servidor"]["timeout_transcricao_s"])
+
+
+def conversar(cfg: dict, texto: str) -> str:
+    s = cfg["servidor"]
+    mensagens = []
+    if s.get("system_prompt", "").strip():
+        mensagens.append({"role": "system", "content": s["system_prompt"].strip()})
+    mensagens.append({"role": "user", "content": texto})
+    payload = {
+        "model": s["modelo"],
+        "messages": mensagens,
+        "max_tokens": s.get("max_tokens", 512),
+        "stream": False,
+    }
+    req = urllib.request.Request(
+        _url(cfg, "/v1/chat/completions"), data=json.dumps(payload).encode(),
+        method="POST", headers={"Content-Type": "application/json"},
+    )
+    resp = _requisitar(req, s["timeout_chat_s"])
+    try:
+        return resp["choices"][0]["message"]["content"] or ""
+    except (KeyError, IndexError, TypeError):
+        raise RuntimeError(f"Resposta inesperada do chat: {str(resp)[:300]}") from None
+
+
+def testar_servidor(cfg: dict) -> bool:
+    ok = True
+    for caminho in ("/health", "/v1/speech/health"):
+        req = urllib.request.Request(_url(cfg, caminho))
+        try:
+            print(f"  GET {caminho}: {_requisitar(req, 5)}")
+        except RuntimeError as e:
+            print(f"  GET {caminho}: FALHOU — {e}")
+            ok = False
+    return ok
+
+
+# ---------------------------------------------------------------------------
+# Modos
+# ---------------------------------------------------------------------------
+
+def responder(cfg: dict, wav: bytes | None) -> None:
+    """Transcreve e conversa. Roda com o microfone já fechado."""
+    if wav is None:
+        print("  Nada ouvido. Voltando a escutar.")
+        return
+    t0 = time.monotonic()
+    r = transcrever(cfg, wav)
+    texto = (r.get("text") or "").strip()
+    print(f"  Você ({r.get('language')}, {time.monotonic() - t0:.1f}s): {texto or '(vazio)'}")
+    if not texto:
+        return
+    t0 = time.monotonic()
+    resposta = conversar(cfg, texto)
+    print(f"\nJarvis ({time.monotonic() - t0:.1f}s):\n{resposta.strip()}\n")
+
+
+def modo_escuta(cfg: dict, verboso: bool) -> None:
+    det = DetectorPalmas(cfg)
+    espera = float(cfg["palmas"]["espera_apos_ativar_s"])
+    print(f"Escutando… bata duas palmas (limiar {det.limiar:.2f}). Ctrl+C para sair.")
+    while True:
+        try:
+            # O mesmo Microfone serve para escutar as palmas, tocar o bipe e gravar a
+            # fala; só é fechado antes das requisições HTTP (que levam segundos e
+            # encheriam o pipe). `espera` (>= transitório de abertura) é descartado.
+            with Microfone(cfg) as mic:
+                mic.descartar(espera)
+                det.reiniciar()
+                proximo_medidor = 0.0
+                while True:
+                    t = mic.tempo
+                    pico, _ = medir(mic.ler_bloco())
+                    if verboso and t >= proximo_medidor:
+                        barra = "#" * int(min(pico, 1.0) * 40)
+                        print(f"\r  pico {pico:4.2f} |{barra:<40}|", end="", flush=True)
+                        proximo_medidor = t + 0.2
+                    if det.processar(pico, t):
+                        break
+                if verboso:
+                    print()
+                print("👏👏 Ativado!")
+                posicionar_apos_bipe(cfg, mic)
+                print("🎙  Fale agora (para sozinho após o silêncio)...")
+                wav = gravar_fala(cfg, mic, verboso)
+        except (RuntimeError, OSError) as e:
+            print(f"\n  Falha no microfone: {e}. Tentando de novo em 3 s (Ctrl+C para sair)...")
+            time.sleep(3)
+            continue
+        try:
+            responder(cfg, wav)
+        except (RuntimeError, OSError) as e:
+            print(f"  Erro: {e}")
+        print("Escutando… (Ctrl+C para sair)")
+
+
+def _maiores_picos(picos: list[tuple[float, float]], n: int, separacao: float) -> list[float]:
+    """Os `n` maiores picos separados por pelo menos `separacao` segundos."""
+    escolhidos: list[tuple[float, float]] = []
+    for t, p in sorted(picos, key=lambda x: -x[1]):
+        if all(abs(t - te) >= separacao for te, _ in escolhidos):
+            escolhidos.append((t, p))
+            if len(escolhidos) == n:
+                break
+    return [p for _, p in escolhidos]
+
+
+def modo_calibrar(cfg: dict, caminho: Path, salvar: bool) -> None:
+    def coletar(segundos: float) -> list[tuple[float, float, float]]:
+        # Um Microfone novo por fase: enquanto o input() espera, nenhum pw-record
+        # fica enchendo o pipe com áudio velho.
+        dados = []
+        with Microfone(cfg) as mic:
+            mic.descartar(float(cfg["gravacao"]["descartar_abertura_s"]))
+            print("   gravando…", flush=True)
+            fim = mic.tempo + segundos
+            while mic.tempo < fim:
+                t = mic.tempo
+                pico, rms = medir(mic.ler_bloco())
+                dados.append((t, pico, rms))
+        print("   ok")
+        return dados
+
+    n_suav = int(cfg["gravacao"]["suavizacao_blocos"])
+    print(f"Cada fase descarta {cfg['gravacao']['descartar_abertura_s']} s ao abrir o microfone;"
+          " comece só quando aparecer 'gravando…'.")
+    input("1/3 Fique em silêncio (ambiente normal) e tecle Enter; medindo 3 s...")
+    ambiente = coletar(3.0)
+    input("2/3 Tecle Enter e, ao ver 'gravando…', bata 3 palmas espaçadas (5 s)...")
+    palmas = coletar(5.0)
+    input("3/3 Tecle Enter e, ao ver 'gravando…', fale uma frase normal (4 s)...")
+    fala = coletar(4.0)
+
+    # Pico: usa o máximo do ambiente (qualquer ruído acima dele dispararia palmas).
+    # RMS: usa a série suavizada, a mesma que gravar_fala usa para decidir.
+    amb_pico = max(p for _, p, _ in ambiente)
+    amb_suave = suavizar([r for _, _, r in ambiente], n_suav)
+    fala_suave = suavizar([r for _, _, r in fala], n_suav)
+    amb_p90, amb_max = float(np.percentile(amb_suave, 90)), max(amb_suave)
+    fala_p50, fala_p90 = (float(v) for v in np.percentile(fala_suave, [50, 90]))
+    top = _maiores_picos([(t, p) for t, p, _ in palmas], 3, 0.15)
+    palma_min = min(top) if top else 0.0
+
+    print(f"\n  Ambiente: pico máx {amb_pico:.3f}; RMS suavizado p90 {amb_p90:.4f}, máx {amb_max:.4f}")
+    print(f"  Palmas:   picos {', '.join(f'{p:.3f}' for p in top)} (menor {palma_min:.3f})")
+    print(f"  Fala:     RMS suavizado p50 {fala_p50:.4f}, p90 {fala_p90:.4f}")
+
+    if amb_p90 >= fala_p50:
+        print("\n  ⚠ O ruído (p90) não fica abaixo da fala (p50): não dá para separar silêncio"
+              " de fala. Aproxime-se do microfone, aumente o ganho ou reduza o ruído."
+              " Nenhum valor sugerido.")
+        return
+    if palma_min <= amb_pico * 1.2:
+        print("\n  ⚠ As palmas quase não se destacam do ruído. Aproxime-se do microfone,"
+              " aumente o ganho ou reduza o ruído e calibre de novo. Nada foi salvo.")
+        return
+    limiar = min(0.95, max(0.05, amb_pico + 0.5 * (palma_min - amb_pico)))
+    silencio = (amb_p90 + fala_p90) / 2
+    print(f"\n  Sugestão: limiar = {limiar:.3f}   silencio_rms = {silencio:.3f}")
+    if amb_max >= silencio:
+        print(f"  ⚠ Picos do ambiente ({amb_max:.3f}) passam do silencio_rms sugerido:"
+              " ruídos podem prolongar a gravação ou iniciar fala falsa.")
+    if salvar:
+        salvar_valores(caminho, {"limiar": limiar, "silencio_rms": silencio})
+        print(f"  Salvo em {caminho}")
+    else:
+        print("  (use --salvar para gravar esses valores no config)")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Ativador por duas palmas para o OpenJarvis local.")
+    ap.add_argument("--config", type=Path, default=CONFIG_PADRAO)
+    ap.add_argument("--calibrar", action="store_true", help="mede ruído, palmas e fala")
+    ap.add_argument("--salvar", action="store_true", help="com --calibrar, grava os valores no config")
+    ap.add_argument("--testar-servidor", action="store_true", help="só verifica a API, sem microfone")
+    ap.add_argument("-v", "--verboso", action="store_true", help="mostra o medidor de volume")
+    args = ap.parse_args()
+
+    cfg = carregar_config(args.config)
+    if args.testar_servidor:
+        sys.exit(0 if testar_servidor(cfg) else 1)
+    for prog in ("pw-record", "pw-play"):
+        if shutil.which(prog) is None:
+            sys.exit(f"{prog} não encontrado (precisa do PipeWire).")
+    try:
+        if args.calibrar:
+            modo_calibrar(cfg, args.config, args.salvar)
+        else:
+            if not testar_servidor(cfg):
+                print("Aviso: a API não respondeu; rode `jarvis gui` ou `jarvis start` antes.")
+            modo_escuta(cfg, args.verboso)
+    except KeyboardInterrupt:
+        print("\nEncerrado.")
+    except (RuntimeError, OSError) as e:
+        sys.exit(f"Erro: {e}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,46 @@
+# jarvis-claps — configuração
+# Valores de volume são normalizados de 0.0 a 1.0 (1.0 = volume máximo do microfone).
+# Rode `claps.py --calibrar` para obter sugestões para o seu ambiente.
+
+[audio]
+taxa_hz = 16000            # taxa de amostragem pedida ao pw-record (o Whisper usa 16 kHz)
+bloco_ms = 20              # tamanho de cada bloco analisado
+dispositivo = ""           # vazio = microfone padrão do PipeWire; ou nome/serial do nó (--target)
+
+[palmas]
+limiar = 0.30              # pico mínimo para contar como palma (ajuste com --calibrar)
+duracao_max_ms = 120       # a palma precisa voltar abaixo do limiar em até isso (som curto)
+intervalo_min_s = 0.2      # tempo mínimo entre a 1ª e a 2ª palma
+intervalo_max_s = 1.0      # tempo máximo entre a 1ª e a 2ª palma
+espera_apos_ativar_s = 2.0 # ignora palmas por este tempo ao (re)abrir o microfone; deve ser
+                           # >= descartar_abertura_s para cobrir o transitório de abertura
+
+[gravacao]
+# RMS medido sem o DC offset do microfone e suavizado (mediana móvel).
+silencio_rms = 0.026       # RMS suavizado abaixo disso = silêncio (ajuste com --calibrar)
+suavizacao_blocos = 5      # janela da mediana móvel (5 x 20 ms = 100 ms); ignora picos de até 2 blocos
+inicio_fala_blocos = 3     # blocos suavizados seguidos acima do limiar para marcar início da fala
+silencio_s = 1.5           # para de gravar após este tempo de silêncio depois da fala
+manter_silencio_s = 0.3    # silêncio mantido no fim do áudio enviado (o resto é cortado)
+espera_fala_s = 4.0        # desiste se ninguém começar a falar neste tempo
+max_gravacao_s = 10.0      # limite máximo da gravação
+descartar_apos_bipe_s = 0.3  # descartado após o fim do bipe (latência + eco do alto-falante)
+bipe_max_s = 1.5           # se o bipe demorar mais que isso, reabre o microfone (pipe ~2 s)
+descartar_abertura_s = 1.5 # transitório ao abrir o pw-record (calibração e reabertura)
+
+[servidor]
+# O host é fixo em 127.0.0.1 no código; só a porta é configurável.
+porta = 8000
+modelo = "qwen3.5:4b"
+idioma = "pt"              # enviado no campo `language` da transcrição; vazio = detecção automática
+max_tokens = 512
+# Opcional: enviado como primeira mensagem (role "system"). Deixe "" para não enviar.
+system_prompt = "Você é o Jarvis, um assistente local por voz. Responda em português, em poucas frases. Você não tem acesso a arquivos, internet, e-mail nem programas."
+timeout_transcricao_s = 60
+timeout_chat_s = 180
+
+[bipe]
+ativo = true
+freq_hz = 880
+duracao_ms = 150
+volume = 0.3               # 0.0 a 1.0
