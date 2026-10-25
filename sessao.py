@@ -68,7 +68,7 @@ class FiltroTranscricao:
         self.max_repeticoes = int(f.get("max_repeticoes", 4))
         self.min_conf_idioma = float(f.get("min_confianca_idioma", 0.5))
         self.alucinacoes = [normalizar(a) for a in f.get("alucinacoes", ALUCINACOES_PADRAO)]
-        self.idioma_forcado = bool(cfg["servidor"].get("idioma", ""))
+        self.idioma_forcado = bool(cfg.get("stt", {}).get("idioma", cfg["servidor"].get("idioma", "")))
 
     def avaliar(self, resultado: dict) -> str | None:
         """Motivo da recusa, ou None se a transcrição for aceita."""

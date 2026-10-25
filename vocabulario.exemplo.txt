@@ -1,0 +1,6 @@
+# Vocabulário para o Whisper (vira o initial_prompt). Um termo por linha.
+# Copie para vocabulario.txt (fora do git) e acrescente nomes próprios,
+# lugares e termos que você usa com frequência.
+Jarvis
+VS Code
+senhor

@@ -111,6 +111,22 @@ uv pip install --python .venv-stt/bin/python -r requirements-stt-cuda.txt   # s�
 Sem `--permitir-download`, o script usa só os modelos que já estão no cache do
 Hugging Face (`~/.cache/huggingface/hub`).
 
+## Transcrição (STT)
+
+`[stt] backend = "local"` (padrão) transcreve no próprio jarvis-claps com o
+faster-whisper (`small`, CPU, int8): o modelo é carregado uma vez na
+inicialização e o áudio é passado em memória. O vocabulário de
+`vocabulario.txt` (um termo por linha, fora do git) vira o `initial_prompt`,
+o que melhora nomes como "Jarvis" e "VS Code":
+
+```bash
+cp vocabulario.exemplo.txt vocabulario.txt   # e acrescente seus termos
+.venv/bin/python claps.py --testar-stt debug_audio/ALGUM.wav   # sem microfone
+```
+
+`backend = "servidor"` usa a rota `/v1/speech/transcribe` do OpenJarvis (sem
+vocabulário). Se o modelo local não carregar, o script avisa e usa o servidor.
+
 ## Modo sessão (conversa contínua)
 
 Com `[sessao] ativo = true`, duas palmas abrem uma sessão: abre a tela local

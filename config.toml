@@ -32,7 +32,6 @@ descartar_abertura_s = 1.5 # transitório ao abrir o pw-record (calibração e r
 # O host é fixo em 127.0.0.1 no código; só a porta é configurável.
 porta = 8000
 modelo = "qwen3.5:4b"
-idioma = "pt"              # enviado no campo `language` da transcrição; vazio = detecção automática
 max_tokens = 512
 # Opcional: enviado como primeira mensagem (role "system"). Deixe "" para não enviar.
 system_prompt = "Você é o Jarvis, um assistente local por voz. Trate o usuário sempre por \"senhor\". Responda em português, em poucas frases, sem listas nem markdown. Você não tem acesso a arquivos, internet, e-mail nem programas; se pedirem algo assim, diga que ainda não pode fazer isso."
@@ -48,8 +47,21 @@ velocidade = 0.93           # length_scale: > 1 mais lento, < 1 mais rápido
 tom = 0.9                  # 0.8 a 1.0; < 1 mais grave (toca a taxa*tom e compensa a velocidade)
 volume = 1.1               # 0.0 a 1.0 (multiplica o áudio sintetizado)
 
+[stt]
+# "local" = faster-whisper neste venv (modelo carregado uma vez, áudio em memória);
+# "servidor" = rota /v1/speech/transcribe do OpenJarvis (o modelo e o device são os dele).
+backend = "local"
+modelo = "small"
+device = "cpu"
+compute_type = "int8"
+idioma = "pt"              # vale para os dois backends; vazio = detecção automática
+beam_size = 5              # só no local
+vocabulario = "vocabulario.txt"  # um termo por linha; vira o initial_prompt (só no local; fora do git)
+permitir_download = false  # true = baixa o modelo se não estiver no cache do Hugging Face
+aquecer = true             # transcreve 1 s de silêncio ao iniciar: a 1ª fala não paga o aquecimento
+
 [sessao]
-ativo = false              # true = duas palmas abrem uma conversa contínua; false = uma pergunta
+ativo = true              # true = duas palmas abrem uma conversa contínua; false = uma pergunta
 inatividade_s = 20         # encerra após este tempo sem fala aceita
 max_trocas = 10            # pares pergunta/resposta mantidos na memória da sessão
 bipe_ouvindo = true        # bipe curto quando volta a ouvir (o bipe é descartado da gravação)

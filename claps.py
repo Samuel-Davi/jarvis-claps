@@ -558,7 +558,17 @@ def _requisitar(req: urllib.request.Request, timeout: float) -> dict:
         raise RuntimeError(f"Resposta que não é JSON válido de {req.full_url}: {e}") from None
 
 
+_TRANSCRITOR = None  # TranscritorLocal, carregado em main() quando [stt] backend = "local"
+
+
 def transcrever(cfg: dict, wav: bytes) -> dict:
+    """Whisper local (se carregado) ou a rota /v1/speech/transcribe do servidor."""
+    if _TRANSCRITOR is not None:
+        return _TRANSCRITOR.transcrever(wav)
+    return transcrever_servidor(cfg, wav)
+
+
+def transcrever_servidor(cfg: dict, wav: bytes) -> dict:
     """POST multipart: campo `file` (obrigatório) e `language` (opcional)."""
     fronteira = uuid.uuid4().hex
     partes = [
@@ -566,7 +576,7 @@ def transcrever(cfg: dict, wav: bytes) -> dict:
         'Content-Disposition: form-data; name="file"; filename="audio.wav"\r\n'
         "Content-Type: audio/wav\r\n\r\n".encode() + wav + b"\r\n"
     ]
-    idioma = cfg["servidor"].get("idioma", "")
+    idioma = cfg.get("stt", {}).get("idioma", cfg["servidor"].get("idioma", ""))
     if idioma:
         partes.append(
             f'--{fronteira}\r\nContent-Disposition: form-data; name="language"\r\n\r\n'
@@ -748,6 +758,20 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             tela.fechar_janela()
 
 
+def carregar_stt(cfg: dict, verboso: bool) -> None:
+    """Carrega o Whisper local uma vez; se falhar, segue com o servidor."""
+    global _TRANSCRITOR
+    if cfg.get("stt", {}).get("backend", "servidor") != "local":
+        if verboso:
+            print("  STT: servidor (/v1/speech/transcribe)")
+        return
+    from stt_local import TranscritorLocal
+    try:
+        _TRANSCRITOR = TranscritorLocal(cfg, PASTA, verboso)
+    except RuntimeError as e:
+        print(f"⚠ STT local indisponível: {e}. Usando o servidor.")
+
+
 def iniciar_tela(cfg: dict) -> "Tela | None":
     t = cfg.get("tela", {})
     if not (t.get("ativo", False) and cfg.get("sessao", {}).get("ativo", False)):
@@ -900,6 +924,8 @@ def main() -> None:
     ap.add_argument("--testar-servidor", action="store_true", help="só verifica a API, sem microfone")
     ap.add_argument("--testar-voz", metavar="TEXTO",
                     help="só fala TEXTO com a voz configurada (sem microfone nem servidor)")
+    ap.add_argument("--testar-stt", type=Path, metavar="WAV",
+                    help="transcreve um WAV com o [stt] configurado (sem microfone)")
     ap.add_argument("--voz", metavar="NOME",
                     help="sobrepõe [voz] modelo (ex.: pt_BR-jeff-medium; precisa estar em voices/)")
     ap.add_argument("--tom", type=float, metavar="T",
@@ -924,6 +950,15 @@ def main() -> None:
         except Exception as e:
             sys.exit(f"Voz falhou: {e}")
         return
+    if args.testar_stt is not None:
+        carregar_stt(cfg, verboso=True)
+        try:
+            t0 = time.monotonic()
+            r = transcrever(cfg, args.testar_stt.read_bytes())
+            print(f"  {time.monotonic() - t0:.2f}s -> {r}")
+        except (OSError, RuntimeError) as e:
+            sys.exit(f"Transcrição falhou: {e}")
+        return
     for prog in ("pw-record", "pw-play"):
         if shutil.which(prog) is None:
             sys.exit(f"{prog} não encontrado (precisa do PipeWire).")
@@ -938,6 +973,7 @@ def main() -> None:
                     carregar_comandos(cfg)  # valida [comandos] antes de começar
                 except ValueError as e:
                     sys.exit(f"Erro no config: {e}")
+            carregar_stt(cfg, args.verboso)
             tela = None if args.sem_tela else iniciar_tela(cfg)
             try:
                 modo_escuta(cfg, args.verboso,
