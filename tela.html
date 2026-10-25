@@ -5,81 +5,211 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jarvis</title>
 <style>
-  :root {
-    --fundo: #0b0f14; --painel: #121821; --borda: #1f2a36; --texto: #d7e1ec;
-    --suave: #7d8b99; --voce: #1d3a5c; --jarvis: #16222e;
-    --esperando: #5b6773; --ouvindo: #2ecc71; --transcrevendo: #f1c40f;
-    --pensando: #3498db; --falando: #9b59b6; --encerrada: #5b6773;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--fundo); color: var(--texto);
-               font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif; }
-  body { display: flex; flex-direction: column; }
-  header { display: flex; align-items: center; gap: 12px; padding: 16px;
-           border-bottom: 1px solid var(--borda); background: var(--painel); }
-  #luz { width: 14px; height: 14px; border-radius: 50%; background: var(--esperando);
-         box-shadow: 0 0 0 0 currentColor; flex: none; }
-  #luz.ativo { animation: pulso 1.4s ease-out infinite; }
-  @keyframes pulso { 0% { box-shadow: 0 0 0 0 var(--cor); } 100% { box-shadow: 0 0 0 12px transparent; } }
-  #estado { font-weight: 600; text-transform: capitalize; }
-  #info { color: var(--suave); font-size: 13px; margin-left: auto; }
-  main { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
-  .msg { max-width: 85%; padding: 10px 12px; border-radius: 12px; white-space: pre-wrap;
-         overflow-wrap: anywhere; }
-  .msg .hora { display: block; color: var(--suave); font-size: 11px; margin-top: 4px; }
-  .voce { align-self: flex-end; background: var(--voce); border-bottom-right-radius: 4px; }
-  .jarvis { align-self: flex-start; background: var(--jarvis); border: 1px solid var(--borda);
-            border-bottom-left-radius: 4px; }
-  #vazio { color: var(--suave); text-align: center; margin: auto; }
-  footer { padding: 8px 16px; color: var(--suave); font-size: 12px; border-top: 1px solid var(--borda); }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #02060b; }
+  body { font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif; color: #9fdcef; }
+  body.ocioso { cursor: none; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  #estado { position: fixed; left: 0; right: 0; top: calc(50% + min(31vw, 31vh));
+            text-align: center; font-size: 12px; letter-spacing: .42em; text-transform: uppercase;
+            color: rgba(120, 220, 245, .55); transition: color .6s, opacity .6s; }
+  #info { display: block; margin-top: 6px; font-size: 11px; letter-spacing: .12em;
+          text-transform: none; color: rgba(120, 200, 230, .3); }
+  #legenda { position: fixed; left: 50%; bottom: 7vh; transform: translateX(-50%);
+             width: min(70ch, 84vw); text-align: center; font-size: clamp(15px, 1.6vw, 20px);
+             color: rgba(200, 240, 252, .78); opacity: 0; transition: opacity .9s ease;
+             text-shadow: 0 0 18px rgba(40, 170, 220, .35); pointer-events: none; }
+  #legenda.visivel { opacity: 1; }
+  #dica { position: fixed; right: 18px; bottom: 14px; font-size: 11px; letter-spacing: .08em;
+          color: rgba(120, 200, 230, .35); opacity: 0; transition: opacity 1s; }
+  #dica.visivel { opacity: 1; }
 </style>
 </head>
 <body>
-<header>
-  <div id="luz"></div>
-  <div id="estado">conectando…</div>
-  <div id="info"></div>
-</header>
-<main id="conversa"><div id="vazio">Bata duas palmas para começar.</div></main>
-<footer>Local · 127.0.0.1 · encerre dizendo “encerrar” ou batendo duas palmas</footer>
+<canvas id="cena" aria-hidden="true"></canvas>
+<div id="estado" role="status" aria-live="polite">conectando<span id="info"></span></div>
+<div id="legenda"></div>
+<div id="dica">F11 sai da tela cheia</div>
 <script>
-  "use strict";
-  const ROTULOS = { esperando: "esperando palmas", ouvindo: "ouvindo", transcrevendo: "transcrevendo",
-                    pensando: "pensando", falando: "falando", encerrada: "sessão encerrada" };
-  const ATIVOS = new Set(["ouvindo", "transcrevendo", "pensando", "falando"]);
-  const luz = document.getElementById("luz"), estadoEl = document.getElementById("estado");
-  const infoEl = document.getElementById("info"), conversa = document.getElementById("conversa");
-  let mostradas = -1;
+"use strict";
+// ---------------------------------------------------------------------------
+// Estado vindo do jarvis-claps (SSE em /eventos). Só estado, níveis de áudio e,
+// se ligada, a última frase do Jarvis; o texto do usuário nunca chega aqui.
+// ---------------------------------------------------------------------------
+const ROTULOS = { esperando: "aguardando", ouvindo: "ouvindo", transcrevendo: "transcrevendo",
+                  pensando: "pensando", falando: "falando", encerrada: "até logo" };
+// Parâmetros de cada estado (interpolados suavemente na troca).
+const PERFIS = {
+  esperando:     { brilho: .32, giro: .12, carga: 0, reage: 0 },
+  ouvindo:       { brilho: .72, giro: .30, carga: 0, reage: 1 },
+  transcrevendo: { brilho: .80, giro: 1.30, carga: 1, reage: 0 },
+  pensando:      { brilho: .82, giro: 1.55, carga: 1, reage: 0 },
+  falando:       { brilho: .86, giro: .45, carga: 0, reage: 1 },
+  encerrada:     { brilho: 0,   giro: .10, carga: 0, reage: 0 },
+};
+const reduzido = matchMedia("(prefers-reduced-motion: reduce)");
+const el = { estado: document.getElementById("estado"), info: document.getElementById("info"),
+             legenda: document.getElementById("legenda"), dica: document.getElementById("dica") };
 
-  function render(s) {
-    const cor = getComputedStyle(document.documentElement).getPropertyValue("--" + s.estado).trim();
-    luz.style.background = cor || "var(--esperando)";
-    luz.style.setProperty("--cor", cor);
-    luz.classList.toggle("ativo", ATIVOS.has(s.estado));
-    estadoEl.textContent = ROTULOS[s.estado] || s.estado;
-    infoEl.textContent = s.info || "";
-    if (s.mensagens.length !== mostradas) {
-      conversa.replaceChildren();
-      if (!s.mensagens.length) {
-        const v = document.createElement("div"); v.id = "vazio";
-        v.textContent = "Bata duas palmas para começar."; conversa.append(v);
-      }
-      for (const m of s.mensagens) {
-        const div = document.createElement("div");
-        div.className = "msg " + (m.quem === "voce" ? "voce" : "jarvis");
-        div.textContent = m.texto;               // textContent: nada é interpretado como HTML
-        const h = document.createElement("span"); h.className = "hora"; h.textContent = m.hora;
-        div.append(h); conversa.append(div);
-      }
-      mostradas = s.mensagens.length;
-      conversa.scrollTop = conversa.scrollHeight;
+let estado = "esperando", conectado = false;
+let alvoNivel = 0, nivelEm = 0;          // último nível recebido e quando
+let legendaId = -1, legendaTimer = 0;
+
+function aplicar(s) {
+  if (s.estado !== estado) {
+    if (s.estado === "falando" || s.estado === "ouvindo") ondas.push({ r: 0, a: .5 });
+    estado = s.estado;
+  }
+  el.estado.firstChild.nodeValue = ROTULOS[estado] || estado;
+  el.info.textContent = s.info || "";
+  if (s.legenda && s.legenda_id !== legendaId) {
+    legendaId = s.legenda_id;
+    el.legenda.textContent = s.legenda;               // textContent: nada vira HTML
+    el.legenda.classList.add("visivel");
+    clearTimeout(legendaTimer);
+    legendaTimer = setTimeout(() => el.legenda.classList.remove("visivel"), (s.legenda_s || 6) * 1000);
+  }
+  if (estado === "encerrada") {
+    el.legenda.classList.remove("visivel");
+    setTimeout(() => window.close(), 1800);           // depois do apagar suave
+  }
+}
+
+const fonte = new EventSource("/eventos");
+fonte.onopen = () => { conectado = true; };
+fonte.onmessage = (e) => { conectado = true; aplicar(JSON.parse(e.data)); };
+fonte.addEventListener("nivel", (e) => { const n = JSON.parse(e.data); alvoNivel = n.v; nivelEm = performance.now(); });
+fonte.onerror = () => { conectado = false; el.estado.firstChild.nodeValue = "desconectado"; el.info.textContent = ""; };
+
+// ---------------------------------------------------------------------------
+// Cena (canvas 2D, requestAnimationFrame)
+// ---------------------------------------------------------------------------
+const cv = document.getElementById("cena"), ctx = cv.getContext("2d", { alpha: false });
+let W = 0, H = 0, R = 0, cx = 0, cy = 0, dpr = 1;
+function medir() {
+  dpr = Math.min(window.devicePixelRatio || 1, 1.5);  // limite: tela 4K não multiplica o custo
+  W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cx = W / 2; cy = H / 2; R = Math.min(W, H) * 0.18;
+}
+addEventListener("resize", medir); medir();
+
+// Brilho pré-desenhado uma vez: cada partícula é só um drawImage (barato).
+const brilho = document.createElement("canvas"); brilho.width = brilho.height = 32;
+{ const g = brilho.getContext("2d"), r = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  r.addColorStop(0, "rgba(190,250,255,1)"); r.addColorStop(.25, "rgba(70,215,255,.55)");
+  r.addColorStop(1, "rgba(30,110,255,0)"); g.fillStyle = r; g.fillRect(0, 0, 32, 32); }
+
+function criarParticulas(n) {
+  return Array.from({ length: n }, () => ({
+    ang: Math.random() * Math.PI * 2, raio: 0.95 + Math.random() * 0.85,
+    vel: (0.15 + Math.random() * 0.5) * (Math.random() < .5 ? -1 : 1),
+    tam: 2 + Math.random() * 5, fase: Math.random() * Math.PI * 2,
+  }));
+}
+let particulas = criarParticulas(reduzido.matches ? 40 : 150);
+reduzido.addEventListener("change", () => { particulas = criarParticulas(reduzido.matches ? 40 : 150); });
+
+const atual = { brilho: 0, giro: .1, carga: 0, reage: 0 };
+const ondas = [];
+let t = 0, nivel = 0, anterior = performance.now(), rot = 0, cargaAng = 0, ultimoQuadro = 0;
+
+function quadro(agora) {
+  requestAnimationFrame(quadro);
+  if (reduzido.matches && agora - ultimoQuadro < 66) return;   // ~15 fps com movimento reduzido
+  ultimoQuadro = agora;
+  const dt = Math.min(0.05, (agora - anterior) / 1000); anterior = agora; t += dt;
+  const movimento = reduzido.matches ? 0.2 : 1;
+
+  // Nível suavizado: sobe rápido, desce devagar; some se o SSE parar de mandar.
+  const alvo = agora - nivelEm < 400 ? alvoNivel : 0;
+  nivel += (alvo - nivel) * (alvo > nivel ? 0.35 : 0.08);
+  const perfil = PERFIS[estado] || PERFIS.esperando;
+  const k = estado === "encerrada" ? 0.025 : 0.06;           // encerrada apaga mais devagar
+  for (const c of ["brilho", "giro", "carga", "reage"]) atual[c] += ((c === "brilho" && !conectado ? .12 : perfil[c]) - atual[c]) * k;
+  const n = nivel * atual.reage;
+  rot += dt * atual.giro * movimento;
+  cargaAng += dt * (2.4 + 2 * atual.carga) * movimento;
+
+  // Fundo com rastro curto (dá suavidade sem guardar histórico).
+  ctx.globalCompositeOperation = "source-over";
+  ctx.fillStyle = "rgba(2,6,11,0.38)"; ctx.fillRect(0, 0, W, H);
+  const b = atual.brilho;
+  if (b < 0.004) return;
+  ctx.globalCompositeOperation = "lighter";
+
+  // Núcleo
+  const rn = R * (0.40 + 0.16 * n + 0.02 * Math.sin(t * 1.3));
+  const gn = ctx.createRadialGradient(cx, cy, 0, cx, cy, rn * 1.9);
+  gn.addColorStop(0, `rgba(150,240,255,${0.55 * b})`); gn.addColorStop(.35, `rgba(40,170,255,${0.28 * b})`);
+  gn.addColorStop(1, "rgba(10,40,120,0)");
+  ctx.fillStyle = gn; ctx.beginPath(); ctx.arc(cx, cy, rn * 1.9, 0, Math.PI * 2); ctx.fill();
+
+  // Anéis segmentados, cada um girando num sentido
+  const aneis = [[0.62, [3, 9], 1.0, 1.2], [0.80, [26, 10, 4, 10], -0.6, 1.6], [1.0, [2, 5], 0.35, 1], [1.22, [60, 18], -0.25, 2.2]];
+  aneis.forEach(([f, traco, sentido, larg], i) => {
+    const r = R * f * (1 + 0.07 * n * (i + 1) / 4 + 0.012 * Math.sin(t * 0.8 + i));
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(rot * sentido * (1 + i * 0.35));
+    ctx.setLineDash(traco); ctx.lineWidth = larg;
+    ctx.strokeStyle = `rgba(${80 + i * 20},${200 + i * 8},255,${(0.22 + 0.1 * i) * b})`;
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  });
+  ctx.setLineDash([]);
+
+  // Coroa de marcas: altura reage ao nível (ouvindo/falando)
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(-rot * 0.5);
+  ctx.strokeStyle = `rgba(90,210,255,${0.35 * b})`; ctx.lineWidth = 1.4; ctx.beginPath();
+  for (let i = 0; i < 96; i++) {
+    const a = (i / 96) * Math.PI * 2;
+    const onda = 0.5 + 0.5 * Math.sin(i * 0.9 + t * 3.1) * Math.sin(i * 0.37 - t * 1.7);
+    const h = R * (0.03 + (0.04 + 0.22 * n) * onda);
+    const r0 = R * 1.42;
+    ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0); ctx.lineTo(Math.cos(a) * (r0 + h), Math.sin(a) * (r0 + h));
+  }
+  ctx.stroke(); ctx.restore();
+
+  // Arco de carregamento (transcrevendo/pensando)
+  if (atual.carga > 0.02) {
+    const rr = R * 1.22, ini = cargaAng, comp = Math.PI * 0.42;
+    for (let s = 0; s < 6; s++) {                               // rastro em degraus
+      ctx.strokeStyle = `rgba(140,235,255,${0.75 * b * atual.carga * (1 - s / 6)})`;
+      ctx.lineWidth = 3.2 - s * 0.4;
+      ctx.beginPath(); ctx.arc(cx, cy, rr, ini - s * comp / 6, ini - (s + 1) * comp / 6, true); ctx.stroke();
     }
-    if (s.estado === "encerrada") setTimeout(() => window.close(), 1500);
   }
 
-  const fonte = new EventSource("/eventos");
-  fonte.onmessage = (e) => render(JSON.parse(e.data));
-  fonte.onerror = () => { estadoEl.textContent = "desconectado"; luz.classList.remove("ativo"); };
+  // Partículas orbitando
+  for (const p of particulas) {
+    p.ang += dt * p.vel * (0.4 + atual.giro) * movimento;
+    const r = R * (p.raio + 0.32 * n * Math.sin(p.fase + t * 2)) ;
+    const x = cx + Math.cos(p.ang) * r, y = cy + Math.sin(p.ang) * r * 0.96;
+    const s = p.tam * (0.8 + 0.6 * n);
+    ctx.globalAlpha = Math.min(1, b * (0.35 + 0.4 * Math.sin(p.fase + t * 1.5) ** 2 + 0.3 * n));
+    ctx.drawImage(brilho, x - s, y - s, s * 2, s * 2);
+  }
+  ctx.globalAlpha = 1;
+
+  // Ondas: na troca de estado e nos picos da voz
+  if (!reduzido.matches && estado === "falando" && nivel > 0.55 && (ondas.length === 0 || ondas[ondas.length - 1].r > R * 0.5)) {
+    ondas.push({ r: R * 0.5, a: 0.4 * nivel });
+  }
+  for (let i = ondas.length - 1; i >= 0; i--) {
+    const o = ondas[i]; o.r += dt * R * 1.6; o.a -= dt * 0.35;
+    if (o.a <= 0) { ondas.splice(i, 1); continue; }
+    ctx.strokeStyle = `rgba(120,225,255,${o.a * b})`; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(cx, cy, o.r, 0, Math.PI * 2); ctx.stroke();
+  }
+}
+requestAnimationFrame(quadro);
+
+// Cursor some depois de 2 s parado; dica de F11 aparece ao abrir em tela cheia.
+let ocioso = 0;
+addEventListener("mousemove", () => { document.body.classList.remove("ocioso"); clearTimeout(ocioso);
+  ocioso = setTimeout(() => document.body.classList.add("ocioso"), 2000); });
+document.body.classList.add("ocioso");
+if (innerHeight >= screen.height - 2) {
+  el.dica.classList.add("visivel"); setTimeout(() => el.dica.classList.remove("visivel"), 4500);
+}
 </script>
 </body>
 </html>

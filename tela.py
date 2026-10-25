@@ -1,14 +1,18 @@
 """Tela local do modo sessão: HTTP só em 127.0.0.1 (stdlib), página única + SSE.
 
 GET /         -> tela.html (sem dependências externas)
-GET /eventos  -> Server-Sent Events com {estado, info, mensagens, versao}
+GET /eventos  -> Server-Sent Events:
+                 data: {estado, info, legenda, legenda_id, legenda_s, versao}
+                 event: nivel / data: {"f": "mic"|"voz", "v": 0..1}   (até ~20 por segundo)
 
-Não há rotas de escrita: a página só mostra o que o claps.py publica.
+Não há rotas de escrita, e o texto do usuário nunca sai daqui: a página recebe
+só o estado, os níveis de áudio e (se ligada) a última frase do Jarvis.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -18,24 +22,32 @@ from pathlib import Path
 
 ESTADOS = ("esperando", "ouvindo", "transcrevendo", "pensando", "falando", "encerrada")
 CANDIDATOS_CHROME = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
+INTERVALO_NIVEL_S = 0.05  # no máximo ~20 níveis por segundo no SSE
 _CSP = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
         "connect-src 'self'; img-src 'self' data:")
 
 
 class Tela:
-    def __init__(self, porta: int, pasta: Path, max_mensagens: int = 50):
+    def __init__(self, porta: int, pasta: Path, *, legenda: bool = True,
+                 legenda_s: float = 6.0, tela_cheia: bool = True):
         if not 1024 <= porta <= 65535:
             raise ValueError(f"porta da tela inválida: {porta}")
         self.porta = porta
         self.url = f"http://127.0.0.1:{porta}/"
         self._html = (pasta / "tela.html").read_bytes()
         self._perfil = pasta / ".chrome-tela"  # perfil próprio do Chrome (fora do git)
-        self._max = max_mensagens
+        self._legenda_ligada = legenda
+        self._legenda_s = float(legenda_s)
+        self._tela_cheia = tela_cheia
         self._cond = threading.Condition()
         self._versao = 0
         self._estado = "esperando"
         self._info = ""
-        self._mensagens: list[dict] = []
+        self._legenda = ""
+        self._legenda_id = 0
+        self._nivel = {"f": "mic", "v": 0.0}
+        self._nivel_versao = 0
+        self._nivel_t = 0.0
         self._parando = False
         self._srv: ThreadingHTTPServer | None = None
         self._janela: subprocess.Popen | None = None
@@ -50,22 +62,39 @@ class Tela:
         assert estado in ESTADOS, estado
         with self._cond:
             self._estado, self._info = estado, info
+            self._nivel = {"f": self._nivel["f"], "v": 0.0}  # cada estado começa do zero
+            self._nivel_versao += 1
             self._mudou()
 
     def mensagem(self, quem: str, texto: str) -> None:
+        """Só a fala do Jarvis vira legenda; o texto do usuário é descartado."""
+        if quem != "jarvis" or not self._legenda_ligada:
+            return
         with self._cond:
-            self._mensagens.append({"quem": quem, "texto": texto, "hora": time.strftime("%H:%M")})
-            del self._mensagens[: -self._max]
+            self._legenda = texto
+            self._legenda_id += 1
             self._mudou()
 
     def limpar(self) -> None:
         with self._cond:
-            self._mensagens.clear()
+            self._legenda = ""
             self._mudou()
 
+    def nivel(self, fonte: str, valor: float) -> None:
+        """Nível de áudio 0..1 ("mic" ou "voz"). Chamadas além de ~20/s são descartadas."""
+        agora = time.monotonic()
+        if agora - self._nivel_t < INTERVALO_NIVEL_S:
+            return
+        self._nivel_t = agora
+        with self._cond:
+            self._nivel = {"f": fonte, "v": round(min(1.0, max(0.0, float(valor))), 3)}
+            self._nivel_versao += 1
+            self._cond.notify_all()
+
     def _instantaneo(self) -> dict:
-        return {"estado": self._estado, "info": self._info,
-                "mensagens": list(self._mensagens), "versao": self._versao}
+        return {"estado": self._estado, "info": self._info, "legenda": self._legenda,
+                "legenda_id": self._legenda_id, "legenda_s": self._legenda_s,
+                "versao": self._versao}
 
     # --- servidor HTTP ----------------------------------------------------
 
@@ -99,19 +128,22 @@ class Tela:
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
-                visto = -1
+                visto, visto_nivel = -1, -1
                 try:
                     while not tela._parando:
                         with tela._cond:
-                            tela._cond.wait_for(lambda: tela._versao != visto or tela._parando,
-                                                timeout=15)
-                            snap = tela._instantaneo()
-                        if snap["versao"] == visto:
-                            self.wfile.write(b": ping\n\n")  # mantém a conexão viva
-                        else:
-                            visto = snap["versao"]
-                            dados = json.dumps(snap, ensure_ascii=False)
-                            self.wfile.write(f"data: {dados}\n\n".encode("utf-8"))
+                            tela._cond.wait_for(
+                                lambda: tela._parando or tela._versao != visto
+                                or tela._nivel_versao != visto_nivel, timeout=15)
+                            snap = tela._instantaneo() if tela._versao != visto else None
+                            nivel = dict(tela._nivel) if tela._nivel_versao != visto_nivel else None
+                            visto, visto_nivel = tela._versao, tela._nivel_versao
+                        partes = []
+                        if snap is not None:
+                            partes.append(f"data: {json.dumps(snap, ensure_ascii=False)}\n\n")
+                        if nivel is not None:
+                            partes.append(f"event: nivel\ndata: {json.dumps(nivel)}\n\n")
+                        self.wfile.write("".join(partes).encode("utf-8") if partes else b": ping\n\n")
                         self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError):
                     return
@@ -133,15 +165,20 @@ class Tela:
     # --- janela -----------------------------------------------------------
 
     def abrir_janela(self) -> str | None:
-        """Chrome em modo app (sem barra), com perfil próprio para poder fechar depois."""
+        """Chrome em modo app (sem barra), com perfil próprio para poder fechar depois.
+
+        Com tela_cheia, usa --start-fullscreen (o mesmo que apertar F11 ao abrir; sai com F11).
+        Não usa --kiosk, que não deixa sair da tela cheia.
+        """
         if self._janela is not None and self._janela.poll() is None:
             return "chrome"
         for nome in CANDIDATOS_CHROME:
             exe = shutil.which(nome)
             if exe:
+                tamanho = ["--start-fullscreen"] if self._tela_cheia else ["--window-size=900,900"]
                 self._janela = subprocess.Popen(
                     [exe, f"--app={self.url}", f"--user-data-dir={self._perfil}",
-                     "--no-first-run", "--no-default-browser-check", "--window-size=520,760"],
+                     "--no-first-run", "--no-default-browser-check", *tamanho],
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL, start_new_session=True,
                 )
@@ -153,6 +190,22 @@ class Tela:
                              start_new_session=True)
             return "xdg-open"
         return None
+
+    def cpu_janela_s(self) -> float | None:
+        """Tempo de CPU (s) de todos os processos do Chrome desta janela (mesma sessão Unix)."""
+        proc = self._janela
+        if proc is None or proc.poll() is not None:
+            return None
+        total, ticks = 0, os.sysconf("SC_CLK_TCK")
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open(f"/proc/{pid}/stat") as f:
+                    campos = f.read().rsplit(")", 1)[1].split()
+            except OSError:
+                continue
+            if int(campos[3]) == proc.pid:  # campo 6 do stat: id da sessão
+                total += int(campos[11]) + int(campos[12])  # utime + stime
+        return total / ticks
 
     def fechar_janela(self) -> None:
         proc, self._janela = self._janela, None

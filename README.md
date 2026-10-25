@@ -136,6 +136,12 @@ cumprimenta por voz e a conversa segue sem palmas, com memória das últimas
 palmas, ou `inatividade_s` sem fala. Transcrições vazias, curtas, repetitivas
 ou alucinações conhecidas do Whisper são ignoradas (motivo no `-v`).
 
+A tela é uma visualização em canvas (anéis e partículas, sem chat) que reage
+ao estado e ao nível do áudio: o microfone enquanto ouve e a voz do Jarvis
+enquanto fala. Abre em tela cheia (`[tela] tela_cheia`, sai com F11) e mostra
+só a última frase do Jarvis como legenda (`[tela] legenda`); o texto do
+usuário nunca é enviado à página.
+
 Comandos locais ficam em `[comandos.<nome>]` (frases fixas -> programa fixo,
 sem shell) e são reconhecidos antes de chamar o modelo. `--sem-tela` desliga a
 tela. Com `[sessao] ativo = false` (padrão), duas palmas = uma pergunta.

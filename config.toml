@@ -85,6 +85,9 @@ alucinacoes = ["legendas pela comunidade amara.org", "obrigado por assistir",
 ativo = true               # só é usada com [sessao] ativo = true
 porta = 8765               # só em 127.0.0.1
 abrir_janela = true        # Chrome --app (perfil próprio em .chrome-tela/); senão xdg-open
+tela_cheia = true          # --start-fullscreen (sai com F11); nunca --kiosk
+legenda = true             # mostra a última frase do Jarvis (o texto do usuário nunca aparece)
+legenda_segundos = 6       # some depois deste tempo
 
 # Comandos locais: frases fixas -> programa e argumentos fixos (sem shell).
 # Nada do que for falado ou gerado pelo modelo entra no comando.

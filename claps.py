@@ -27,6 +27,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 import unicodedata
@@ -35,6 +36,7 @@ import urllib.request
 import uuid
 import wave
 from collections import deque
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -239,6 +241,73 @@ def _encerrar(proc: subprocess.Popen) -> None:
             proc.wait()
 
 
+QUADRO_NIVEL_S = 0.05   # um nível de voz a cada 50 ms (~20 por segundo)
+LATENCIA_PLAY_S = 0.12  # atraso aproximado entre escrever no pw-play e sair no alto-falante
+
+
+def niveis_por_quadro(audio: np.ndarray, taxa: int, quadro_s: float = QUADRO_NIVEL_S) -> list[float]:
+    """RMS de cada quadro de `quadro_s` no ritmo em que o áudio vai tocar, normalizado 0..1."""
+    n = max(1, int(taxa * quadro_s))
+    k = len(audio) // n
+    if k == 0:
+        return []
+    q = np.asarray(audio[: k * n], dtype=np.float32).reshape(k, n)
+    return np.minimum(1.0, np.sqrt((q * q).mean(axis=1)) / 0.25).round(3).tolist()
+
+
+class _AgendaNiveis:
+    """Publica o nível de cada quadro da fala no instante em que ele deve estar tocando.
+
+    O pw-play recebe frases inteiras (o pipe guarda ~1,5 s), então o nível não pode
+    sair na hora da escrita: cada quadro ganha um horário na linha do tempo da fala.
+    """
+
+    def __init__(self, ao_nivel: Callable[[float], None]):
+        self._ao_nivel = ao_nivel
+        self._fila: deque[tuple[float, float]] = deque()
+        self._cond = threading.Condition()
+        self._fim = False
+        self._thread = threading.Thread(target=self._rodar, name="niveis-voz", daemon=True)
+        self._thread.start()
+
+    def agendar_bloco(self, audio: np.ndarray, taxa: int, fim_previsto: float) -> float:
+        """Agenda os quadros do bloco depois do que já está na fila; retorna o novo fim."""
+        inicio = max(time.monotonic() + LATENCIA_PLAY_S, fim_previsto)
+        niveis = niveis_por_quadro(audio, taxa)
+        with self._cond:
+            self._fila.extend((inicio + i * QUADRO_NIVEL_S, v) for i, v in enumerate(niveis))
+            self._cond.notify()
+        return inicio + len(niveis) * QUADRO_NIVEL_S
+
+    def encerrar(self) -> None:
+        """Chamado quando a reprodução já acabou (ou foi interrompida): o que sobrou na
+        fila está atrasado e é descartado; o zero final sai sempre por último."""
+        with self._cond:
+            self._fila.clear()
+            self._fim = True
+            self._cond.notify()
+        self._thread.join(timeout=2)
+        self._ao_nivel(0.0)
+
+    def _rodar(self) -> None:
+        while True:
+            with self._cond:
+                while not self._fila and not self._fim:
+                    self._cond.wait()
+                if not self._fila:
+                    return
+                instante, valor = self._fila[0]
+                espera = instante - time.monotonic()
+                if espera > 0:
+                    self._cond.wait(espera)
+                    continue
+                self._fila.popleft()
+            try:
+                self._ao_nivel(valor)
+            except Exception:  # a tela nunca pode derrubar a fala
+                pass
+
+
 TOM_MIN, TOM_MAX = 0.8, 1.0
 
 
@@ -290,8 +359,11 @@ class Voz:
                   f"({self.taxa_modelo} Hz); tom {tom:.2f} -> pw-play {self.taxa} Hz, "
                   f"velocidade {velocidade:.2f} -> length_scale {velocidade * tom:.3f}")
 
-    def falar(self, texto: str) -> None:
-        """Fala e só retorna quando o áudio termina. Ctrl+C para a fala e propaga."""
+    def falar(self, texto: str, ao_nivel: Callable[[float], None] | None = None) -> None:
+        """Fala e só retorna quando o áudio termina. Ctrl+C para a fala e propaga.
+
+        Com `ao_nivel`, publica o nível (0..1) da voz a cada 50 ms, no ritmo da reprodução.
+        """
         texto = limpar_para_fala(texto)
         if not texto:
             return
@@ -306,6 +378,8 @@ class Voz:
         primeiro: float | None = None
         sintese = 0.0  # só o tempo gasto gerando áudio, sem a espera do pipe
         amostras = 0
+        agenda = _AgendaNiveis(ao_nivel) if ao_nivel is not None else None
+        fim_previsto = 0.0
         try:
             frases = iter(self.voz.synthesize(texto, syn_config=self.syn))
             while True:
@@ -317,14 +391,21 @@ class Voz:
                 sintese += time.monotonic() - t1
                 if primeiro is None:
                     primeiro = time.monotonic() - t0
+                if agenda is not None:
+                    fim_previsto = agenda.agendar_bloco(bloco.audio_float_array, self.taxa,
+                                                        fim_previsto)
                 dados = bloco.audio_int16_bytes
                 amostras += len(dados) // 2
                 player.stdin.write(dados)
                 player.stdin.flush()
             player.stdin.close()
             player.wait()
+            if agenda is not None:
+                agenda.encerrar()
         except BaseException:
             _encerrar(player)
+            if agenda is not None:
+                agenda.encerrar()
             raise
         if self.verboso:
             dur = amostras / self.taxa
@@ -423,7 +504,8 @@ PALMAS = object()  # sentinela de gravar_fala: duas palmas durante a espera pela
 
 def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False,
                 espera_fala_s: float | None = None,
-                detector: "DetectorPalmas | None" = None) -> "bytes | None | object":
+                detector: "DetectorPalmas | None" = None,
+                ao_nivel: Callable[[float], None] | None = None) -> "bytes | None | object":
     """Grava na memória até o silêncio. Retorna um WAV (bytes) ou None se ninguém falou.
 
     Com `detector`, duas palmas antes de a fala começar retornam PALMAS.
@@ -458,6 +540,8 @@ def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False,
         t = mic.tempo
         pico, rms = medir(bloco)
         suave = mm.adicionar(rms)
+        if ao_nivel is not None:
+            ao_nivel(suave)
 
         if not falando:
             if detector is not None and detector.processar(pico, t):
@@ -667,6 +751,15 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     comandos = carregar_comandos(cfg)
     memoria = Memoria(cfg["servidor"].get("system_prompt", ""), int(s.get("max_trocas", 10)))
     det = DetectorPalmas(cfg)
+    lim = float(cfg["gravacao"]["silencio_rms"])
+    nivel_mic = nivel_voz = None
+    if tela is not None:
+        def nivel_mic(rms: float) -> None:
+            # 0 abaixo de metade do limiar de silêncio; 1 em ~3,5x o limiar.
+            tela.nivel("mic", (rms - 0.5 * lim) / (3 * lim))
+
+        def nivel_voz(valor: float) -> None:
+            tela.nivel("voz", valor)
 
     def dizer(texto: str) -> None:
         print(f"\nJarvis: {texto}\n")
@@ -675,7 +768,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             tela.estado("falando")
         if voz is not None:
             try:
-                voz.falar(texto)  # bloqueia: o microfone só reabre depois
+                voz.falar(texto, ao_nivel=nivel_voz)  # bloqueia: o microfone só reabre depois
             except Exception as e:
                 print(f"  ⚠ Voz falhou: {e}. Seguindo só com texto.")
 
@@ -686,10 +779,14 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             tela.abrir_janela()
     print("🟢 Sessão aberta: encerre com 'encerrar', duas palmas ou silêncio.")
     motivo = "interrompida"
+    cpu_ini: float | None = None  # CPU do Chrome medida a partir da 1ª escuta (sem a abertura)
+    t_janela = 0.0
     try:
         dizer(saudacao(cfg))
         ultimo = time.monotonic()
         while True:
+            if verboso and tela is not None and cpu_ini is None:
+                cpu_ini, t_janela = tela.cpu_janela_s(), time.monotonic()
             if inatividade - (time.monotonic() - ultimo) <= 0:
                 motivo = f"{inatividade:.0f} s sem fala"
                 dizer(aviso_fim)
@@ -703,7 +800,8 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                     tela.estado("ouvindo", f"encerra em {restante:.0f} s sem fala")
                 print("🎙  Ouvindo…")
                 det.reiniciar()
-                wav = gravar_fala(cfg, mic, verboso, espera_fala_s=restante, detector=det)
+                wav = gravar_fala(cfg, mic, verboso, espera_fala_s=restante, detector=det,
+                                  ao_nivel=nivel_mic)
             if wav is PALMAS:
                 motivo = "duas palmas"
                 dizer(aviso_fim)
@@ -754,7 +852,12 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         print(f"🔴 Sessão encerrada ({motivo}).")
         if tela is not None:
             tela.estado("encerrada", motivo)
-            time.sleep(0.3)  # a página recebe o estado antes de a janela fechar
+            if cpu_ini is not None:
+                cpu_fim, dur = tela.cpu_janela_s(), time.monotonic() - t_janela
+                if cpu_fim is not None and dur > 1:
+                    print(f"  (Chrome da tela: {100 * (cpu_fim - cpu_ini) / dur:.0f}% de um "
+                          f"núcleo em média durante {dur:.0f} s)")
+            time.sleep(1.5)  # deixa a página apagar suavemente antes de a janela fechar
             tela.fechar_janela()
 
 
@@ -778,7 +881,9 @@ def iniciar_tela(cfg: dict) -> "Tela | None":
         return None
     from tela import Tela
     try:
-        tela = Tela(int(t.get("porta", 8765)), PASTA)
+        tela = Tela(int(t.get("porta", 8765)), PASTA, legenda=bool(t.get("legenda", True)),
+                    legenda_s=float(t.get("legenda_segundos", 6)),
+                    tela_cheia=bool(t.get("tela_cheia", True)))
         tela.iniciar()
     except (OSError, ValueError) as e:
         print(f"⚠ Tela indisponível: {e}. Seguindo sem tela.")
