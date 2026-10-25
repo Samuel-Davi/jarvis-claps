@@ -12,6 +12,7 @@ O áudio vem do `pw-record` (PipeWire) como PCM cru por pipe. Só fala com
     .venv/bin/python claps.py --calibrar      # mede ruído, palmas e fala
     .venv/bin/python claps.py --calibrar --salvar
     .venv/bin/python claps.py --testar-servidor   # não usa o microfone
+    .venv/bin/python claps.py --testar-voz "Olá"  # só a voz (Piper), sem microfone nem servidor
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import unicodedata
 import urllib.error
 import urllib.request
 import uuid
@@ -98,7 +100,9 @@ class Microfone:
         if self.dispositivo:
             cmd += ["--target", self.dispositivo]
         cmd.append("-")
-        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        # Sessão própria: o Ctrl+C chega só ao Python, que encerra o processo em fechar().
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                     start_new_session=True)
         self.amostras_lidas = 0
 
     def fechar(self) -> None:
@@ -179,6 +183,157 @@ def tocar_bipe(cfg: dict) -> None:
                        input=pcm, stderr=subprocess.DEVNULL, timeout=5, check=False)
     except (OSError, subprocess.TimeoutExpired):
         print("\a", end="", flush=True)
+
+
+# ---------------------------------------------------------------------------
+# Voz (Piper TTS, local)
+# ---------------------------------------------------------------------------
+
+_RE_THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_RE_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_RE_URL = re.compile(r"https?://\S+")
+_RE_INICIO_LINHA = re.compile(r"^\s*(#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)", re.MULTILINE)
+# Asterisco/sublinhado só como marcação (colados a palavra de um lado só): "3*4" e snake_case ficam.
+_RE_MARCAS = re.compile(r"\*\*|__|~~|`+|(?<!\w)[*_](?=\S)|(?<=\S)[*_](?!\w)")
+_RE_SEPARADOR_TABELA = re.compile(r"[\s|:\-]+")
+_INVISIVEIS = {"\ufe0e", "\ufe0f", "\u200d"}  # seletores de variação e ZWJ (emojis)
+
+
+def limpar_para_fala(texto: str) -> str:
+    """Remove pensamento, markdown, URLs, emojis e símbolos, deixando texto falável."""
+    texto = _RE_THINK.sub(" ", texto)
+    texto = _RE_LINK.sub(r"\1", texto)
+    texto = _RE_URL.sub(" ", texto)
+    texto = _RE_INICIO_LINHA.sub("", texto)
+    texto = _RE_MARCAS.sub("", texto)
+    texto = "".join(
+        ch for ch in texto
+        if ch not in _INVISIVEIS and unicodedata.category(ch) not in ("So", "Sk", "Cs", "Co")
+    )
+    linhas = []
+    for linha in texto.splitlines():
+        linha = linha.strip()
+        if not linha or _RE_SEPARADOR_TABELA.fullmatch(linha):
+            continue
+        linha = linha.strip("|").replace("|", ",").strip()
+        # Linha sem pontuação final vira frase, para o Piper pausar entre elas.
+        linhas.append(linha if linha[-1] in ".!?…:;," else linha + ".")
+    return re.sub(r"\s+([,.;:!?])", r"\1", re.sub(r"\s+", " ", " ".join(linhas))).strip()
+
+
+def _encerrar(proc: subprocess.Popen) -> None:
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+TOM_MIN, TOM_MAX = 0.8, 1.0
+
+
+class Voz:
+    """Piper TTS local. Toca por pipe no pw-play, frase por frase; nada vai para o disco.
+
+    `tom` < 1 deixa a voz mais grave: o pw-play toca a uma taxa menor que a do
+    modelo (taxa * tom) e a síntese é acelerada na mesma proporção
+    (length_scale * tom), para a duração final ficar parecida.
+    """
+
+    def __init__(self, cfg: dict, verboso: bool = False, tom: float | None = None,
+                 velocidade: float | None = None, voz: str | None = None):
+        v = cfg["voz"]
+        nome = voz or v["modelo"]  # --voz sobrepõe [voz] modelo
+        self.verboso = verboso
+        tom = float(v.get("tom", 1.0) if tom is None else tom)
+        velocidade = float(v.get("velocidade", 1.0) if velocidade is None else velocidade)
+        if not TOM_MIN <= tom <= TOM_MAX:
+            ajustado = min(TOM_MAX, max(TOM_MIN, tom))
+            print(f"  ⚠ tom {tom} fora de [{TOM_MIN}, {TOM_MAX}]; usando {ajustado}")
+            tom = ajustado
+        if velocidade <= 0:
+            raise RuntimeError(f"velocidade precisa ser > 0 (recebi {velocidade})")
+        self.tom = tom
+        if Path(nome).name != nome:
+            raise RuntimeError(f"nome de voz inválido: {nome!r} (use só o nome, sem pasta)")
+        pasta = PASTA / v.get("pasta", "voices")
+        modelo = pasta / f"{nome}.onnx"
+        if not modelo.is_file() or not modelo.with_suffix(".onnx.json").is_file():
+            baixadas = sorted(p.stem for p in pasta.glob("*.onnx")
+                              if p.with_suffix(".onnx.json").is_file()) if pasta.is_dir() else []
+            raise RuntimeError(f"voz não encontrada: {modelo} (e o .onnx.json). "
+                               f"Baixadas em {pasta}: {', '.join(baixadas) or 'nenhuma'}")
+        try:
+            from piper import PiperVoice, SynthesisConfig
+        except ImportError as e:
+            raise RuntimeError(f"piper-tts não está instalado no venv ({e})") from None
+        if shutil.which("pw-play") is None:
+            raise RuntimeError("pw-play não encontrado (precisa do PipeWire)")
+        t0 = time.monotonic()
+        self.voz = PiperVoice.load(str(modelo))
+        self.taxa_modelo = int(self.voz.config.sample_rate)  # 22050 para pt_BR-faber-medium
+        self.taxa = round(self.taxa_modelo * tom)  # taxa entregue ao pw-play
+        self.syn = SynthesisConfig(length_scale=velocidade * tom,
+                                   volume=float(v.get("volume", 1.0)))
+        if verboso:
+            print(f"  voz {nome} carregada em {time.monotonic() - t0:.2f}s "
+                  f"({self.taxa_modelo} Hz); tom {tom:.2f} -> pw-play {self.taxa} Hz, "
+                  f"velocidade {velocidade:.2f} -> length_scale {velocidade * tom:.3f}")
+
+    def falar(self, texto: str) -> None:
+        """Fala e só retorna quando o áudio termina. Ctrl+C para a fala e propaga."""
+        texto = limpar_para_fala(texto)
+        if not texto:
+            return
+        # Sessão própria: quem encerra o pw-play no Ctrl+C é o Python (em _encerrar).
+        player = subprocess.Popen(
+            ["pw-play", "--rate", str(self.taxa), "--channels", "1",
+             "--format", "s16", "--raw", "-"],
+            stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
+        )
+        assert player.stdin is not None
+        t0 = time.monotonic()
+        primeiro: float | None = None
+        sintese = 0.0  # só o tempo gasto gerando áudio, sem a espera do pipe
+        amostras = 0
+        try:
+            frases = iter(self.voz.synthesize(texto, syn_config=self.syn))
+            while True:
+                t1 = time.monotonic()
+                try:
+                    bloco = next(frases)
+                except StopIteration:
+                    break
+                sintese += time.monotonic() - t1
+                if primeiro is None:
+                    primeiro = time.monotonic() - t0
+                dados = bloco.audio_int16_bytes
+                amostras += len(dados) // 2
+                player.stdin.write(dados)
+                player.stdin.flush()
+            player.stdin.close()
+            player.wait()
+        except BaseException:
+            _encerrar(player)
+            raise
+        if self.verboso:
+            dur = amostras / self.taxa
+            if dur:
+                print(f"  voz: 1º áudio em {primeiro:.2f}s, síntese {sintese:.2f}s, "
+                      f"áudio {dur:.2f}s (RTF {sintese / dur:.2f})")
+
+
+def carregar_voz(cfg: dict, verboso: bool, tom: float | None = None,
+                 velocidade: float | None = None, voz: str | None = None) -> "Voz | None":
+    if not cfg.get("voz", {}).get("ativo", False):
+        return None
+    try:
+        return Voz(cfg, verboso, tom=tom, velocidade=velocidade, voz=voz)
+    except Exception as e:
+        print(f"⚠ Voz indisponível: {e}. Seguindo só com texto.")
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -436,8 +591,8 @@ def testar_servidor(cfg: dict) -> bool:
 # Modos
 # ---------------------------------------------------------------------------
 
-def responder(cfg: dict, wav: bytes | None) -> None:
-    """Transcreve e conversa. Roda com o microfone já fechado."""
+def responder(cfg: dict, wav: bytes | None, voz: "Voz | None" = None) -> None:
+    """Transcreve, conversa e fala. Roda com o microfone já fechado."""
     if wav is None:
         print("  Nada ouvido. Voltando a escutar.")
         return
@@ -450,9 +605,14 @@ def responder(cfg: dict, wav: bytes | None) -> None:
     t0 = time.monotonic()
     resposta = conversar(cfg, texto)
     print(f"\nJarvis ({time.monotonic() - t0:.1f}s):\n{resposta.strip()}\n")
+    if voz is not None:
+        try:
+            voz.falar(resposta)  # bloqueia até o fim: o microfone só reabre depois
+        except Exception as e:
+            print(f"  ⚠ Voz falhou: {e}. Seguindo só com texto.")
 
 
-def modo_escuta(cfg: dict, verboso: bool) -> None:
+def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None) -> None:
     det = DetectorPalmas(cfg)
     espera = float(cfg["palmas"]["espera_apos_ativar_s"])
     print(f"Escutando… bata duas palmas (limiar {det.limiar:.2f}). Ctrl+C para sair.")
@@ -485,7 +645,7 @@ def modo_escuta(cfg: dict, verboso: bool) -> None:
             time.sleep(3)
             continue
         try:
-            responder(cfg, wav)
+            responder(cfg, wav, voz)
         except (RuntimeError, OSError) as e:
             print(f"  Erro: {e}")
         print("Escutando… (Ctrl+C para sair)")
@@ -570,12 +730,29 @@ def main() -> None:
     ap.add_argument("--calibrar", action="store_true", help="mede ruído, palmas e fala")
     ap.add_argument("--salvar", action="store_true", help="com --calibrar, grava os valores no config")
     ap.add_argument("--testar-servidor", action="store_true", help="só verifica a API, sem microfone")
+    ap.add_argument("--testar-voz", metavar="TEXTO",
+                    help="só fala TEXTO com a voz configurada (sem microfone nem servidor)")
+    ap.add_argument("--voz", metavar="NOME",
+                    help="sobrepõe [voz] modelo (ex.: pt_BR-jeff-medium; precisa estar em voices/)")
+    ap.add_argument("--tom", type=float, metavar="T",
+                    help=f"sobrepõe [voz] tom ({TOM_MIN}–{TOM_MAX}; menor = mais grave)")
+    ap.add_argument("--velocidade", type=float, metavar="V",
+                    help="sobrepõe [voz] velocidade (length_scale; > 1 mais lento)")
     ap.add_argument("-v", "--verboso", action="store_true", help="mostra o medidor de volume")
     args = ap.parse_args()
 
     cfg = carregar_config(args.config)
     if args.testar_servidor:
         sys.exit(0 if testar_servidor(cfg) else 1)
+    if args.testar_voz is not None:
+        try:
+            Voz(cfg, verboso=True, tom=args.tom, velocidade=args.velocidade,
+                voz=args.voz).falar(args.testar_voz)
+        except KeyboardInterrupt:
+            print("\nEncerrado.")
+        except Exception as e:
+            sys.exit(f"Voz falhou: {e}")
+        return
     for prog in ("pw-record", "pw-play"):
         if shutil.which(prog) is None:
             sys.exit(f"{prog} não encontrado (precisa do PipeWire).")
@@ -585,7 +762,8 @@ def main() -> None:
         else:
             if not testar_servidor(cfg):
                 print("Aviso: a API não respondeu; rode `jarvis gui` ou `jarvis start` antes.")
-            modo_escuta(cfg, args.verboso)
+            modo_escuta(cfg, args.verboso,
+                        carregar_voz(cfg, args.verboso, args.tom, args.velocidade, args.voz))
     except KeyboardInterrupt:
         print("\nEncerrado.")
     except (RuntimeError, OSError) as e:

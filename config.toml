@@ -39,6 +39,15 @@ system_prompt = "Você é o Jarvis, um assistente local por voz. Responda em por
 timeout_transcricao_s = 60
 timeout_chat_s = 180
 
+[voz]
+# Piper TTS local (pacote piper-tts). Arquivos em <pasta>/<modelo>.onnx e .onnx.json.
+ativo = true
+modelo = "pt_BR-cadu-medium"
+pasta = "voices"
+velocidade = 0.65           # length_scale: > 1 mais lento, < 1 mais rápido
+tom = 1.0                  # 0.8 a 1.0; < 1 mais grave (toca a taxa*tom e compensa a velocidade)
+volume = 1.0               # 0.0 a 1.0 (multiplica o áudio sintetizado)
+
 [bipe]
 ativo = true
 freq_hz = 880

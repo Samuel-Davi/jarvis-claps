@@ -31,7 +31,7 @@ uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
 ```
 
-Única dependência: `numpy`.
+Dependências: `numpy` e `piper-tts` (voz).
 
 ## Uso
 
@@ -43,7 +43,10 @@ uv pip install --python .venv/bin/python -r requirements.txt
 .venv/bin/python claps.py --calibrar
 .venv/bin/python claps.py --calibrar --salvar   # grava limiar e silencio_rms no config.toml
 
-# 3) Escutar
+# 3) Testar só a voz (sem microfone e sem servidor)
+.venv/bin/python claps.py --testar-voz "Olá, eu sou o Jarvis."
+
+# 4) Escutar
 .venv/bin/python claps.py
 .venv/bin/python claps.py -v    # com medidor de volume, útil para ajustar o limiar
 ```
@@ -54,6 +57,39 @@ tempo máximo, modelo, idioma, `system_prompt`, bipe).
 O silêncio do fim da fala é cortado antes do envio (fica só `manter_silencio_s`).
 No servidor, o áudio recebido é gravado num arquivo temporário em `/tmp`
 (tmpfs, na memória) só durante a transcrição e apagado logo em seguida.
+
+## Voz (Piper TTS, local)
+
+A resposta é falada pelo [Piper](https://github.com/OHF-voice/piper1-gpl)
+(`piper-tts`, licença GPL-3.0-or-later), com a voz `pt_BR-faber-medium`
+(dataset CC0) do repositório `rhasspy/piper-voices`. O texto é limpo de
+markdown, links e emojis, e tocado frase por frase pelo `pw-play`, por pipe
+(nada é gravado em disco). O microfone fica fechado enquanto o Jarvis fala.
+Ctrl+C interrompe a fala. Desative em `[voz] ativo = false`.
+
+`[voz] tom` (0,8 a 1,0) deixa a voz mais grave sem mudar muito a duração.
+Para testar combinações sem editar o config:
+
+```bash
+.venv/bin/python claps.py --testar-voz "Bom dia, senhor." --tom 0.9 --velocidade 1.1
+.venv/bin/python claps.py --testar-voz "Bom dia, senhor." --voz pt_BR-jeff-medium
+```
+
+`--voz NOME` troca a voz só naquela execução (o arquivo `voices/NOME.onnx` e o
+`.onnx.json` precisam estar baixados). Para trocar de forma permanente, edite
+`[voz] modelo` no `config.toml`.
+
+Baixar a voz (já feito na instalação; confira o SHA-256):
+
+```bash
+mkdir -p voices
+B=https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/faber/medium
+curl -fL -o voices/pt_BR-faber-medium.onnx      "$B/pt_BR-faber-medium.onnx"
+curl -fL -o voices/pt_BR-faber-medium.onnx.json "$B/pt_BR-faber-medium.onnx.json"
+echo "858555e3a064209c57088fe6bd70c4c3dc54d03eaa00c45d5ecaf43a33f95aa7  voices/pt_BR-faber-medium.onnx" | sha256sum -c -
+```
+
+A pasta `voices/` fica fora do git.
 
 ## Como parar
 
