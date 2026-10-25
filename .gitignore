@@ -2,3 +2,6 @@
 __pycache__/
 *.bak*
 voices/
+debug_audio/
+.venv-stt/
+.chrome-tela/

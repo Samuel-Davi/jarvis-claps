@@ -91,6 +91,39 @@ echo "858555e3a064209c57088fe6bd70c4c3dc54d03eaa00c45d5ecaf43a33f95aa7  voices/p
 
 A pasta `voices/` fica fora do git.
 
+## Comparar transcrições (debug do STT)
+
+`--salvar-audio` grava cada WAV enviado ao servidor em `debug_audio/` (fora do
+git). Atenção: são gravações da sua voz em disco; apague a pasta quando não
+precisar mais. Depois, `comparar_stt.py` transcreve esses arquivos com o
+faster-whisper direto (sem o servidor), em `language="pt"`, e mostra texto e
+tempo por arquivo e por configuração. Ele usa um venv separado, `.venv-stt`:
+
+```bash
+uv venv --python 3.13 .venv-stt
+uv pip install --python .venv-stt/bin/python -r requirements-stt.txt
+uv pip install --python .venv-stt/bin/python -r requirements-stt-cuda.txt   # só para --device cuda
+
+.venv/bin/python claps.py --salvar-audio          # fale algumas frases
+.venv-stt/bin/python comparar_stt.py --modelo base small --device cpu cuda --permitir-download
+```
+
+Sem `--permitir-download`, o script usa só os modelos que já estão no cache do
+Hugging Face (`~/.cache/huggingface/hub`).
+
+## Modo sessão (conversa contínua)
+
+Com `[sessao] ativo = true`, duas palmas abrem uma sessão: abre a tela local
+(Chrome `--app` em `http://127.0.0.1:8765/`, ou o navegador padrão), o Jarvis
+cumprimenta por voz e a conversa segue sem palmas, com memória das últimas
+`max_trocas` trocas. A sessão encerra com "encerrar"/"tchau"/"até logo", duas
+palmas, ou `inatividade_s` sem fala. Transcrições vazias, curtas, repetitivas
+ou alucinações conhecidas do Whisper são ignoradas (motivo no `-v`).
+
+Comandos locais ficam em `[comandos.<nome>]` (frases fixas -> programa fixo,
+sem shell) e são reconhecidos antes de chamar o modelo. `--sem-tela` desliga a
+tela. Com `[sessao] ativo = false` (padrão), duas palmas = uma pergunta.
+
 ## Como parar
 
 - `Ctrl+C` no terminal onde está rodando. O `pw-record` é encerrado junto.

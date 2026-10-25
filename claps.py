@@ -13,6 +13,7 @@ O áudio vem do `pw-record` (PipeWire) como PCM cru por pipe. Só fala com
     .venv/bin/python claps.py --calibrar --salvar
     .venv/bin/python claps.py --testar-servidor   # não usa o microfone
     .venv/bin/python claps.py --testar-voz "Olá"  # só a voz (Piper), sem microfone nem servidor
+    .venv/bin/python claps.py --salvar-audio      # também salva cada WAV enviado em debug_audio/
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ import urllib.request
 import uuid
 import wave
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -41,6 +43,12 @@ import numpy as np
 HOST = "127.0.0.1"  # fixo de propósito: nunca falar com outra máquina
 PASTA = Path(__file__).resolve().parent
 CONFIG_PADRAO = PASTA / "config.toml"
+
+# Módulos irmãos (sessao.py, tela.py), mesmo com `python -I` (que não põe a pasta do script no path).
+if str(PASTA) not in sys.path:
+    sys.path.insert(0, str(PASTA))
+from sessao import (FiltroTranscricao, Memoria, achar_comando, carregar_comandos,  # noqa: E402
+                    eh_encerramento, executar_comando, saudacao)
 
 # Ignora HTTP_PROXY/HTTPS_PROXY do ambiente: as requisições vão direto ao localhost.
 _HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -410,8 +418,15 @@ def posicionar_apos_bipe(cfg: dict, mic: Microfone) -> None:
     mic.descartar(max(0.0, alvo - mic.tempo))
 
 
-def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False) -> bytes | None:
+PALMAS = object()  # sentinela de gravar_fala: duas palmas durante a espera pela fala
+
+
+def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False,
+                espera_fala_s: float | None = None,
+                detector: "DetectorPalmas | None" = None) -> "bytes | None | object":
     """Grava na memória até o silêncio. Retorna um WAV (bytes) ou None se ninguém falou.
+
+    Com `detector`, duas palmas antes de a fala começar retornam PALMAS.
 
     Decisões usam o RMS suavizado (mediana móvel de `suavizacao_blocos`). A fala
     começa após `inicio_fala_blocos` blocos suavizados seguidos acima de
@@ -419,6 +434,7 @@ def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False) -> bytes | Non
     """
     g = cfg["gravacao"]
     lim = float(g["silencio_rms"])
+    espera = float(g["espera_fala_s"] if espera_fala_s is None else espera_fala_s)
     n_suav = int(g["suavizacao_blocos"])
     n_inicio = int(g["inicio_fala_blocos"])
     bloco_s = mic.amostras_bloco / mic.taxa
@@ -440,10 +456,12 @@ def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False) -> bytes | Non
     while True:
         bloco = mic.ler_bloco()
         t = mic.tempo
-        _, rms = medir(bloco)
+        pico, rms = medir(bloco)
         suave = mm.adicionar(rms)
 
         if not falando:
+            if detector is not None and detector.processar(pico, t):
+                return PALMAS
             pre.append((bloco, rms, suave))
             acima_seguidos = acima_seguidos + 1 if suave >= lim else 0
             if acima_seguidos >= n_inicio:
@@ -454,9 +472,9 @@ def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False) -> bytes | Non
                     suaves.append(s)
                 blocos_com_som = len(blocos)
                 ultimo_som = t
-            elif t - inicio >= g["espera_fala_s"]:
+            elif t - inicio >= espera:
                 if verboso:
-                    print(f"\r  nenhuma fala acima de {lim:.3f} em {g['espera_fala_s']} s"
+                    print(f"\r  nenhuma fala acima de {lim:.3f} em {espera:.0f} s"
                           f" (último RMS suavizado {suave:.3f})" + " " * 10)
                 return None
         else:
@@ -494,6 +512,16 @@ def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False) -> bytes | Non
         w.setframerate(mic.taxa)
         w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
     return buf.getvalue()
+
+
+def salvar_wav_debug(wav: bytes) -> Path:
+    """Salva o WAV enviado em debug_audio/AAAAMMDD-HHMMSS-mmm.wav (só com --salvar-audio)."""
+    pasta = PASTA / "debug_audio"
+    pasta.mkdir(exist_ok=True)
+    agora = datetime.now()
+    caminho = pasta / f"{agora:%Y%m%d-%H%M%S}-{agora.microsecond // 1000:03d}.wav"
+    caminho.write_bytes(wav)
+    return caminho
 
 
 def _resumo_gravacao(suaves: list[float], rms_brutos: list[float], lim: float,
@@ -552,12 +580,14 @@ def transcrever(cfg: dict, wav: bytes) -> dict:
     return _requisitar(req, cfg["servidor"]["timeout_transcricao_s"])
 
 
-def conversar(cfg: dict, texto: str) -> str:
+def conversar(cfg: dict, texto: str, mensagens: list[dict] | None = None) -> str:
+    """Sem `mensagens`, envia system_prompt + texto; o modo sessão passa o histórico pronto."""
     s = cfg["servidor"]
-    mensagens = []
-    if s.get("system_prompt", "").strip():
-        mensagens.append({"role": "system", "content": s["system_prompt"].strip()})
-    mensagens.append({"role": "user", "content": texto})
+    if mensagens is None:
+        mensagens = []
+        if s.get("system_prompt", "").strip():
+            mensagens.append({"role": "system", "content": s["system_prompt"].strip()})
+        mensagens.append({"role": "user", "content": texto})
     payload = {
         "model": s["modelo"],
         "messages": mensagens,
@@ -612,9 +642,132 @@ def responder(cfg: dict, wav: bytes | None, voz: "Voz | None" = None) -> None:
             print(f"  ⚠ Voz falhou: {e}. Seguindo só com texto.")
 
 
-def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None) -> None:
+def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
+                    verboso: bool = False, salvar_audio: bool = False) -> None:
+    """Sessão aberta por duas palmas: cumprimenta e conversa sem palmas até encerrar.
+
+    Encerra com uma frase de [sessao] frases_encerrar, duas palmas enquanto ouve,
+    ou `inatividade_s` sem fala aceita. O microfone fica fechado enquanto o
+    Jarvis fala e é reaberto (descartando o transitório) a cada vez que ouve.
+    """
+    s = cfg["sessao"]
+    inatividade = float(s.get("inatividade_s", 20))
+    aviso_fim = s.get("aviso_encerramento", "Encerrando a sessão, senhor.")
+    filtro = FiltroTranscricao(cfg)
+    comandos = carregar_comandos(cfg)
+    memoria = Memoria(cfg["servidor"].get("system_prompt", ""), int(s.get("max_trocas", 10)))
+    det = DetectorPalmas(cfg)
+
+    def dizer(texto: str) -> None:
+        print(f"\nJarvis: {texto}\n")
+        if tela is not None:
+            tela.mensagem("jarvis", texto)
+            tela.estado("falando")
+        if voz is not None:
+            try:
+                voz.falar(texto)  # bloqueia: o microfone só reabre depois
+            except Exception as e:
+                print(f"  ⚠ Voz falhou: {e}. Seguindo só com texto.")
+
+    if tela is not None:
+        tela.limpar()
+        tela.estado("falando")
+        if cfg.get("tela", {}).get("abrir_janela", True):
+            tela.abrir_janela()
+    print("🟢 Sessão aberta: encerre com 'encerrar', duas palmas ou silêncio.")
+    motivo = "interrompida"
+    try:
+        dizer(saudacao(cfg))
+        ultimo = time.monotonic()
+        while True:
+            if inatividade - (time.monotonic() - ultimo) <= 0:
+                motivo = f"{inatividade:.0f} s sem fala"
+                dizer(aviso_fim)
+                break
+            with Microfone(cfg) as mic:
+                mic.descartar(float(cfg["gravacao"]["descartar_abertura_s"]))
+                if s.get("bipe_ouvindo", True):
+                    posicionar_apos_bipe(cfg, mic)  # bipe + descarte do próprio bipe
+                restante = max(0.5, inatividade - (time.monotonic() - ultimo))
+                if tela is not None:
+                    tela.estado("ouvindo", f"encerra em {restante:.0f} s sem fala")
+                print("🎙  Ouvindo…")
+                det.reiniciar()
+                wav = gravar_fala(cfg, mic, verboso, espera_fala_s=restante, detector=det)
+            if wav is PALMAS:
+                motivo = "duas palmas"
+                dizer(aviso_fim)
+                break
+            if wav is None:
+                continue  # o começo do laço confere a inatividade
+            if salvar_audio:
+                try:
+                    print(f"  💾 áudio salvo: {salvar_wav_debug(wav).relative_to(PASTA)}")
+                except OSError as e:
+                    print(f"  ⚠ não consegui salvar o áudio: {e}")
+            if tela is not None:
+                tela.estado("transcrevendo")
+            r = transcrever(cfg, wav)
+            texto = (r.get("text") or "").strip()
+            recusa = filtro.avaliar(r)
+            if recusa:
+                if verboso:
+                    print(f"  (ignorado: {recusa})")
+                continue  # transcrição recusada não renova a inatividade
+            print(f"  Você: {texto}")
+            if tela is not None:
+                tela.mensagem("voce", texto)
+            if eh_encerramento(cfg, texto):
+                motivo = "pedido"
+                dizer(s.get("despedida", "Até logo, senhor."))
+                break
+            cmd = achar_comando(comandos, texto)  # comandos fixos ANTES do LLM
+            if cmd is not None:
+                try:
+                    executar_comando(cmd)
+                    dizer(cmd.resposta)
+                except (RuntimeError, OSError) as e:
+                    print(f"  ⚠ comando {cmd.nome} falhou: {e}")
+                    dizer("Não consegui executar esse comando, senhor.")
+            else:
+                if tela is not None:
+                    tela.estado("pensando")
+                t0 = time.monotonic()
+                resposta = conversar(cfg, texto, memoria.mensagens(texto)).strip()
+                if verboso:
+                    print(f"  (chat {time.monotonic() - t0:.1f}s; "
+                          f"{len(memoria.trocas)} trocas na memória)")
+                memoria.registrar(texto, resposta)
+                dizer(resposta or "Desculpe, senhor, não tenho resposta para isso.")
+            ultimo = time.monotonic()
+    finally:
+        print(f"🔴 Sessão encerrada ({motivo}).")
+        if tela is not None:
+            tela.estado("encerrada", motivo)
+            time.sleep(0.3)  # a página recebe o estado antes de a janela fechar
+            tela.fechar_janela()
+
+
+def iniciar_tela(cfg: dict) -> "Tela | None":
+    t = cfg.get("tela", {})
+    if not (t.get("ativo", False) and cfg.get("sessao", {}).get("ativo", False)):
+        return None
+    from tela import Tela
+    try:
+        tela = Tela(int(t.get("porta", 8765)), PASTA)
+        tela.iniciar()
+    except (OSError, ValueError) as e:
+        print(f"⚠ Tela indisponível: {e}. Seguindo sem tela.")
+        return None
+    print(f"Tela da sessão em {tela.url}")
+    return tela
+
+
+def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
+                salvar_audio: bool = False, tela: "Tela | None" = None) -> None:
     det = DetectorPalmas(cfg)
     espera = float(cfg["palmas"]["espera_apos_ativar_s"])
+    em_sessao = bool(cfg.get("sessao", {}).get("ativo", False))
     print(f"Escutando… bata duas palmas (limiar {det.limiar:.2f}). Ctrl+C para sair.")
     while True:
         try:
@@ -637,13 +790,28 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None) -> None:
                 if verboso:
                     print()
                 print("👏👏 Ativado!")
-                posicionar_apos_bipe(cfg, mic)
-                print("🎙  Fale agora (para sozinho após o silêncio)...")
-                wav = gravar_fala(cfg, mic, verboso)
+                if not em_sessao:  # modo antigo: duas palmas = uma pergunta
+                    posicionar_apos_bipe(cfg, mic)
+                    print("🎙  Fale agora (para sozinho após o silêncio)...")
+                    wav = gravar_fala(cfg, mic, verboso)
         except (RuntimeError, OSError) as e:
             print(f"\n  Falha no microfone: {e}. Tentando de novo em 3 s (Ctrl+C para sair)...")
             time.sleep(3)
             continue
+        if em_sessao:
+            # O microfone de escuta já foi fechado; a sessão abre o seu a cada vez que ouve.
+            try:
+                executar_sessao(cfg, voz, tela, verboso, salvar_audio)
+            except (RuntimeError, OSError) as e:
+                print(f"  Erro na sessão: {e}")
+            print("Escutando… bata duas palmas (Ctrl+C para sair)")
+            continue
+        if salvar_audio and wav is not None:
+            try:
+                caminho = salvar_wav_debug(wav)
+                print(f"  💾 áudio salvo: {caminho.relative_to(PASTA)}")
+            except OSError as e:
+                print(f"  ⚠ não consegui salvar o áudio: {e}")
         try:
             responder(cfg, wav, voz)
         except (RuntimeError, OSError) as e:
@@ -738,6 +906,9 @@ def main() -> None:
                     help=f"sobrepõe [voz] tom ({TOM_MIN}–{TOM_MAX}; menor = mais grave)")
     ap.add_argument("--velocidade", type=float, metavar="V",
                     help="sobrepõe [voz] velocidade (length_scale; > 1 mais lento)")
+    ap.add_argument("--sem-tela", action="store_true", help="modo sessão sem abrir a tela local")
+    ap.add_argument("--salvar-audio", action="store_true",
+                    help="salva cada WAV enviado ao servidor em debug_audio/ (para comparar_stt.py)")
     ap.add_argument("-v", "--verboso", action="store_true", help="mostra o medidor de volume")
     args = ap.parse_args()
 
@@ -762,8 +933,19 @@ def main() -> None:
         else:
             if not testar_servidor(cfg):
                 print("Aviso: a API não respondeu; rode `jarvis gui` ou `jarvis start` antes.")
-            modo_escuta(cfg, args.verboso,
-                        carregar_voz(cfg, args.verboso, args.tom, args.velocidade, args.voz))
+            if cfg.get("sessao", {}).get("ativo", False):
+                try:
+                    carregar_comandos(cfg)  # valida [comandos] antes de começar
+                except ValueError as e:
+                    sys.exit(f"Erro no config: {e}")
+            tela = None if args.sem_tela else iniciar_tela(cfg)
+            try:
+                modo_escuta(cfg, args.verboso,
+                            carregar_voz(cfg, args.verboso, args.tom, args.velocidade, args.voz),
+                            salvar_audio=args.salvar_audio, tela=tela)
+            finally:
+                if tela is not None:
+                    tela.parar()  # fecha a janela e o servidor da tela
     except KeyboardInterrupt:
         print("\nEncerrado.")
     except (RuntimeError, OSError) as e:

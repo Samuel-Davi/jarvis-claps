@@ -8,7 +8,7 @@ bloco_ms = 20              # tamanho de cada bloco analisado
 dispositivo = ""           # vazio = microfone padrão do PipeWire; ou nome/serial do nó (--target)
 
 [palmas]
-limiar = 0.30              # pico mínimo para contar como palma (ajuste com --calibrar)
+limiar = 0.25              # pico mínimo para contar como palma (ajuste com --calibrar)
 duracao_max_ms = 120       # a palma precisa voltar abaixo do limiar em até isso (som curto)
 intervalo_min_s = 0.2      # tempo mínimo entre a 1ª e a 2ª palma
 intervalo_max_s = 1.0      # tempo máximo entre a 1ª e a 2ª palma
@@ -17,13 +17,13 @@ espera_apos_ativar_s = 2.0 # ignora palmas por este tempo ao (re)abrir o microfo
 
 [gravacao]
 # RMS medido sem o DC offset do microfone e suavizado (mediana móvel).
-silencio_rms = 0.026       # RMS suavizado abaixo disso = silêncio (ajuste com --calibrar)
+silencio_rms = 0.032       # RMS suavizado abaixo disso = silêncio (ajuste com --calibrar)
 suavizacao_blocos = 5      # janela da mediana móvel (5 x 20 ms = 100 ms); ignora picos de até 2 blocos
 inicio_fala_blocos = 3     # blocos suavizados seguidos acima do limiar para marcar início da fala
 silencio_s = 1.5           # para de gravar após este tempo de silêncio depois da fala
 manter_silencio_s = 0.3    # silêncio mantido no fim do áudio enviado (o resto é cortado)
 espera_fala_s = 4.0        # desiste se ninguém começar a falar neste tempo
-max_gravacao_s = 10.0      # limite máximo da gravação
+max_gravacao_s = 15.0      # limite máximo da gravação
 descartar_apos_bipe_s = 0.3  # descartado após o fim do bipe (latência + eco do alto-falante)
 bipe_max_s = 1.5           # se o bipe demorar mais que isso, reabre o microfone (pipe ~2 s)
 descartar_abertura_s = 1.5 # transitório ao abrir o pw-record (calibração e reabertura)
@@ -35,18 +35,51 @@ modelo = "qwen3.5:4b"
 idioma = "pt"              # enviado no campo `language` da transcrição; vazio = detecção automática
 max_tokens = 512
 # Opcional: enviado como primeira mensagem (role "system"). Deixe "" para não enviar.
-system_prompt = "Você é o Jarvis, um assistente local por voz. Responda em português, em poucas frases. Você não tem acesso a arquivos, internet, e-mail nem programas."
+system_prompt = "Você é o Jarvis, um assistente local por voz. Trate o usuário sempre por \"senhor\". Responda em português, em poucas frases, sem listas nem markdown. Você não tem acesso a arquivos, internet, e-mail nem programas; se pedirem algo assim, diga que ainda não pode fazer isso."
 timeout_transcricao_s = 60
 timeout_chat_s = 180
 
 [voz]
 # Piper TTS local (pacote piper-tts). Arquivos em <pasta>/<modelo>.onnx e .onnx.json.
 ativo = true
-modelo = "pt_BR-cadu-medium"
+modelo = "pt_BR-faber-medium"
 pasta = "voices"
-velocidade = 0.65           # length_scale: > 1 mais lento, < 1 mais rápido
-tom = 1.0                  # 0.8 a 1.0; < 1 mais grave (toca a taxa*tom e compensa a velocidade)
-volume = 1.0               # 0.0 a 1.0 (multiplica o áudio sintetizado)
+velocidade = 0.93           # length_scale: > 1 mais lento, < 1 mais rápido
+tom = 0.9                  # 0.8 a 1.0; < 1 mais grave (toca a taxa*tom e compensa a velocidade)
+volume = 1.1               # 0.0 a 1.0 (multiplica o áudio sintetizado)
+
+[sessao]
+ativo = false              # true = duas palmas abrem uma conversa contínua; false = uma pergunta
+inatividade_s = 20         # encerra após este tempo sem fala aceita
+max_trocas = 10            # pares pergunta/resposta mantidos na memória da sessão
+bipe_ouvindo = true        # bipe curto quando volta a ouvir (o bipe é descartado da gravação)
+saudacao_manha = "Bom dia, senhor. Em que posso ajudar?"     # 05h–12h
+saudacao_tarde = "Boa tarde, senhor. Em que posso ajudar?"   # 12h–18h
+saudacao_noite = "Boa noite, senhor. Em que posso ajudar?"   # 18h–05h
+despedida = "Até logo, senhor."
+aviso_encerramento = "Encerrando a sessão, senhor."
+# Frase inteira (sem "jarvis"/"senhor"/"por favor" nas pontas), sem acentos/pontuação.
+frases_encerrar = ["encerrar", "encerrar sessão", "pode encerrar", "tchau", "até logo"]
+
+[filtro]
+min_caracteres = 3
+max_repeticoes = 4           # mesma palavra N vezes seguidas = alucinação
+min_confianca_idioma = 0.5   # só vale com [servidor] idioma = "" (detecção automática)
+alucinacoes = ["legendas pela comunidade amara.org", "obrigado por assistir",
+               "obrigada por assistir", "inscreva-se no canal", "se inscreva no canal",
+               "legendado por", "transcrição e legendas"]
+
+[tela]
+ativo = true               # só é usada com [sessao] ativo = true
+porta = 8765               # só em 127.0.0.1
+abrir_janela = true        # Chrome --app (perfil próprio em .chrome-tela/); senão xdg-open
+
+# Comandos locais: frases fixas -> programa e argumentos fixos (sem shell).
+# Nada do que for falado ou gerado pelo modelo entra no comando.
+[comandos.vscode]
+frases = ["abrir vscode", "abrir o vscode", "abrir vs code", "abrir o vs code"]
+cmd = ["code"]
+resposta = "Abrindo o VS Code, senhor."
 
 [bipe]
 ativo = true
