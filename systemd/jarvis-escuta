@@ -1,0 +1,9 @@
+#!/bin/sh
+# Alterna a escuta do jarvis-claps (para um atalho de teclado do GNOME).
+if systemctl --user is-active --quiet jarvis-claps.service; then
+    systemctl --user stop jarvis-claps.service &&
+        notify-send -i audio-input-microphone-muted "Jarvis" "Escuta pausada"
+else
+    systemctl --user start jarvis-claps.service &&
+        notify-send -i audio-input-microphone "Jarvis" "Escuta retomada"
+fi

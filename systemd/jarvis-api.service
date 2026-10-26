@@ -1,0 +1,17 @@
+[Unit]
+Description=OpenJarvis API (127.0.0.1:8000) para o jarvis-claps
+Documentation=file://%h/Desktop/myarchives/studies/github/jarvis-claps/README.md
+
+[Service]
+# "jarvis start" sobe o "jarvis serve" em segundo plano e grava o PID em server.pid.
+Type=forking
+PIDFile=%h/.openjarvis/server.pid
+ExecStart=%h/.openjarvis/src/.venv/bin/jarvis start
+ExecStop=%h/.openjarvis/src/.venv/bin/jarvis stop
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=60
+# Logs do servidor: ~/.openjarvis/server.log. O journal mostra início, parada e falhas.
+
+[Install]
+WantedBy=default.target
