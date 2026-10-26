@@ -11,12 +11,14 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 def normalizar(texto: str) -> str:
@@ -140,8 +142,13 @@ def executar_comando(cmd: Comando) -> None:
     exe = shutil.which(cmd.argv[0])
     if exe is None:
         raise RuntimeError(f"programa não encontrado no PATH: {cmd.argv[0]}")
+    argv = [exe, *cmd.argv[1:]]
+    # Como serviço systemd: escopo próprio, para "systemctl --user stop jarvis-claps"
+    # não fechar junto o programa aberto por voz.
+    if os.environ.get("INVOCATION_ID") and shutil.which("systemd-run"):
+        argv = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", *argv]
     # Sessão própria: o programa sobrevive ao Ctrl+C e ao fim do jarvis-claps.
-    subprocess.Popen([exe, *cmd.argv[1:]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True)
 
 
@@ -157,12 +164,14 @@ class Memoria:
         self.max_trocas = max(0, int(max_trocas))
         self.trocas: list[tuple[str, str]] = []
 
-    def mensagens(self, texto_usuario: str) -> list[dict]:
+    def mensagens(self, texto_usuario: str, envio: str | None = None) -> list[dict]:
+        """`envio` substitui o texto da última mensagem só neste envio (ex.: com a data);
+        o histórico guarda o texto puro, via registrar()."""
         msgs = [{"role": "system", "content": self.system}] if self.system else []
         for pergunta, resposta in self.trocas[-self.max_trocas:] if self.max_trocas else []:
             msgs.append({"role": "user", "content": pergunta})
             msgs.append({"role": "assistant", "content": resposta})
-        msgs.append({"role": "user", "content": texto_usuario})
+        msgs.append({"role": "user", "content": texto_usuario if envio is None else envio})
         return msgs
 
     def registrar(self, pergunta: str, resposta: str) -> None:
@@ -176,7 +185,7 @@ class Memoria:
 def saudacao(cfg: dict, agora: datetime | None = None) -> str:
     """Frase fixa por horário (não chama o LLM): manhã 5–12 h, tarde 12–18 h, noite 18–5 h."""
     s = cfg.get("sessao", {})
-    hora = (agora or datetime.now()).hour
+    hora = (agora or agora_no_fuso(cfg.get("servidor", {}).get("fuso", ""))).hour
     if 5 <= hora < 12:
         return s.get("saudacao_manha", "Bom dia, senhor. Em que posso ajudar?")
     if 12 <= hora < 18:
@@ -188,3 +197,39 @@ def eh_encerramento(cfg: dict, texto: str) -> bool:
     """Frase inteira (sem vocativos) igual a uma de [sessao] frases_encerrar."""
     frases = cfg.get("sessao", {}).get("frases_encerrar", ["encerrar", "tchau", "até logo"])
     return sem_vocativos(normalizar(texto)) in {sem_vocativos(normalizar(f)) for f in frases}
+
+
+# ---------------------------------------------------------------------------
+# Data e hora no início da mensagem do usuário
+# ---------------------------------------------------------------------------
+
+_DIAS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira",
+         "sábado", "domingo")
+_MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto",
+          "setembro", "outubro", "novembro", "dezembro")
+
+
+def agora_no_fuso(fuso: str) -> datetime:
+    """Data e hora atuais no fuso (ex.: "America/Manaus"); vazio = hora local do sistema."""
+    if not fuso:
+        return datetime.now()
+    try:
+        return datetime.now(ZoneInfo(fuso))
+    except (ZoneInfoNotFoundError, ValueError) as e:
+        raise ValueError(f"fuso inválido: {fuso!r} ({e})") from None
+
+
+def prefixo_data(fuso: str, agora: datetime | None = None) -> str:
+    """'[Agora é domingo, 25 de outubro de 2026, 23:58, horário de Manaus]'. Vazio sem fuso."""
+    if not fuso:
+        return ""
+    a = agora or agora_no_fuso(fuso)
+    cidade = fuso.rsplit("/", 1)[-1].replace("_", " ")
+    return (f"[Agora é {_DIAS[a.weekday()]}, {a.day} de {_MESES[a.month - 1]} de {a.year}, "
+            f"{a:%H:%M}, horário de {cidade}]")
+
+
+def com_data(cfg: dict, texto: str, agora: datetime | None = None) -> str:
+    """Texto do usuário com a data no início, só para o envio deste turno."""
+    prefixo = prefixo_data(cfg["servidor"].get("fuso", ""), agora)
+    return f"{prefixo}\n{texto}" if prefixo else texto

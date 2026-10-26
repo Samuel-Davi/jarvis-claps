@@ -34,7 +34,8 @@ porta = 8000
 modelo = "qwen3.5:4b"
 max_tokens = 512
 # Opcional: enviado como primeira mensagem (role "system"). Deixe "" para não enviar.
-system_prompt = "Você é o Jarvis, um assistente local por voz. Trate o usuário sempre por \"senhor\". Responda em português, em poucas frases, sem listas nem markdown. Você não tem acesso a arquivos, internet, e-mail nem programas; se pedirem algo assim, diga que ainda não pode fazer isso."
+system_prompt = "Você é o Jarvis, um assistente local por voz. Trate o usuário sempre por \"senhor\". Responda em português, em poucas frases, sem listas nem markdown. Você não tem acesso a arquivos, internet, e-mail nem programas; se pedirem algo assim, diga que ainda não pode fazer isso. A data e a hora atuais vêm entre colchetes no início de cada mensagem do usuário; use-as quando forem úteis e não as repita sem necessidade."
+fuso = "America/Manaus"    # data e hora no início da mensagem do usuário de cada turno; "" desliga
 timeout_transcricao_s = 60
 timeout_chat_s = 180
 
@@ -56,6 +57,7 @@ device = "cpu"
 compute_type = "int8"
 idioma = "pt"              # vale para os dois backends; vazio = detecção automática
 beam_size = 5              # só no local
+cpu_threads = 8            # threads do Whisper na CPU (0 = padrão, 4); 8 foi o melhor no benchmark
 vocabulario = "vocabulario.txt"  # um termo por linha; vira o initial_prompt (só no local; fora do git)
 permitir_download = false  # true = baixa o modelo se não estiver no cache do Hugging Face
 aquecer = true             # transcreve 1 s de silêncio ao iniciar: a 1ª fala não paga o aquecimento

@@ -22,8 +22,10 @@ import argparse
 import io
 import json
 import math
+import os
 import re
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -50,7 +52,7 @@ CONFIG_PADRAO = PASTA / "config.toml"
 if str(PASTA) not in sys.path:
     sys.path.insert(0, str(PASTA))
 from sessao import (FiltroTranscricao, Memoria, achar_comando, carregar_comandos,  # noqa: E402
-                    eh_encerramento, executar_comando, saudacao)
+                    com_data, eh_encerramento, executar_comando, prefixo_data, saudacao)
 
 # Ignora HTTP_PROXY/HTTPS_PROXY do ambiente: as requisições vão direto ao localhost.
 _HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -364,6 +366,7 @@ class Voz:
 
         Com `ao_nivel`, publica o nível (0..1) da voz a cada 50 ms, no ritmo da reprodução.
         """
+        self.ultima_medida = None  # zera antes de qualquer retorno: o turno não reusa a anterior
         texto = limpar_para_fala(texto)
         if not texto:
             return
@@ -380,6 +383,7 @@ class Voz:
         amostras = 0
         agenda = _AgendaNiveis(ao_nivel) if ao_nivel is not None else None
         fim_previsto = 0.0
+        t_som: float | None = None  # quando o 1º áudio deve sair no alto-falante
         try:
             frases = iter(self.voz.synthesize(texto, syn_config=self.syn))
             while True:
@@ -391,6 +395,7 @@ class Voz:
                 sintese += time.monotonic() - t1
                 if primeiro is None:
                     primeiro = time.monotonic() - t0
+                    t_som = time.monotonic() + LATENCIA_PLAY_S
                 if agenda is not None:
                     fim_previsto = agenda.agendar_bloco(bloco.audio_float_array, self.taxa,
                                                         fim_previsto)
@@ -407,6 +412,8 @@ class Voz:
             if agenda is not None:
                 agenda.encerrar()
             raise
+        self.ultima_medida = {"primeiro_audio_s": primeiro, "sintese_s": sintese,
+                              "audio_s": amostras / self.taxa, "t_som": t_som}
         if self.verboso:
             dur = amostras / self.taxa
             if dur:
@@ -505,14 +512,16 @@ PALMAS = object()  # sentinela de gravar_fala: duas palmas durante a espera pela
 def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False,
                 espera_fala_s: float | None = None,
                 detector: "DetectorPalmas | None" = None,
-                ao_nivel: Callable[[float], None] | None = None) -> "bytes | None | object":
+                ao_nivel: Callable[[float], None] | None = None,
+                medidas: dict | None = None) -> "bytes | None | object":
     """Grava na memória até o silêncio. Retorna um WAV (bytes) ou None se ninguém falou.
 
     Com `detector`, duas palmas antes de a fala começar retornam PALMAS.
 
     Decisões usam o RMS suavizado (mediana móvel de `suavizacao_blocos`). A fala
     começa após `inicio_fala_blocos` blocos suavizados seguidos acima de
-    `silencio_rms`; termina com `silencio_s` contínuos abaixo dele.
+    `silencio_rms`; termina com `silencio_s` contínuos abaixo dele. Com `medidas`, preenche
+    silencio_s (espera do silêncio), fala_s, t_parou (time.monotonic() do fim da fala) e motivo.
     """
     g = cfg["gravacao"]
     lim = float(g["silencio_rms"])
@@ -532,6 +541,7 @@ def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False,
     falando = False
     inicio = mic.tempo
     ultimo_som = inicio
+    inicio_fala = inicio
     proximo_medidor = 0.0
     motivo = "silêncio"
 
@@ -555,7 +565,7 @@ def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False,
                     rms_brutos.append(r)
                     suaves.append(s)
                 blocos_com_som = len(blocos)
-                ultimo_som = t
+                ultimo_som = inicio_fala = t
             elif t - inicio >= espera:
                 if verboso:
                     print(f"\r  nenhuma fala acima de {lim:.3f} em {espera:.0f} s"
@@ -578,6 +588,11 @@ def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False,
         if t - inicio >= g["max_gravacao_s"]:
             motivo = "limite máximo"
             break
+
+    if medidas is not None:
+        # O stream é lido em tempo real, então "agora - silêncio" é quando a fala acabou.
+        medidas.update(silencio_s=t - ultimo_som, fala_s=ultimo_som - inicio_fala,
+                       t_parou=time.monotonic() - (t - ultimo_som), motivo=motivo)
 
     # Corta o silêncio final, mantendo só `manter_silencio_s` depois do último som.
     manter = blocos_com_som + math.ceil(float(g["manter_silencio_s"]) / bloco_s)
@@ -681,7 +696,7 @@ def conversar(cfg: dict, texto: str, mensagens: list[dict] | None = None) -> str
         mensagens = []
         if s.get("system_prompt", "").strip():
             mensagens.append({"role": "system", "content": s["system_prompt"].strip()})
-        mensagens.append({"role": "user", "content": texto})
+        mensagens.append({"role": "user", "content": com_data(cfg, texto)})
     payload = {
         "model": s["modelo"],
         "messages": mensagens,
@@ -800,8 +815,9 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                     tela.estado("ouvindo", f"encerra em {restante:.0f} s sem fala")
                 print("🎙  Ouvindo…")
                 det.reiniciar()
+                medidas: dict = {}
                 wav = gravar_fala(cfg, mic, verboso, espera_fala_s=restante, detector=det,
-                                  ao_nivel=nivel_mic)
+                                  ao_nivel=nivel_mic, medidas=medidas)
             if wav is PALMAS:
                 motivo = "duas palmas"
                 dizer(aviso_fim)
@@ -815,12 +831,14 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                     print(f"  ⚠ não consegui salvar o áudio: {e}")
             if tela is not None:
                 tela.estado("transcrevendo")
+            t_stt = time.monotonic()
             r = transcrever(cfg, wav)
+            medidas["stt_s"] = time.monotonic() - t_stt
             texto = (r.get("text") or "").strip()
             recusa = filtro.avaliar(r)
             if recusa:
                 if verboso:
-                    print(f"  (ignorado: {recusa})")
+                    print(f"  (ignorado: {recusa}; STT {medidas['stt_s']:.2f}s)")
                 continue  # transcrição recusada não renova a inatividade
             print(f"  Você: {texto}")
             if tela is not None:
@@ -833,6 +851,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             if cmd is not None:
                 try:
                     executar_comando(cmd)
+                    medidas["t_resposta"] = time.monotonic()
                     dizer(cmd.resposta)
                 except (RuntimeError, OSError) as e:
                     print(f"  ⚠ comando {cmd.nome} falhou: {e}")
@@ -841,12 +860,16 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 if tela is not None:
                     tela.estado("pensando")
                 t0 = time.monotonic()
-                resposta = conversar(cfg, texto, memoria.mensagens(texto)).strip()
+                resposta = conversar(cfg, texto, memoria.mensagens(texto, com_data(cfg, texto))).strip()
+                medidas["llm_s"] = time.monotonic() - t0
+                medidas["t_resposta"] = time.monotonic()
                 if verboso:
                     print(f"  (chat {time.monotonic() - t0:.1f}s; "
                           f"{len(memoria.trocas)} trocas na memória)")
                 memoria.registrar(texto, resposta)
                 dizer(resposta or "Desculpe, senhor, não tenho resposta para isso.")
+            if verboso:
+                mostrar_turno(medidas, voz)
             ultimo = time.monotonic()
     finally:
         print(f"🔴 Sessão encerrada ({motivo}).")
@@ -873,6 +896,57 @@ def carregar_stt(cfg: dict, verboso: bool) -> None:
         _TRANSCRITOR = TranscritorLocal(cfg, PASTA, verboso)
     except RuntimeError as e:
         print(f"⚠ STT local indisponível: {e}. Usando o servidor.")
+
+
+def mostrar_turno(medidas: dict, voz: "Voz | None") -> None:
+    """Uma linha por turno: onde foi o tempo entre você parar de falar e ele começar."""
+    fala = getattr(voz, "ultima_medida", None) or {}
+    t_som = fala.get("t_som") or medidas.get("t_resposta")  # sem voz: quando o texto saiu
+    partes = [f"silêncio {medidas.get('silencio_s', 0):.2f}s"]
+    if medidas.get("motivo") == "limite máximo":
+        partes[0] = "limite máximo (sem espera de silêncio)"
+    partes.append(f"STT {medidas.get('stt_s', 0):.2f}s")
+    partes.append(f"LLM {medidas['llm_s']:.2f}s" if "llm_s" in medidas else "LLM — (comando)")
+    if fala.get("primeiro_audio_s") is not None:
+        partes.append(f"Piper 1º áudio {fala['primeiro_audio_s']:.2f}s")
+    if t_som is not None and "t_parou" in medidas:
+        partes.append(f"total parou→falou {t_som - medidas['t_parou']:.2f}s")
+    print("  ⏱ turno: " + " | ".join(partes))
+
+
+def verificar_perfil() -> str | None:
+    """Aviso sobre o USER.md que o servidor do OpenJarvis injeta no prompt, ou None se ok.
+
+    Lê o caminho de [memory_files] (user_path / persona_name) e o limite de
+    [system_prompt] user_max_chars do config do OpenJarvis, como o servidor faz.
+    """
+    base = Path(os.environ.get("OPENJARVIS_HOME", "~/.openjarvis")).expanduser()
+    try:
+        oj = tomllib.loads((base / "config.toml").read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        oj = {}
+    mf = oj.get("memory_files", {})
+    persona = mf.get("persona_name", "")
+    if persona == "none":
+        return None  # perfil desligado de propósito
+    if persona:
+        caminho = base / "personas" / persona / "USER.md"
+    else:
+        caminho = Path(mf.get("user_path", str(base / "USER.md"))).expanduser()
+    limite = int(oj.get("system_prompt", {}).get("user_max_chars", 1500))
+    try:
+        texto = caminho.read_text(encoding="utf-8")
+    except OSError:
+        return f"perfil não encontrado em {caminho} (o servidor não terá fatos sobre você)"
+    # Títulos markdown e comentários não contam como conteúdo.
+    conteudo = re.sub(r"(?s)<!--.*?-->", "", texto)
+    conteudo = "\n".join(l for l in conteudo.splitlines() if l.strip() and not l.lstrip().startswith("#"))
+    if not conteudo.strip():
+        return f"perfil vazio em {caminho} (veja perfil.exemplo.md)"
+    if len(texto) > limite:
+        return (f"perfil com {len(texto)} caracteres em {caminho}: o servidor corta acima de "
+                f"{limite} ([system_prompt] user_max_chars)")
+    return None
 
 
 def iniciar_tela(cfg: dict) -> "Tela | None":
@@ -1021,7 +1095,12 @@ def modo_calibrar(cfg: dict, caminho: Path, salvar: bool) -> None:
         print("  (use --salvar para gravar esses valores no config)")
 
 
+def _sigterm(signum, frame):
+    raise KeyboardInterrupt  # "systemctl --user stop" passa pelo mesmo caminho do Ctrl+C
+
+
 def main() -> None:
+    signal.signal(signal.SIGTERM, _sigterm)
     ap = argparse.ArgumentParser(description="Ativador por duas palmas para o OpenJarvis local.")
     ap.add_argument("--config", type=Path, default=CONFIG_PADRAO)
     ap.add_argument("--calibrar", action="store_true", help="mede ruído, palmas e fala")
@@ -1078,6 +1157,14 @@ def main() -> None:
                     carregar_comandos(cfg)  # valida [comandos] antes de começar
                 except ValueError as e:
                     sys.exit(f"Erro no config: {e}")
+            try:
+                data = prefixo_data(cfg["servidor"].get("fuso", ""))
+            except ValueError as e:
+                sys.exit(f"Erro no config: {e}")
+            if args.verboso and data:
+                print(f"  Data na mensagem do usuário: {data}")
+            if args.verboso and (aviso := verificar_perfil()):
+                print(f"  ⚠ {aviso}. Depois de editar, reinicie o servidor do OpenJarvis.")
             carregar_stt(cfg, args.verboso)
             tela = None if args.sem_tela else iniciar_tela(cfg)
             try:

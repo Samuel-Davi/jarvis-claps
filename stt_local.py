@@ -37,11 +37,12 @@ class TranscritorLocal:
         compute = st.get("compute_type", "int8")
         self.idioma = st.get("idioma", "pt") or None  # vazio = detecção automática
         self.beam_size = int(st.get("beam_size", 5))
+        threads = int(st.get("cpu_threads", 0))  # 0 = padrão do faster-whisper (4)
         termos = carregar_vocabulario(pasta / st.get("vocabulario", "vocabulario.txt"))
         self.prompt = ", ".join(termos) or None
         t0 = time.monotonic()
         try:
-            self.modelo = WhisperModel(modelo, device=device, compute_type=compute,
+            self.modelo = WhisperModel(modelo, device=device, compute_type=compute, cpu_threads=threads,
                                        local_files_only=not st.get("permitir_download", False))
         except Exception as e:  # fora do cache, compute_type inválido, CUDA ausente...
             raise RuntimeError(f"não consegui carregar o Whisper {modelo!r} ({device}/{compute}): "
@@ -49,7 +50,8 @@ class TranscritorLocal:
         self.carga_s = time.monotonic() - t0
         if verboso:
             vocab = f"{len(termos)} termo(s)" if termos else "nenhum"
-            print(f"  STT local: {modelo}/{device}/{compute} carregado em {self.carga_s:.1f}s; "
+            print(f"  STT local: {modelo}/{device}/{compute}, {threads or 4} threads, beam {self.beam_size}, "
+                  f"carregado em {self.carga_s:.1f}s; "
                   f"idioma {self.idioma or 'auto'}; vocabulário: {vocab}")
         if st.get("aquecer", True):
             # A 1ª transcrição inicializa o backend e é ~2x mais lenta; faça isso agora,

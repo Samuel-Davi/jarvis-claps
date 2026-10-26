@@ -127,6 +127,26 @@ cp vocabulario.exemplo.txt vocabulario.txt   # e acrescente seus termos
 `backend = "servidor"` usa a rota `/v1/speech/transcribe` do OpenJarvis (sem
 vocabulário). Se o modelo local não carregar, o script avisa e usa o servidor.
 
+## Perfil do usuário
+
+O perfil (fatos sobre você) não fica neste repositório: ele é o `USER.md` do
+OpenJarvis, que o servidor injeta no system prompt de todos os clientes
+(jarvis-claps, interface web, `jarvis chat`). `perfil.exemplo.md` é só um modelo.
+
+- Onde fica: `~/.config/jarvis/USER.md` (perfil) e `~/.config/jarvis/SOUL.md`
+  (persona), fora de `~/.openjarvis`, que o `jarvis-uninstall` apaga inteira.
+  O OpenJarvis aponta para eles em `[memory_files]` do `~/.openjarvis/config.toml`.
+- Depois de reinstalar o OpenJarvis (o `config.toml` dele é recriado), repita:
+
+  ```bash
+  jarvis config set memory_files.user_path "~/.config/jarvis/USER.md"
+  jarvis config set memory_files.soul_path "~/.config/jarvis/SOUL.md"
+  ```
+- Limite: 1.500 caracteres (`[system_prompt] user_max_chars`); acima disso o
+  texto é cortado.
+- O servidor lê o arquivo uma vez: depois de editar, `jarvis stop` e `jarvis start`.
+- O `claps.py -v` avisa se o perfil estiver vazio ou acima do limite.
+
 ## Modo sessão (conversa contínua)
 
 Com `[sessao] ativo = true`, duas palmas abrem uma sessão: abre a tela local
