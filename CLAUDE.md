@@ -18,3 +18,18 @@ Ativador por palmas e voz para o OpenJarvis local. Trabalhe só nesta pasta.
 - A API do OpenJarvis usa `~/.openjarvis/src/.venv/bin/jarvis` (o `jarvis` do PATH não sobe o servidor).
 
 Contexto completo do projeto (arquitetura, decisões, armadilhas, pendências): `docs/contexto.md`.
+
+# Regras de Continuidade e Memória
+
+- Sempre que finalizar um bloco lógico de código, encontrar um erro crítico ou antes de encerrar/pedir novas instruções, registre os aprendizados no `claude-mem`.
+- **Sincronização com VS Code:** Além do `claude-mem`, mantenha sempre atualizado o arquivo `.context/session.md` com:
+  1. Tarefa atual e objetivo imediato.
+  2. Arquivos alterados recentemente e por quê.
+  3. Próximo passo exato a ser executado.
+  4. Decisões arquiteturais ou bloqueios pendentes.
+
+## Handoff entre agentes
+- Este repositório é usado por mais de um agente (Claude Code, Copilot, Antigravity). As regras deste arquivo valem para todos.
+- No início: leia .context/session.md e o git log -5.
+- Ao terminar uma tarefa ou ao pedido de handoff: atualize .context/session.md (máximo 20 linhas: feito, pendente, próximo passo exato, bloqueios). Nada de dados pessoais, logs com falas do usuário, tokens ou chaves.
+- Respostas curtas: conclusões e o que mudou; diff completo só quando pedido.

@@ -1,0 +1,1 @@
+Prepare o handoff: atualize .context/session.md seguindo a seção "Handoff entre agentes" do CLAUDE.md, com o estado real (confira git status e git log -5). Liste o que ficou sem commit. Não commite. Responda só com o conteúdo final do arquivo.

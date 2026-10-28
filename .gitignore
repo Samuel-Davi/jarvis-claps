@@ -1,8 +1,13 @@
-.venv/
+.venv*/
 __pycache__/
 *.bak*
 voices/
 debug_audio/
-.venv-stt/
 .chrome-tela/
 vocabulario.txt
+perfil.md
+USER.md
+.env
+*.wav
+*.mp3
+.context/
