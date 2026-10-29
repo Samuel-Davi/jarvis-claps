@@ -1,0 +1,399 @@
+{
+  "communities": {
+    "0": [
+      "claps",
+      "claps_carregar_config",
+      "claps_carregar_stt",
+      "claps_carregar_voz",
+      "claps_conversar",
+      "claps_iniciar_tela",
+      "claps_main",
+      "claps_maiores_picos",
+      "claps_medianamovel",
+      "claps_medianamovel_adicionar",
+      "claps_medianamovel_init",
+      "claps_modo_calibrar",
+      "claps_mostrar_turno",
+      "claps_py_path",
+      "claps_py_request",
+      "claps_rationale_1026",
+      "claps_rationale_159",
+      "claps_rationale_2",
+      "claps_rationale_317",
+      "claps_rationale_664",
+      "claps_rationale_671",
+      "claps_rationale_693",
+      "claps_rationale_734",
+      "claps_rationale_78",
+      "claps_rationale_888",
+      "claps_rationale_902",
+      "claps_rationale_918",
+      "claps_requisitar",
+      "claps_responder",
+      "claps_resumo_gravacao",
+      "claps_salvar_valores",
+      "claps_sigterm",
+      "claps_suavizar",
+      "claps_testar_servidor",
+      "claps_tocar_bipe",
+      "claps_transcrever",
+      "claps_transcrever_servidor",
+      "claps_url",
+      "claps_verificar_perfil",
+      "claps_voz",
+      "claps_voz_init",
+      "collections",
+      "collections_abc",
+      "signal",
+      "tomllib",
+      "uuid"
+    ],
+    "1": [
+      "claps_detectorpalmas",
+      "claps_detectorpalmas_init",
+      "claps_detectorpalmas_processar",
+      "claps_detectorpalmas_reiniciar",
+      "claps_executar_sessao",
+      "claps_executar_sessao_dizer",
+      "claps_executar_sessao_nivel_mic",
+      "claps_executar_sessao_nivel_voz",
+      "claps_gravar_fala",
+      "claps_medir",
+      "claps_microfone",
+      "claps_microfone_abrir",
+      "claps_microfone_descartar",
+      "claps_microfone_enter",
+      "claps_microfone_exit",
+      "claps_microfone_fechar",
+      "claps_microfone_init",
+      "claps_microfone_ler_bloco",
+      "claps_microfone_tempo",
+      "claps_modo_calibrar_coletar",
+      "claps_modo_escuta",
+      "claps_posicionar_apos_bipe",
+      "claps_rationale_106",
+      "claps_rationale_131",
+      "claps_rationale_153",
+      "claps_rationale_440",
+      "claps_rationale_456",
+      "claps_rationale_488",
+      "claps_rationale_517",
+      "claps_rationale_617",
+      "claps_rationale_756",
+      "claps_rationale_93",
+      "claps_salvar_wav_debug",
+      "sessao_memoria",
+      "sessao_memoria_init",
+      "sessao_memoria_mensagens",
+      "sessao_memoria_registrar",
+      "sessao_rationale_160",
+      "sessao_rationale_168"
+    ],
+    "2": [
+      "evals_rodar",
+      "evals_rodar_cabecalhos_claude",
+      "evals_rodar_carregar_frases",
+      "evals_rodar_chamar_claude",
+      "evals_rodar_chamar_qwen",
+      "evals_rodar_comparar",
+      "evals_rodar_estimar_claude",
+      "evals_rodar_extrair_json",
+      "evals_rodar_inteiro",
+      "evals_rodar_main",
+      "evals_rodar_norm",
+      "evals_rodar_percentil",
+      "evals_rodar_post",
+      "evals_rodar_prompt_sistema",
+      "evals_rodar_py_request",
+      "evals_rodar_rationale_130",
+      "evals_rodar_rationale_155",
+      "evals_rodar_rationale_197",
+      "evals_rodar_rationale_2",
+      "evals_rodar_resumir",
+      "evals_rodar_rodar",
+      "evals_rodar_tabela",
+      "json",
+      "math",
+      "re",
+      "sessao_normalizar",
+      "sessao_rationale_25",
+      "statistics",
+      "time",
+      "unicodedata",
+      "urllib_error",
+      "urllib_request"
+    ],
+    "3": [
+      "dataclasses",
+      "datetime",
+      "sessao",
+      "sessao_achar_comando",
+      "sessao_agora_no_fuso",
+      "sessao_carregar_comandos",
+      "sessao_com_data",
+      "sessao_comando",
+      "sessao_eh_encerramento",
+      "sessao_executar_comando",
+      "sessao_prefixo_data",
+      "sessao_rationale_1",
+      "sessao_rationale_116",
+      "sessao_rationale_136",
+      "sessao_rationale_141",
+      "sessao_rationale_186",
+      "sessao_rationale_197",
+      "sessao_rationale_213",
+      "sessao_rationale_223",
+      "sessao_rationale_233",
+      "sessao_rationale_36",
+      "sessao_saudacao",
+      "sessao_sem_vocativos",
+      "shutil",
+      "subprocess",
+      "zoneinfo"
+    ],
+    "4": [
+      "tela_py_path",
+      "tela_rationale_168",
+      "tela_rationale_195",
+      "tela_rationale_70",
+      "tela_rationale_84",
+      "tela_tela",
+      "tela_tela_abrir_janela",
+      "tela_tela_cpu_janela_s",
+      "tela_tela_estado",
+      "tela_tela_fechar_janela",
+      "tela_tela_iniciar",
+      "tela_tela_iniciar_do_get",
+      "tela_tela_iniciar_log_message",
+      "tela_tela_iniciar_sse",
+      "tela_tela_init",
+      "tela_tela_instantaneo",
+      "tela_tela_limpar",
+      "tela_tela_mensagem",
+      "tela_tela_mudou",
+      "tela_tela_nivel",
+      "tela_tela_parar"
+    ],
+    "5": [
+      "claps_agendaniveis",
+      "claps_agendaniveis_agendar_bloco",
+      "claps_agendaniveis_encerrar",
+      "claps_agendaniveis_init",
+      "claps_agendaniveis_rodar",
+      "claps_encerrar",
+      "claps_limpar_para_fala",
+      "claps_niveis_por_quadro",
+      "claps_rationale_215",
+      "claps_rationale_251",
+      "claps_rationale_261",
+      "claps_rationale_276",
+      "claps_rationale_285",
+      "claps_rationale_365",
+      "claps_voz_falar",
+      "ndarray",
+      "popen"
+    ],
+    "6": [
+      "http_server",
+      "io",
+      "numpy",
+      "pathlib",
+      "stt_local",
+      "stt_local_carregar_vocabulario",
+      "stt_local_py_path",
+      "stt_local_rationale_1",
+      "stt_local_rationale_21",
+      "stt_local_rationale_70",
+      "stt_local_transcritorlocal",
+      "stt_local_transcritorlocal_init",
+      "stt_local_transcritorlocal_transcrever",
+      "tela",
+      "tela_rationale_1",
+      "threading"
+    ],
+    "7": [
+      "argparse",
+      "comparar_stt",
+      "comparar_stt_duracao_wav",
+      "comparar_stt_main",
+      "comparar_stt_pastas_libs_nvidia",
+      "comparar_stt_preparar_cuda",
+      "comparar_stt_py_path",
+      "comparar_stt_rationale_2",
+      "comparar_stt_rationale_37",
+      "comparar_stt_rationale_50",
+      "gc",
+      "os",
+      "sys",
+      "wave"
+    ],
+    "8": [
+      "sessao_filtrotranscricao",
+      "sessao_filtrotranscricao_avaliar",
+      "sessao_filtrotranscricao_init",
+      "sessao_rationale_76"
+    ],
+    "9": [
+      "systemd_jarvis_escuta",
+      "systemd_jarvis_escuta__entry"
+    ]
+  },
+  "cohesion": {
+    "0": 0.06956521739130435,
+    "1": 0.09581646423751687,
+    "2": 0.1350806451612903,
+    "3": 0.12307692307692308,
+    "4": 0.11904761904761904,
+    "5": 0.125,
+    "6": 0.14166666666666666,
+    "7": 0.23076923076923078,
+    "8": 0.5,
+    "9": 1.0
+  },
+  "gods": [
+    {
+      "id": "claps_executar_sessao",
+      "label": "executar_sessao()",
+      "degree": 27
+    },
+    {
+      "id": "claps_microfone",
+      "label": "Microfone",
+      "degree": 15
+    },
+    {
+      "id": "tela_tela",
+      "label": "Tela",
+      "degree": 15
+    },
+    {
+      "id": "claps_modo_escuta",
+      "label": "modo_escuta()",
+      "degree": 15
+    },
+    {
+      "id": "claps_main",
+      "label": "main()",
+      "degree": 14
+    },
+    {
+      "id": "claps_gravar_fala",
+      "label": "gravar_fala()",
+      "degree": 11
+    },
+    {
+      "id": "claps_posicionar_apos_bipe",
+      "label": "posicionar_apos_bipe()",
+      "degree": 10
+    },
+    {
+      "id": "evals_rodar_rodar",
+      "label": "rodar()",
+      "degree": 9
+    },
+    {
+      "id": "sessao_normalizar",
+      "label": "normalizar()",
+      "degree": 9
+    },
+    {
+      "id": "sessao_carregar_comandos",
+      "label": "carregar_comandos()",
+      "degree": 8
+    }
+  ],
+  "surprises": [
+    {
+      "source": "iniciar_tela()",
+      "target": "Tela",
+      "source_files": [
+        "claps.py",
+        "tela.py"
+      ],
+      "confidence": "EXTRACTED",
+      "relation": "calls",
+      "why": "bridges separate communities"
+    },
+    {
+      "source": "carregar_stt()",
+      "target": "TranscritorLocal",
+      "source_files": [
+        "claps.py",
+        "stt_local.py"
+      ],
+      "confidence": "EXTRACTED",
+      "relation": "calls",
+      "why": "bridges separate communities"
+    },
+    {
+      "source": "executar_sessao()",
+      "target": "FiltroTranscricao",
+      "source_files": [
+        "claps.py",
+        "sessao.py"
+      ],
+      "confidence": "EXTRACTED",
+      "relation": "calls",
+      "why": "bridges separate communities"
+    },
+    {
+      "source": "executar_sessao()",
+      "target": "achar_comando()",
+      "source_files": [
+        "claps.py",
+        "sessao.py"
+      ],
+      "confidence": "EXTRACTED",
+      "relation": "calls",
+      "why": "bridges separate communities"
+    },
+    {
+      "source": "conversar()",
+      "target": "com_data()",
+      "source_files": [
+        "claps.py",
+        "sessao.py"
+      ],
+      "confidence": "EXTRACTED",
+      "relation": "calls",
+      "why": "bridges separate communities"
+    }
+  ],
+  "questions": [
+    {
+      "type": "bridge_node",
+      "question": "Why does `Tela` connect `Screen UI & Chrome` to `Main Config & Loading`, `Local STT Transcription`?",
+      "why": "High betweenness centrality (0.177) - this node is a cross-community bridge."
+    },
+    {
+      "type": "verify_inferred",
+      "question": "Are the 5 inferred relationships involving `executar_sessao()` (e.g. with `.reiniciar()` and `.descartar()`) actually correct?",
+      "why": "`executar_sessao()` has 5 INFERRED edges - model-reasoned connections that need verification."
+    },
+    {
+      "type": "low_cohesion",
+      "question": "Should `Main Config & Loading` be split into smaller, more focused modules?",
+      "why": "Cohesion score 0.06956521739130435 - nodes in this community are weakly interconnected."
+    },
+    {
+      "type": "bridge_node",
+      "question": "Why does `executar_sessao()` connect `Mic Session & Clap Detection` to `Main Config & Loading`, `Transcription Filter`, `Session Commands & Dates`?",
+      "why": "High betweenness centrality (0.090) - this node is a cross-community bridge."
+    },
+    {
+      "type": "verify_inferred",
+      "question": "Are the 5 inferred relationships involving `modo_escuta()` (e.g. with `.processar()` and `.reiniciar()`) actually correct?",
+      "why": "`modo_escuta()` has 5 INFERRED edges - model-reasoned connections that need verification."
+    },
+    {
+      "type": "low_cohesion",
+      "question": "Should `Mic Session & Clap Detection` be split into smaller, more focused modules?",
+      "why": "Cohesion score 0.09581646423751687 - nodes in this community are weakly interconnected."
+    },
+    {
+      "type": "bridge_node",
+      "question": "Why does `_AgendaNiveis` connect `Speech Audio Levels` to `Main Config & Loading`?",
+      "why": "High betweenness centrality (0.058) - this node is a cross-community bridge."
+    }
+  ]
+}

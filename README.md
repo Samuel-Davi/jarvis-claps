@@ -1,192 +1,110 @@
 # jarvis-claps
 
-Ativador por **duas palmas** para o OpenJarvis rodando localmente.
+> **EN —** A clap-and-voice activator for a locally running [OpenJarvis](https://github.com/open-jarvis/OpenJarvis) server. Two claps open a hands-free voice session: speech is transcribed locally (faster-whisper), answered by a local LLM through OpenJarvis/Ollama, and spoken back with Piper TTS, while a fullscreen visualization shows the state. Everything talks to `127.0.0.1` only; nothing in the normal flow leaves the machine. Linux/PipeWire only. Documentation is in Portuguese.
 
-Bata duas palmas → ouve um bipe → fale → a fala é transcrita pelo servidor do
-OpenJarvis e a resposta do modelo aparece no terminal.
+Assistente de voz 100% local. Duas palmas abrem uma conversa contínua: a fala é transcrita na própria máquina, respondida por um modelo local via OpenJarvis e falada de volta, enquanto uma tela mostra o estado em tempo real. Nenhum serviço externo é chamado no fluxo normal.
+
+📹 **Demonstração:** [VÍDEO — link a preencher]
 
 ## Como funciona
 
-- O áudio vem do `pw-record` (PipeWire) como PCM cru por um pipe. Enquanto
-  espera as palmas, o script **só mede o volume**: nada é gravado nem salvo em disco.
-- Depois da ativação, a fala é gravada **na memória** até ~1,5 s de silêncio
-  (com limite máximo de tempo) e enviada para:
-  - `POST http://127.0.0.1:8000/v1/speech/transcribe` (campo `file` + `language`)
-  - `POST http://127.0.0.1:8000/v1/chat/completions`
-- O host é fixo em `127.0.0.1` no código. Proxies do ambiente são ignorados.
-- Não inicia sozinho: nada é instalado na inicialização do sistema.
-
-## Requisitos
-
-- PipeWire com `pw-record` e `pw-play` (padrão no Ubuntu).
-- Servidor do OpenJarvis rodando, com STT disponível:
-  `jarvis gui` (sobe API + interface) ou `jarvis start` (só a API).
-- `uv` (já instalado pelo OpenJarvis) para criar o venv.
-
-## Instalação (venv próprio, separado do OpenJarvis)
-
-```bash
-cd ~/Desktop/myarchives/studies/github/jarvis-claps
-uv venv --python 3.13 .venv
-uv pip install --python .venv/bin/python -r requirements.txt
+```mermaid
+flowchart LR
+    A[👏 Duas palmas<br/>DetectorPalmas] --> B[🎙️ Gravação da fala<br/>RMS sem DC + mediana móvel]
+    B --> C[📝 STT local<br/>faster-whisper small + vocabulário]
+    C --> D{Filtro e comandos<br/>sessao.py}
+    D -- comando fixo --> E[Programa de argv fixo]
+    D -- texto --> F[OpenJarvis<br/>agente simple, sem ferramentas]
+    F --> G[Ollama<br/>qwen3.5:4b]
+    G --> H[🔊 Piper TTS<br/>frase por frase]
+    H --> I[🖥️ Tela<br/>estado, níveis e última frase do Jarvis]
 ```
 
-Dependências: `numpy` e `piper-tts` (voz).
+O áudio vem do `pw-record` (PipeWire) como PCM por pipe; enquanto espera as palmas, o programa só mede o volume e não grava nada em disco. A fala fica em memória até o fim do silêncio.
 
-## Uso
+## O que é meu e o que é de terceiros
 
-```bash
-# 1) Verificar a API (não usa o microfone)
-.venv/bin/python claps.py --testar-servidor
+**Meu código (este repositório):** detecção de palmas e de fala, STT com vocabulário, modo sessão, filtro de alucinações, comandos fixos, a tela (HTTP + SSE + canvas) e as medições por turno.
 
-# 2) Calibrar: mede ruído ambiente, 3 palmas e uma frase; mostra sugestões
-.venv/bin/python claps.py --calibrar
-.venv/bin/python claps.py --calibrar --salvar   # grava limiar e silencio_rms no config.toml
+**De terceiros (dependências, não incluídas aqui):**
 
-# 3) Testar só a voz (sem microfone e sem servidor)
-.venv/bin/python claps.py --testar-voz "Olá, eu sou o Jarvis."
+| Projeto | Papel | Licença (fonte, consultada em 2026-10-28) |
+|---|---|---|
+| [OpenJarvis](https://openjarvis.stanford.edu/) (Stanford) | Servidor de LLM. **Usado como está, o código dele não foi modificado.** Só a configuração dele foi ajustada (ver "Guardrails"). | Apache 2.0 (arquivo `LICENSE` do repositório) |
+| [faster-whisper](https://github.com/SYSTRAN/faster-whisper) / [CTranslate2](https://github.com/OpenNMT/CTranslate2) | Transcrição de fala | MIT (metadados dos pacotes instalados) |
+| [Piper](https://github.com/OHF-voice/piper1-gpl) (`piper-tts`) | Síntese de voz | **GPL-3.0-or-later** (metadados do pacote) |
+| [Ollama](https://github.com/ollama/ollama) | Execução do modelo local | MIT ([LICENSE](https://github.com/ollama/ollama/blob/main/LICENSE)) |
+| [Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B) (`qwen3.5:4b`) | Modelo de linguagem, baixado à parte e não redistribuído | Apache 2.0, segundo os metadados da página no Hugging Face. A página do modelo no Ollama não informa a licença. |
+| Vozes `pt_BR-*` do [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices) | Baixadas à parte e não redistribuídas | Segundo o model card de cada voz: faber, cadu e jeff, CC0; edresson, CC BY 4.0 (exige atribuição) |
+| numpy, av | Áudio | BSD-3-Clause (metadados dos pacotes instalados) |
 
-# 4) Escutar
-.venv/bin/python claps.py
-.venv/bin/python claps.py -v    # com medidor de volume, útil para ajustar o limiar
-```
+## Decisões técnicas e números
 
-Ajustes ficam em `config.toml` (limiar, intervalo entre palmas, silêncio,
-tempo máximo, modelo, idioma, `system_prompt`, bipe).
+Referência de hardware: notebook com GPU NVIDIA de 6 GB, 14 GB de RAM, Ubuntu, PipeWire, GNOME (Wayland). Os números abaixo foram medidos nele e não são garantia em outra máquina.
 
-O silêncio do fim da fala é cortado antes do envio (fica só `manter_silencio_s`).
-No servidor, o áudio recebido é gravado num arquivo temporário em `/tmp`
-(tmpfs, na memória) só durante a transcrição e apagado logo em seguida.
+| Decisão | Motivo | Medido |
+|---|---|---|
+| **STT local (Whisper `small` + `initial_prompt`) em vez do STT do servidor** | O `base` do servidor errava a maioria das frases de teste; o `small` com vocabulário acertou quase todas. A rota do OpenJarvis não aceita `initial_prompt` nem `beam_size`. | 7 WAVs gravados com `--salvar-audio`, transcritos com `comparar_stt.py`. O `base` acertou 2 das 7; o `small` com vocabulário acertou quase todas. |
+| **`beam_size = 5`** | Foi a única configuração que acertou todas as frases. | ~1,3–1,7 s por frase na CPU (int8), nos mesmos 7 WAVs. |
+| **`cpu_threads = 8`** | ~25% mais rápido que 4 threads; 12 não ganhou nada. | `comparar_stt.py` variando as threads, nos mesmos WAVs. |
+| **CPU em vez de CUDA** | O ctranslate2 4.7.1 exige `libcublas.so.12` (CUDA 12 + cuDNN 9, ~2,5 GB via pip), que não estão instaladas. A CPU bastou. | Não medido em CUDA. |
+| **RMS sem DC offset + mediana móvel de 5 blocos** | O microfone tem DC offset, que inflava o RMS. A mediana de 5 blocos de 20 ms ignora cliques de até 40 ms. | Validado em simulação com cliques sintéticos. Cliques de 60–100 ms ainda podem iniciar fala (limitação conhecida). |
+| **Piper para a voz** | Local, sem chave, e toca frase por frase por pipe, então o áudio começa antes de a resposta terminar. | RTF ~0,07 na CPU (tempo de síntese ÷ duração do áudio, impresso pelo `claps.py -v`). |
 
-## Voz (Piper TTS, local)
+## Guardrails
 
-A resposta é falada pelo [Piper](https://github.com/OHF-voice/piper1-gpl)
-(`piper-tts`, licença GPL-3.0-or-later), com a voz `pt_BR-faber-medium`
-(dataset CC0) do repositório `rhasspy/piper-voices`. O texto é limpo de
-markdown, links e emojis, e tocado frase por frase pelo `pw-play`, por pipe
-(nada é gravado em disco). O microfone fica fechado enquanto o Jarvis fala.
-Ctrl+C interrompe a fala. Desative em `[voz] ativo = false`.
+- **Comandos fixos, sem shell.** Cada comando é uma frase fixa mapeada para um `argv` fixo no `config.toml` (`sessao.py`). **Nada do que é falado ou gerado pelo modelo entra no comando.**
+- **Servidor sem ferramentas.** O OpenJarvis roda com `agent = "simple"` e a requisição não envia `tools`. Com o `orchestrator`, o chat podia ler arquivos e executar Python sem confirmação.
+- **Microfone fechado enquanto o Jarvis fala**, para evitar eco e realimentação. Ele reabre descartando o transitório.
+- **A tela nunca recebe o texto do usuário.** Ela recebe só o estado, os níveis de áudio e a última frase do Jarvis (`tela.py`). O HTML não usa bibliotecas nem CDN.
+- **Tudo em `127.0.0.1`.** O host é fixo no código, as portas são 8000 (API) e 8765 (tela), e proxies do ambiente são ignorados.
+- **Privacidade em disco.** O áudio não é gravado, a menos que você use `--salvar-audio`. Os traces do OpenJarvis, que guardavam o texto de cada troca, foram desligados na configuração dele.
 
-`[voz] tom` (0,8 a 1,0) deixa a voz mais grave sem mudar muito a duração.
-Para testar combinações sem editar o config:
+## Latência por turno
 
-```bash
-.venv/bin/python claps.py --testar-voz "Bom dia, senhor." --tom 0.9 --velocidade 1.1
-.venv/bin/python claps.py --testar-voz "Bom dia, senhor." --voz pt_BR-jeff-medium
-```
+Medida com `claps.py -v` (linhas `⏱ turno:`). Tabela a preencher depois da gravação.
 
-`--voz NOME` troca a voz só naquela execução (o arquivo `voices/NOME.onnx` e o
-`.onnx.json` precisam estar baixados). Para trocar de forma permanente, edite
-`[voz] modelo` no `config.toml`.
-
-Baixar a voz (já feito na instalação; confira o SHA-256):
-
-```bash
-mkdir -p voices
-B=https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/faber/medium
-curl -fL -o voices/pt_BR-faber-medium.onnx      "$B/pt_BR-faber-medium.onnx"
-curl -fL -o voices/pt_BR-faber-medium.onnx.json "$B/pt_BR-faber-medium.onnx.json"
-echo "858555e3a064209c57088fe6bd70c4c3dc54d03eaa00c45d5ecaf43a33f95aa7  voices/pt_BR-faber-medium.onnx" | sha256sum -c -
-```
-
-A pasta `voices/` fica fora do git.
-
-## Comparar transcrições (debug do STT)
-
-`--salvar-audio` grava cada WAV enviado ao servidor em `debug_audio/` (fora do
-git). Atenção: são gravações da sua voz em disco; apague a pasta quando não
-precisar mais. Depois, `comparar_stt.py` transcreve esses arquivos com o
-faster-whisper direto (sem o servidor), em `language="pt"`, e mostra texto e
-tempo por arquivo e por configuração. Ele usa um venv separado, `.venv-stt`:
-
-```bash
-uv venv --python 3.13 .venv-stt
-uv pip install --python .venv-stt/bin/python -r requirements-stt.txt
-uv pip install --python .venv-stt/bin/python -r requirements-stt-cuda.txt   # só para --device cuda
-
-.venv/bin/python claps.py --salvar-audio          # fale algumas frases
-.venv-stt/bin/python comparar_stt.py --modelo base small --device cpu cuda --permitir-download
-```
-
-Sem `--permitir-download`, o script usa só os modelos que já estão no cache do
-Hugging Face (`~/.cache/huggingface/hub`).
-
-## Transcrição (STT)
-
-`[stt] backend = "local"` (padrão) transcreve no próprio jarvis-claps com o
-faster-whisper (`small`, CPU, int8): o modelo é carregado uma vez na
-inicialização e o áudio é passado em memória. O vocabulário de
-`vocabulario.txt` (um termo por linha, fora do git) vira o `initial_prompt`,
-o que melhora nomes como "Jarvis" e "VS Code":
-
-```bash
-cp vocabulario.exemplo.txt vocabulario.txt   # e acrescente seus termos
-.venv/bin/python claps.py --testar-stt debug_audio/ALGUM.wav   # sem microfone
-```
-
-`backend = "servidor"` usa a rota `/v1/speech/transcribe` do OpenJarvis (sem
-vocabulário). Se o modelo local não carregar, o script avisa e usa o servidor.
-
-## Perfil do usuário
-
-O perfil (fatos sobre você) não fica neste repositório: ele é o `USER.md` do
-OpenJarvis, que o servidor injeta no system prompt de todos os clientes
-(jarvis-claps, interface web, `jarvis chat`). `perfil.exemplo.md` é só um modelo.
-
-- Onde fica: `~/.config/jarvis/USER.md` (perfil) e `~/.config/jarvis/SOUL.md`
-  (persona), fora de `~/.openjarvis`, que o `jarvis-uninstall` apaga inteira.
-  O OpenJarvis aponta para eles em `[memory_files]` do `~/.openjarvis/config.toml`.
-- Depois de reinstalar o OpenJarvis (o `config.toml` dele é recriado), repita:
-
-  ```bash
-  jarvis config set memory_files.user_path "~/.config/jarvis/USER.md"
-  jarvis config set memory_files.soul_path "~/.config/jarvis/SOUL.md"
-  ```
-- Limite: 1.500 caracteres (`[system_prompt] user_max_chars`); acima disso o
-  texto é cortado.
-- O servidor lê o arquivo uma vez: depois de editar, `jarvis stop` e `jarvis start`.
-- O `claps.py -v` avisa se o perfil estiver vazio ou acima do limite.
-
-## Modo sessão (conversa contínua)
-
-Com `[sessao] ativo = true`, duas palmas abrem uma sessão: abre a tela local
-(Chrome `--app` em `http://127.0.0.1:8765/`, ou o navegador padrão), o Jarvis
-cumprimenta por voz e a conversa segue sem palmas, com memória das últimas
-`max_trocas` trocas. A sessão encerra com "encerrar"/"tchau"/"até logo", duas
-palmas, ou `inatividade_s` sem fala. Transcrições vazias, curtas, repetitivas
-ou alucinações conhecidas do Whisper são ignoradas (motivo no `-v`).
-
-A tela é uma visualização em canvas (anéis e partículas, sem chat) que reage
-ao estado e ao nível do áudio: o microfone enquanto ouve e a voz do Jarvis
-enquanto fala. Abre em tela cheia (`[tela] tela_cheia`, sai com F11) e mostra
-só a última frase do Jarvis como legenda (`[tela] legenda`); o texto do
-usuário nunca é enviado à página.
-
-Comandos locais ficam em `[comandos.<nome>]` (frases fixas -> programa fixo,
-sem shell) e são reconhecidos antes de chamar o modelo. `--sem-tela` desliga a
-tela. Com `[sessao] ativo = false` (padrão), duas palmas = uma pergunta.
-
-## Como parar
-
-- `Ctrl+C` no terminal onde está rodando. O `pw-record` é encerrado junto.
-- Se o terminal foi fechado de forma abrupta e algo ficou para trás:
-  `pgrep -a pw-record` para ver, e `kill <PID>` para encerrar.
-
-## Desinstalar
-
-Tudo fica dentro desta pasta (o venv inclusive). Para remover:
-
-```bash
-rm -rf ~/Desktop/myarchives/studies/github/jarvis-claps
-```
-
-Nada foi alterado no OpenJarvis, no sistema ou nos arquivos de shell. O `uv`
-pode manter uma cópia do numpy no cache compartilhado (`~/.cache/uv`); isso é
-opcional de limpar e afeta outros projetos que usam o uv.
+| Etapa | Mediana (s) | Pior caso (s) | Observação |
+|---|---|---|---|
+| Espera do silêncio (`silencio_s`) | | | |
+| STT (Whisper small, CPU) | | | |
+| LLM até a primeira frase | | | |
+| Piper até o primeiro som | | | |
+| **Total (fim da fala → primeiro som)** | | | |
 
 ## Limitações
 
-- Bater na mesa, estalar os dedos ou portas batendo podem disparar. Calibre e
-  ajuste `limiar` / `duracao_max_ms`.
-- O microfone fica fechado enquanto a transcrição e o chat estão em andamento.
-- A transcrição em CPU leva alguns segundos por frase.
+- **O modelo de 4B inventa fatos.** Não tem acesso a internet, arquivos nem programas, e responde com confiança mesmo quando não sabe.
+- **A voz é robótica.** Não há voz pt_BR de qualidade `high` no repositório oficial do Piper.
+- **Latência.** São vários segundos entre o fim da fala e a resposta: espera do silêncio, reabertura do microfone (~1,5 s), STT (~1,3–1,7 s), LLM e síntese.
+- **Só Linux com PipeWire** (`pw-record`, `pw-play`) e sessão gráfica. Não há suporte a Windows nem macOS.
+- Bater na mesa, estalar os dedos ou portas batendo podem disparar as palmas.
+- Cliques de 60–100 ms ainda podem ser tomados por fala.
+
+## Como rodar
+
+Requisitos: PipeWire, `uv`, Python 3.13, OpenJarvis instalado e Ollama com o modelo já baixado.
+
+```bash
+git clone <este-repo> && cd jarvis-claps
+uv venv --python 3.13 .venv
+uv pip install --python .venv/bin/python -r requirements.txt
+
+# Vozes do Piper (não vêm no repositório): comandos e SHA-256 em
+# docs/contexto.md, seção "Baixar as vozes do Piper"
+cp vocabulario.exemplo.txt vocabulario.txt   # acrescente seus termos
+
+# Sem microfone:
+.venv/bin/python claps.py --testar-servidor
+.venv/bin/python claps.py --testar-voz "Olá, eu sou o Jarvis."
+
+# Com microfone:
+.venv/bin/python claps.py --calibrar
+.venv/bin/python claps.py -v
+```
+
+Para iniciar com a sessão gráfica, copie `systemd/` para `~/.config/systemd/user/` e rode `systemctl --user daemon-reload`. Detalhes, armadilhas e pendências estão em [`docs/contexto.md`](docs/contexto.md).
+
+## Licença
+
+[GPL-3.0-or-later](LICENSE). O `claps.py` importa o `piper-tts` (GPL-3.0-or-later) no mesmo processo, então o projeto adota uma licença compatível. O OpenJarvis (Apache 2.0) é usado como serviço separado e não é redistribuído aqui.

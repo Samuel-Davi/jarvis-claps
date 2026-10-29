@@ -66,7 +66,7 @@ function aplicar(s) {
     el.legenda.textContent = s.legenda;               // textContent: nada vira HTML
     el.legenda.classList.add("visivel");
     clearTimeout(legendaTimer);
-    legendaTimer = setTimeout(() => el.legenda.classList.remove("visivel"), (s.legenda_s || 6) * 1000);
+    legendaTimer = setTimeout(() => el.legenda.classList.remove("visivel"), (s.legenda_s || 6) * 2000);
   }
   if (estado === "encerrada") {
     el.legenda.classList.remove("visivel");

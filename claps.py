@@ -589,6 +589,13 @@ def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False,
             motivo = "limite máximo"
             break
 
+    if not falando:
+        # Limite atingido antes de a fala começar (na sessão, a espera pode passar de
+        # max_gravacao_s): mesmo resultado de "ninguém falou".
+        if verboso:
+            print(f"\r  nenhuma fala acima de {lim:.3f} até o limite de gravação" + " " * 10)
+        return None
+
     if medidas is not None:
         # O stream é lido em tempo real, então "agora - silêncio" é quando a fala acabou.
         medidas.update(silencio_s=t - ultimo_som, fala_s=ultimo_som - inicio_fala,
@@ -776,6 +783,8 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         def nivel_voz(valor: float) -> None:
             tela.nivel("voz", valor)
 
+    fim_fala = [time.monotonic()]  # quando o Jarvis parou de falar (para a medida ouvir_s)
+
     def dizer(texto: str) -> None:
         print(f"\nJarvis: {texto}\n")
         if tela is not None:
@@ -786,6 +795,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 voz.falar(texto, ao_nivel=nivel_voz)  # bloqueia: o microfone só reabre depois
             except Exception as e:
                 print(f"  ⚠ Voz falhou: {e}. Seguindo só com texto.")
+        fim_fala[0] = time.monotonic()
 
     if tela is not None:
         tela.limpar()
@@ -813,9 +823,9 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 restante = max(0.5, inatividade - (time.monotonic() - ultimo))
                 if tela is not None:
                     tela.estado("ouvindo", f"encerra em {restante:.0f} s sem fala")
+                medidas: dict = {"ouvir_s": time.monotonic() - fim_fala[0]}
                 print("🎙  Ouvindo…")
                 det.reiniciar()
-                medidas: dict = {}
                 wav = gravar_fala(cfg, mic, verboso, espera_fala_s=restante, detector=det,
                                   ao_nivel=nivel_mic, medidas=medidas)
             if wav is PALMAS:
@@ -902,9 +912,12 @@ def mostrar_turno(medidas: dict, voz: "Voz | None") -> None:
     """Uma linha por turno: onde foi o tempo entre você parar de falar e ele começar."""
     fala = getattr(voz, "ultima_medida", None) or {}
     t_som = fala.get("t_som") or medidas.get("t_resposta")  # sem voz: quando o texto saiu
-    partes = [f"silêncio {medidas.get('silencio_s', 0):.2f}s"]
+    partes = []
+    if "ouvir_s" in medidas:  # do fim da fala anterior do Jarvis até voltar a ouvir
+        partes.append(f"voltou a ouvir em {medidas['ouvir_s']:.2f}s")
+    partes.append(f"silêncio {medidas.get('silencio_s', 0):.2f}s")
     if medidas.get("motivo") == "limite máximo":
-        partes[0] = "limite máximo (sem espera de silêncio)"
+        partes[-1] = "limite máximo (sem espera de silêncio)"
     partes.append(f"STT {medidas.get('stt_s', 0):.2f}s")
     partes.append(f"LLM {medidas['llm_s']:.2f}s" if "llm_s" in medidas else "LLM — (comando)")
     if fala.get("primeiro_audio_s") is not None:

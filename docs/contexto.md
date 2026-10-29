@@ -114,6 +114,8 @@ Chrome), `vocabulario.txt`, e, quando existirem, `.venv-stt/`, `debug_audio/`
 - **Privacidade da tela.** A página recebe só o estado, os níveis de áudio e a
   última frase do Jarvis, e nunca o texto do usuário. `debug_audio/` só é
   gravado com `--salvar-audio`.
+- **Porta do modo de depuração de áudio: 9099.** Decidido com o usuário; ainda não
+  implementado. Fica separada da porta da API (`[servidor].porta`, padrão 8000).
 
 ## 4. Armadilhas conhecidas
 
@@ -158,6 +160,26 @@ systemctl --user restart jarvis-api                  # reinicia a API
 .venv/bin/python claps.py --salvar-audio              # grava os WAVs em debug_audio/
 .venv-stt/bin/python comparar_stt.py --modelo base small --device cpu   # precisa do .venv-stt
 ```
+
+### Baixar as vozes do Piper
+
+As vozes ficam em `voices/` (fora do git). Baixe a `pt_BR-faber-medium` e confira
+o SHA-256:
+
+```bash
+mkdir -p voices
+B=https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/faber/medium
+curl -fL -o voices/pt_BR-faber-medium.onnx      "$B/pt_BR-faber-medium.onnx"
+curl -fL -o voices/pt_BR-faber-medium.onnx.json "$B/pt_BR-faber-medium.onnx.json"
+echo "858555e3a064209c57088fe6bd70c4c3dc54d03eaa00c45d5ecaf43a33f95aa7  voices/pt_BR-faber-medium.onnx" | sha256sum -c -
+```
+
+Para outra voz, troque `faber/medium` pelo caminho dela
+(`cadu/medium`, `jeff/medium`, `edresson/low`) e use `--voz NOME` ou `[voz] modelo`.
+Licenças dos conjuntos de dados, conforme o model card de cada voz em
+`huggingface.co/rhasspy/piper-voices` (consultado em 2026-10-28): faber, cadu e
+jeff, CC0; edresson, CC BY 4.0 (exige atribuição a
+https://github.com/Edresson/TTS-Portuguese-Corpus).
 
 Testes sem microfone: até aqui foram feitos com um microfone falso, em scripts
 temporários fora do repositório, que se perderam. Ainda não há `tests/`

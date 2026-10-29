@@ -1,0 +1,51 @@
+{
+  "claps.py": {
+    "mtime": 1792990681.6150212,
+    "seen": 1793215609.3973198,
+    "ast_hash": "96d7ef3a6c5cd86a85dc73d230071439",
+    "semantic_hash": "96d7ef3a6c5cd86a85dc73d230071439"
+  },
+  "comparar_stt.py": {
+    "mtime": 1792908760.095369,
+    "seen": 1793215609.397456,
+    "ast_hash": "d902a0bdb73de347138c2f32384f1dd9",
+    "semantic_hash": "d902a0bdb73de347138c2f32384f1dd9"
+  },
+  "evals/resultados/qwen.json": {
+    "mtime": 1793206804.8786354,
+    "seen": 1793215609.3975534,
+    "ast_hash": "4e81611635c3e5516c068dc17f72ce88",
+    "semantic_hash": "4e81611635c3e5516c068dc17f72ce88",
+    "ast_empty": true
+  },
+  "evals/rodar.py": {
+    "mtime": 1793206148.7146714,
+    "seen": 1793215609.3975582,
+    "ast_hash": "821b925834906d88de01dc05df244b65",
+    "semantic_hash": "821b925834906d88de01dc05df244b65"
+  },
+  "sessao.py": {
+    "mtime": 1793205358.4269192,
+    "seen": 1793215609.3976507,
+    "ast_hash": "3e9816e8c03bd9e1de4b8976d1d36015",
+    "semantic_hash": "3e9816e8c03bd9e1de4b8976d1d36015"
+  },
+  "stt_local.py": {
+    "mtime": 1792948001.1325262,
+    "seen": 1793215609.39773,
+    "ast_hash": "1a2e56142a28d6a3a51cfbbdfad76f1c",
+    "semantic_hash": "1a2e56142a28d6a3a51cfbbdfad76f1c"
+  },
+  "systemd/jarvis-escuta": {
+    "mtime": 1792990662.335011,
+    "seen": 1793215609.3978062,
+    "ast_hash": "cde817d87d89e26526ff847e1b182721",
+    "semantic_hash": "cde817d87d89e26526ff847e1b182721"
+  },
+  "tela.py": {
+    "mtime": 1792914160.2008631,
+    "seen": 1793215609.3978605,
+    "ast_hash": "06e8b6732290368c9eb3f95f60c50a45",
+    "semantic_hash": "06e8b6732290368c9eb3f95f60c50a45"
+  }
+}

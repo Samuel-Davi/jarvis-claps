@@ -1,0 +1,1468 @@
+{
+ "meta": {
+  "modelo": "qwen3.5:4b",
+  "reps": 3,
+  "hoje": "2026-10-28",
+  "think": false,
+  "gerado_em": "2026-10-28 13:00:04"
+ },
+ "resumo": {
+  "chamadas": 60,
+  "acerto_campo": {
+   "valor_centavos": 0.75,
+   "cartao": 1.0,
+   "parcelas": 1.0,
+   "estabelecimento": 1.0,
+   "data": 0.85
+  },
+  "acerto_frase": 0.65,
+  "json_invalido": 0,
+  "latencia_mediana_s": 1.4483883365010115,
+  "latencia_p90_s": 1.5068865810007992,
+  "tokens_in": 24741,
+  "tokens_out": 4080,
+  "custo_usd": 0.0
+ },
+ "registros": [
+  {
+   "texto": "{\n  \"valor_centavos\": 4500,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"padaria pão quente\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.4140932700011035,
+   "tokens_in": 410,
+   "tokens_out": 69,
+   "parada": "stop",
+   "id": 1,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 4500,
+    "cartao": "Alfa Gold",
+    "parcelas": 1,
+    "estabelecimento": "padaria pão quente",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 8990,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"posto estrela\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.4577362370000628,
+   "tokens_in": 409,
+   "tokens_out": 67,
+   "parada": "stop",
+   "id": 2,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 8990,
+    "cartao": "Beta Azul",
+    "parcelas": 1,
+    "estabelecimento": "posto estrela",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 1750,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 5,\n  \"estabelecimento\": \"loja ventania\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.480454500999258,
+   "tokens_in": 418,
+   "tokens_out": 69,
+   "parada": "stop",
+   "id": 3,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 1750,
+    "cartao": "Alfa Gold",
+    "parcelas": 5,
+    "estabelecimento": "loja ventania",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": false,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 12500,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 3,\n  \"estabelecimento\": \"mercado bom preço\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.4560208410002815,
+   "tokens_in": 417,
+   "tokens_out": 70,
+   "parada": "stop",
+   "id": 4,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 12500,
+    "cartao": "Alfa Gold",
+    "parcelas": 3,
+    "estabelecimento": "mercado bom preço",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": false,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 120000,\n  \"cartao\": \"Gama Black\",\n  \"parcelas\": 6,\n  \"estabelecimento\": \"oficina do zé\",\n  \"data\": \"2026-10-24\"\n}",
+   "latencia_s": 1.4965017909999005,
+   "tokens_in": 415,
+   "tokens_out": 72,
+   "parada": "stop",
+   "id": 5,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 120000,
+    "cartao": "Gama Black",
+    "parcelas": 6,
+    "estabelecimento": "oficina do zé",
+    "data": "2026-10-24"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": false
+   }
+  },
+  {
+   "texto": "{\"valor_centavos\": 1290, \"cartao\": null, \"parcelas\": 1, \"estabelecimento\": \"farmacia vida saudavel\", \"data\": \"2026-10-28\"}",
+   "latencia_s": 1.1760098690010636,
+   "tokens_in": 405,
+   "tokens_out": 54,
+   "parada": "stop",
+   "id": 6,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 1290,
+    "cartao": null,
+    "parcelas": 1,
+    "estabelecimento": "farmacia vida saudavel",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": false,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 1800,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"cafe da esquina\",\n  \"data\": \"2026-10-26\"\n}",
+   "latencia_s": 1.4287663850009267,
+   "tokens_in": 408,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 7,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 1800,
+    "cartao": "Beta Azul",
+    "parcelas": 1,
+    "estabelecimento": "cafe da esquina",
+    "data": "2026-10-26"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 24000,\n  \"cartao\": \"Gama Black\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"restaurante sabor caseiro\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.4994041390000348,
+   "tokens_in": 415,
+   "tokens_out": 72,
+   "parada": "stop",
+   "id": 8,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 24000,
+    "cartao": "Gama Black",
+    "parcelas": 1,
+    "estabelecimento": "restaurante sabor caseiro",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 1250,\n  \"cartao\": null,\n  \"parcelas\": 1,\n  \"estabelecimento\": \"banca do seu joão\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.4357250209995982,
+   "tokens_in": 408,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 9,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 1250,
+    "cartao": null,
+    "parcelas": 1,
+    "estabelecimento": "banca do seu joão",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 240000,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 10,\n  \"estabelecimento\": \"casa nova\",\n  \"data\": \"2026-10-15\"\n}",
+   "latencia_s": 1.4520962900005543,
+   "tokens_in": 422,
+   "tokens_out": 69,
+   "parada": "stop",
+   "id": 10,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 240000,
+    "cartao": "Beta Azul",
+    "parcelas": 10,
+    "estabelecimento": "casa nova",
+    "data": "2026-10-15"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 730,\n  \"cartao\": null,\n  \"parcelas\": 1,\n  \"estabelecimento\": \"shopping central\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.3556542260012066,
+   "tokens_in": 406,
+   "tokens_out": 63,
+   "parada": "stop",
+   "id": 11,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 730,
+    "cartao": null,
+    "parcelas": 1,
+    "estabelecimento": "shopping central",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 375000,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 12,\n  \"estabelecimento\": \"clinica bem estar\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.5128780880004342,
+   "tokens_in": 415,
+   "tokens_out": 72,
+   "parada": "stop",
+   "id": 12,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 375000,
+    "cartao": "Alfa Gold",
+    "parcelas": 12,
+    "estabelecimento": "clinica bem estar",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": false,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": false
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 1599,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"livraria folha viva\",\n  \"data\": \"2026-10-25\"\n}",
+   "latencia_s": 1.4502091400008794,
+   "tokens_in": 412,
+   "tokens_out": 69,
+   "parada": "stop",
+   "id": 13,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 1599,
+    "cartao": "Beta Azul",
+    "parcelas": 1,
+    "estabelecimento": "livraria folha viva",
+    "data": "2026-10-25"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 7000,\n  \"cartao\": \"Gama Black\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"posto estrela\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.4351403109994862,
+   "tokens_in": 406,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 14,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 7000,
+    "cartao": "Gama Black",
+    "parcelas": 1,
+    "estabelecimento": "posto estrela",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": false
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 2890,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 2,\n  \"estabelecimento\": \"tech mania\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.446448088001489,
+   "tokens_in": 427,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 15,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 2890,
+    "cartao": "Alfa Gold",
+    "parcelas": 2,
+    "estabelecimento": "tech mania",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": false,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 8000,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"cinema aurora\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.4483875750011066,
+   "tokens_in": 405,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 16,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 8000,
+    "cartao": "Beta Azul",
+    "parcelas": 1,
+    "estabelecimento": "cinema aurora",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 49900,\n  \"cartao\": \"Gama Black\",\n  \"parcelas\": 4,\n  \"estabelecimento\": \"curso ingles facil\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.4721074940007384,
+   "tokens_in": 416,
+   "tokens_out": 69,
+   "parada": "stop",
+   "id": 17,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 49900,
+    "cartao": "Gama Black",
+    "parcelas": 4,
+    "estabelecimento": "curso ingles facil",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 30000,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 6,\n  \"estabelecimento\": \"sofá fácil\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.477473655999347,
+   "tokens_in": 409,
+   "tokens_out": 70,
+   "parada": "stop",
+   "id": 18,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 30000,
+    "cartao": "Alfa Gold",
+    "parcelas": 6,
+    "estabelecimento": "sofá fácil",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 6320,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"mercado bom preço\",\n  \"data\": \"2026-10-26\"\n}",
+   "latencia_s": 1.443367413001397,
+   "tokens_in": 418,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 19,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 6320,
+    "cartao": "Beta Azul",
+    "parcelas": 1,
+    "estabelecimento": "mercado bom preço",
+    "data": "2026-10-26"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 500,\n  \"cartao\": null,\n  \"parcelas\": 1,\n  \"estabelecimento\": \"lanchonete do campus\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.412832347999938,
+   "tokens_in": 406,
+   "tokens_out": 67,
+   "parada": "stop",
+   "id": 20,
+   "rep": 1,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 500,
+    "cartao": null,
+    "parcelas": 1,
+    "estabelecimento": "lanchonete do campus",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 4500,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"padaria pão quente\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.456935431000602,
+   "tokens_in": 410,
+   "tokens_out": 69,
+   "parada": "stop",
+   "id": 1,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 4500,
+    "cartao": "Alfa Gold",
+    "parcelas": 1,
+    "estabelecimento": "padaria pão quente",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 8990,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"posto estrela\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.4192370229993685,
+   "tokens_in": 409,
+   "tokens_out": 67,
+   "parada": "stop",
+   "id": 2,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 8990,
+    "cartao": "Beta Azul",
+    "parcelas": 1,
+    "estabelecimento": "posto estrela",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 1750,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 5,\n  \"estabelecimento\": \"loja ventania\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.4612510669994663,
+   "tokens_in": 418,
+   "tokens_out": 69,
+   "parada": "stop",
+   "id": 3,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 1750,
+    "cartao": "Alfa Gold",
+    "parcelas": 5,
+    "estabelecimento": "loja ventania",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": false,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 12500,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 3,\n  \"estabelecimento\": \"mercado bom preço\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.4969877949988586,
+   "tokens_in": 417,
+   "tokens_out": 70,
+   "parada": "stop",
+   "id": 4,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 12500,
+    "cartao": "Alfa Gold",
+    "parcelas": 3,
+    "estabelecimento": "mercado bom preço",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": false,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 120000,\n  \"cartao\": \"Gama Black\",\n  \"parcelas\": 6,\n  \"estabelecimento\": \"oficina do zé\",\n  \"data\": \"2026-10-24\"\n}",
+   "latencia_s": 1.5183720010008983,
+   "tokens_in": 415,
+   "tokens_out": 72,
+   "parada": "stop",
+   "id": 5,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 120000,
+    "cartao": "Gama Black",
+    "parcelas": 6,
+    "estabelecimento": "oficina do zé",
+    "data": "2026-10-24"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": false
+   }
+  },
+  {
+   "texto": "{\"valor_centavos\": 1290, \"cartao\": null, \"parcelas\": 1, \"estabelecimento\": \"farmacia vida saudavel\", \"data\": \"2026-10-28\"}",
+   "latencia_s": 1.1836200409998128,
+   "tokens_in": 405,
+   "tokens_out": 54,
+   "parada": "stop",
+   "id": 6,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 1290,
+    "cartao": null,
+    "parcelas": 1,
+    "estabelecimento": "farmacia vida saudavel",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": false,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 1800,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"cafe da esquina\",\n  \"data\": \"2026-10-26\"\n}",
+   "latencia_s": 1.4391927429987845,
+   "tokens_in": 408,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 7,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 1800,
+    "cartao": "Beta Azul",
+    "parcelas": 1,
+    "estabelecimento": "cafe da esquina",
+    "data": "2026-10-26"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 24000,\n  \"cartao\": \"Gama Black\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"restaurante sabor caseiro\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.5274033050009166,
+   "tokens_in": 415,
+   "tokens_out": 72,
+   "parada": "stop",
+   "id": 8,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 24000,
+    "cartao": "Gama Black",
+    "parcelas": 1,
+    "estabelecimento": "restaurante sabor caseiro",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 1250,\n  \"cartao\": null,\n  \"parcelas\": 1,\n  \"estabelecimento\": \"banca do seu joão\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.440541680000024,
+   "tokens_in": 408,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 9,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 1250,
+    "cartao": null,
+    "parcelas": 1,
+    "estabelecimento": "banca do seu joão",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 240000,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 10,\n  \"estabelecimento\": \"casa nova\",\n  \"data\": \"2026-10-15\"\n}",
+   "latencia_s": 1.4483890980009164,
+   "tokens_in": 422,
+   "tokens_out": 69,
+   "parada": "stop",
+   "id": 10,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 240000,
+    "cartao": "Beta Azul",
+    "parcelas": 10,
+    "estabelecimento": "casa nova",
+    "data": "2026-10-15"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 730,\n  \"cartao\": null,\n  \"parcelas\": 1,\n  \"estabelecimento\": \"shopping central\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.3361192979991756,
+   "tokens_in": 406,
+   "tokens_out": 63,
+   "parada": "stop",
+   "id": 11,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 730,
+    "cartao": null,
+    "parcelas": 1,
+    "estabelecimento": "shopping central",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 375000,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 12,\n  \"estabelecimento\": \"clinica bem estar\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.5068865810007992,
+   "tokens_in": 415,
+   "tokens_out": 72,
+   "parada": "stop",
+   "id": 12,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 375000,
+    "cartao": "Alfa Gold",
+    "parcelas": 12,
+    "estabelecimento": "clinica bem estar",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": false,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": false
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 1599,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"livraria folha viva\",\n  \"data\": \"2026-10-25\"\n}",
+   "latencia_s": 1.4516103059995658,
+   "tokens_in": 412,
+   "tokens_out": 69,
+   "parada": "stop",
+   "id": 13,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 1599,
+    "cartao": "Beta Azul",
+    "parcelas": 1,
+    "estabelecimento": "livraria folha viva",
+    "data": "2026-10-25"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 7000,\n  \"cartao\": \"Gama Black\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"posto estrela\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.4250588520008023,
+   "tokens_in": 406,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 14,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 7000,
+    "cartao": "Gama Black",
+    "parcelas": 1,
+    "estabelecimento": "posto estrela",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": false
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 2890,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 2,\n  \"estabelecimento\": \"tech mania\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.4403050740002072,
+   "tokens_in": 427,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 15,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 2890,
+    "cartao": "Alfa Gold",
+    "parcelas": 2,
+    "estabelecimento": "tech mania",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": false,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 8000,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"cinema aurora\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.4411836460003542,
+   "tokens_in": 405,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 16,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 8000,
+    "cartao": "Beta Azul",
+    "parcelas": 1,
+    "estabelecimento": "cinema aurora",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 49900,\n  \"cartao\": \"Gama Black\",\n  \"parcelas\": 4,\n  \"estabelecimento\": \"curso ingles facil\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.4580159819997789,
+   "tokens_in": 416,
+   "tokens_out": 69,
+   "parada": "stop",
+   "id": 17,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 49900,
+    "cartao": "Gama Black",
+    "parcelas": 4,
+    "estabelecimento": "curso ingles facil",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 30000,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 6,\n  \"estabelecimento\": \"sofá fácil\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.4809741690005467,
+   "tokens_in": 409,
+   "tokens_out": 70,
+   "parada": "stop",
+   "id": 18,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 30000,
+    "cartao": "Alfa Gold",
+    "parcelas": 6,
+    "estabelecimento": "sofá fácil",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 6320,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"mercado bom preço\",\n  \"data\": \"2026-10-26\"\n}",
+   "latencia_s": 1.4478215999988606,
+   "tokens_in": 418,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 19,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 6320,
+    "cartao": "Beta Azul",
+    "parcelas": 1,
+    "estabelecimento": "mercado bom preço",
+    "data": "2026-10-26"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 500,\n  \"cartao\": null,\n  \"parcelas\": 1,\n  \"estabelecimento\": \"lanchonete do campus\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.4206999040015944,
+   "tokens_in": 406,
+   "tokens_out": 67,
+   "parada": "stop",
+   "id": 20,
+   "rep": 2,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 500,
+    "cartao": null,
+    "parcelas": 1,
+    "estabelecimento": "lanchonete do campus",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 4500,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"padaria pão quente\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.4651627829989593,
+   "tokens_in": 410,
+   "tokens_out": 69,
+   "parada": "stop",
+   "id": 1,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 4500,
+    "cartao": "Alfa Gold",
+    "parcelas": 1,
+    "estabelecimento": "padaria pão quente",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 8990,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"posto estrela\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.4299791749999713,
+   "tokens_in": 409,
+   "tokens_out": 67,
+   "parada": "stop",
+   "id": 2,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 8990,
+    "cartao": "Beta Azul",
+    "parcelas": 1,
+    "estabelecimento": "posto estrela",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 1750,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 5,\n  \"estabelecimento\": \"loja ventania\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.4666634850000264,
+   "tokens_in": 418,
+   "tokens_out": 69,
+   "parada": "stop",
+   "id": 3,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 1750,
+    "cartao": "Alfa Gold",
+    "parcelas": 5,
+    "estabelecimento": "loja ventania",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": false,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 12500,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 3,\n  \"estabelecimento\": \"mercado bom preço\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.4881545019998157,
+   "tokens_in": 417,
+   "tokens_out": 70,
+   "parada": "stop",
+   "id": 4,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 12500,
+    "cartao": "Alfa Gold",
+    "parcelas": 3,
+    "estabelecimento": "mercado bom preço",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": false,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 120000,\n  \"cartao\": \"Gama Black\",\n  \"parcelas\": 6,\n  \"estabelecimento\": \"oficina do zé\",\n  \"data\": \"2026-10-24\"\n}",
+   "latencia_s": 1.5151135429987335,
+   "tokens_in": 415,
+   "tokens_out": 72,
+   "parada": "stop",
+   "id": 5,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 120000,
+    "cartao": "Gama Black",
+    "parcelas": 6,
+    "estabelecimento": "oficina do zé",
+    "data": "2026-10-24"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": false
+   }
+  },
+  {
+   "texto": "{\"valor_centavos\": 1290, \"cartao\": null, \"parcelas\": 1, \"estabelecimento\": \"farmacia vida saudavel\", \"data\": \"2026-10-28\"}",
+   "latencia_s": 1.1770352870007628,
+   "tokens_in": 405,
+   "tokens_out": 54,
+   "parada": "stop",
+   "id": 6,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 1290,
+    "cartao": null,
+    "parcelas": 1,
+    "estabelecimento": "farmacia vida saudavel",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": false,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 1800,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"cafe da esquina\",\n  \"data\": \"2026-10-26\"\n}",
+   "latencia_s": 1.4391367669995816,
+   "tokens_in": 408,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 7,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 1800,
+    "cartao": "Beta Azul",
+    "parcelas": 1,
+    "estabelecimento": "cafe da esquina",
+    "data": "2026-10-26"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 24000,\n  \"cartao\": \"Gama Black\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"restaurante sabor caseiro\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.5087734690005163,
+   "tokens_in": 415,
+   "tokens_out": 72,
+   "parada": "stop",
+   "id": 8,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 24000,
+    "cartao": "Gama Black",
+    "parcelas": 1,
+    "estabelecimento": "restaurante sabor caseiro",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 1250,\n  \"cartao\": null,\n  \"parcelas\": 1,\n  \"estabelecimento\": \"banca do seu joão\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.4282687079994503,
+   "tokens_in": 408,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 9,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 1250,
+    "cartao": null,
+    "parcelas": 1,
+    "estabelecimento": "banca do seu joão",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 240000,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 10,\n  \"estabelecimento\": \"casa nova\",\n  \"data\": \"2026-10-15\"\n}",
+   "latencia_s": 1.4583340810004302,
+   "tokens_in": 422,
+   "tokens_out": 69,
+   "parada": "stop",
+   "id": 10,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 240000,
+    "cartao": "Beta Azul",
+    "parcelas": 10,
+    "estabelecimento": "casa nova",
+    "data": "2026-10-15"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 730,\n  \"cartao\": null,\n  \"parcelas\": 1,\n  \"estabelecimento\": \"shopping central\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.3469990989997314,
+   "tokens_in": 406,
+   "tokens_out": 63,
+   "parada": "stop",
+   "id": 11,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 730,
+    "cartao": null,
+    "parcelas": 1,
+    "estabelecimento": "shopping central",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 375000,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 12,\n  \"estabelecimento\": \"clinica bem estar\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.5182295730010082,
+   "tokens_in": 415,
+   "tokens_out": 72,
+   "parada": "stop",
+   "id": 12,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 375000,
+    "cartao": "Alfa Gold",
+    "parcelas": 12,
+    "estabelecimento": "clinica bem estar",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": false,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": false
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 1599,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"livraria folha viva\",\n  \"data\": \"2026-10-25\"\n}",
+   "latencia_s": 1.4702153349990112,
+   "tokens_in": 412,
+   "tokens_out": 69,
+   "parada": "stop",
+   "id": 13,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 1599,
+    "cartao": "Beta Azul",
+    "parcelas": 1,
+    "estabelecimento": "livraria folha viva",
+    "data": "2026-10-25"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 7000,\n  \"cartao\": \"Gama Black\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"posto estrela\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.4459955460006313,
+   "tokens_in": 406,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 14,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 7000,
+    "cartao": "Gama Black",
+    "parcelas": 1,
+    "estabelecimento": "posto estrela",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": false
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 2890,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 2,\n  \"estabelecimento\": \"tech mania\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.4478957100000116,
+   "tokens_in": 427,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 15,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 2890,
+    "cartao": "Alfa Gold",
+    "parcelas": 2,
+    "estabelecimento": "tech mania",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": false,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 8000,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"cinema aurora\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.4404285860000527,
+   "tokens_in": 405,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 16,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 8000,
+    "cartao": "Beta Azul",
+    "parcelas": 1,
+    "estabelecimento": "cinema aurora",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 49900,\n  \"cartao\": \"Gama Black\",\n  \"parcelas\": 4,\n  \"estabelecimento\": \"curso ingles facil\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.4594853859998693,
+   "tokens_in": 416,
+   "tokens_out": 69,
+   "parada": "stop",
+   "id": 17,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 49900,
+    "cartao": "Gama Black",
+    "parcelas": 4,
+    "estabelecimento": "curso ingles facil",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 30000,\n  \"cartao\": \"Alfa Gold\",\n  \"parcelas\": 6,\n  \"estabelecimento\": \"sofá fácil\",\n  \"data\": \"2026-10-27\"\n}",
+   "latencia_s": 1.4824709539989271,
+   "tokens_in": 409,
+   "tokens_out": 70,
+   "parada": "stop",
+   "id": 18,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 30000,
+    "cartao": "Alfa Gold",
+    "parcelas": 6,
+    "estabelecimento": "sofá fácil",
+    "data": "2026-10-27"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 6320,\n  \"cartao\": \"Beta Azul\",\n  \"parcelas\": 1,\n  \"estabelecimento\": \"mercado bom preço\",\n  \"data\": \"2026-10-26\"\n}",
+   "latencia_s": 1.4423626240004523,
+   "tokens_in": 418,
+   "tokens_out": 68,
+   "parada": "stop",
+   "id": 19,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 6320,
+    "cartao": "Beta Azul",
+    "parcelas": 1,
+    "estabelecimento": "mercado bom preço",
+    "data": "2026-10-26"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  },
+  {
+   "texto": "{\n  \"valor_centavos\": 500,\n  \"cartao\": null,\n  \"parcelas\": 1,\n  \"estabelecimento\": \"lanchonete do campus\",\n  \"data\": \"2026-10-28\"\n}",
+   "latencia_s": 1.422220082999047,
+   "tokens_in": 406,
+   "tokens_out": 67,
+   "parada": "stop",
+   "id": 20,
+   "rep": 3,
+   "json_valido": true,
+   "resposta": {
+    "valor_centavos": 500,
+    "cartao": null,
+    "parcelas": 1,
+    "estabelecimento": "lanchonete do campus",
+    "data": "2026-10-28"
+   },
+   "campos": {
+    "valor_centavos": true,
+    "cartao": true,
+    "parcelas": true,
+    "estabelecimento": true,
+    "data": true
+   }
+  }
+ ]
+}

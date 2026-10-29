@@ -103,3 +103,33 @@ ativo = true
 freq_hz = 880
 duracao_ms = 150
 volume = 0.3               # 0.0 a 1.0
+
+[comandos.terminal]
+frases = ["abrir o terminal", "abre o terminal", "abra o terminal"]
+cmd = ["ptyxis"]                       # ou o que o which encontrar
+resposta = "Abrindo o terminal, senhor."
+
+[comandos.chrome]
+frases = ["abrir o chrome", "abre o chrome", "abra o chrome", "abrir o navegador"]
+cmd = ["google-chrome"]
+resposta = "Abrindo o navegador, senhor."
+
+[comandos.arquivos]
+frases = ["abrir os arquivos", "abre os arquivos", "abrir a pasta pessoal"]
+cmd = ["nautilus"]
+resposta = "Abrindo seus arquivos, senhor."
+
+[comandos.calculadora]
+frases = ["abrir a calculadora", "abre a calculadora"]
+cmd = ["gnome-calculator"]
+resposta = "Abrindo a calculadora, senhor."
+
+[comandos.github]
+frases = ["abrir meu github", "abre meu github", "abrir o github"]
+cmd = ["xdg-open", "https://github.com/Samuel-Davi"]
+resposta = "Abrindo seu GitHub, senhor."
+
+[comandos.projeto]
+frases = ["abrir o projeto do jarvis", "abre o projeto do jarvis"]
+cmd = ["code", "/home/samuel/Desktop/myarchives/studies/github/jarvis-claps"]
+resposta = "Abrindo o projeto no VS Code, senhor."
