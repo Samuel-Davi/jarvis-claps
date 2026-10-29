@@ -1,0 +1,43 @@
+# Agenda de EXEMPLO, com dados fictícios. Copie para agenda.toml (fora do git) e
+# preencha com os seus horários:  cp agenda.exemplo.toml agenda.toml
+#
+# Cada [[aula]] é uma aula semanal:
+#   nome   = como o Jarvis vai falar
+#   dia    = segunda, terça, quarta, quinta, sexta, sábado ou domingo
+#   inicio = "HH:MM" (24 h)    fim = "HH:MM"
+
+[[aula]]
+nome = "Cálculo I"
+dia = "segunda"
+inicio = "08:00"
+fim = "10:00"
+
+[[aula]]
+nome = "Física Experimental"
+dia = "segunda"
+inicio = "13:30"
+fim = "15:30"
+
+[[aula]]
+nome = "Estruturas de Dados"
+dia = "quarta"
+inicio = "14:00"
+fim = "16:00"
+
+[[aula]]
+nome = "Redes de Computadores"
+dia = "quarta"
+inicio = "16:00"
+fim = "18:00"
+
+[[aula]]
+nome = "Banco de Dados"
+dia = "quinta"
+inicio = "19:15"
+fim = "21:45"
+
+[[aula]]
+nome = "Inglês Técnico"
+dia = "sexta"
+inicio = "10:00"
+fim = "12:00"

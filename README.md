@@ -89,6 +89,7 @@ Ficam fora do git; cada um cria os seus a partir dos modelos versionados:
 
 - `~/.config/jarvis/USER.md`: perfil que o OpenJarvis injeta no prompt (modelo: `perfil.exemplo.md`).
 - `vocabulario.txt`: termos que o Whisper deve reconhecer, um por linha (modelo: `vocabulario.exemplo.txt`).
+- `agenda.toml`: horários das aulas, que o Jarvis responde sem o LLM (modelo: `agenda.exemplo.toml`).
 
 Os `[comandos.*]` ficam no `config.toml`, que é versionado: use `~` em vez de caminhos absolutos e não ponha nada pessoal.
 

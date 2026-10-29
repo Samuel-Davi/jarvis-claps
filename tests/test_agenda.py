@@ -1,0 +1,124 @@
+"""Agenda determinística com os dados FICTÍCIOS de agenda.exemplo.toml.
+
+Rodar: .venv/bin/python -I -m unittest discover -s tests -v
+"""
+
+import copy
+import sys
+import unittest
+from datetime import datetime, time
+from pathlib import Path
+from unittest import mock
+from zoneinfo import ZoneInfo
+
+PASTA = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import agenda  # noqa: E402
+import claps  # noqa: E402
+from test_sessao_fluxo import CFG, rodar_sessao  # noqa: E402
+
+MANAUS = ZoneInfo("America/Manaus")
+AULAS = agenda.carregar_agenda(PASTA / "agenda.exemplo.toml")
+QUARTA_15H = datetime(2026, 10, 28, 15, 0, tzinfo=MANAUS)  # quarta-feira
+DOMINGO_10H = datetime(2026, 11, 1, 10, 0, tzinfo=MANAUS)
+
+
+class TestIntencao(unittest.TestCase):
+    def test_frases(self):
+        casos = {
+            "O que eu tenho hoje?": "hoje",
+            "o que eu tenho amanhã": "amanha",
+            "Qual minha próxima aula?": "proxima",
+            "Que horas é minha aula?": "hora_aula",
+            "Quais são os meus compromissos de hoje?": "hoje",
+            "Jarvis, que horas são?": None,
+            "abre o terminal": None,
+            "hoje eu não tenho aula": None,
+        }
+        for texto, esperado in casos.items():
+            self.assertEqual(agenda.intencao(texto), esperado, texto)
+
+
+class TestExtenso(unittest.TestCase):
+    def test_horas(self):
+        self.assertEqual(agenda.hora_extenso(time(14, 0)), "catorze horas")
+        self.assertEqual(agenda.hora_extenso(time(19, 15)), "dezenove e quinze")
+        self.assertEqual(agenda.hora_extenso(time(13, 30)), "treze e meia")
+        self.assertEqual(agenda.hora_extenso(time(21, 45)), "vinte e uma e quarenta e cinco")
+        self.assertEqual(agenda.hora_extenso(time(1, 0)), "uma hora")
+        self.assertEqual(agenda.hora_extenso(time(12, 0)), "meio-dia")
+        self.assertEqual(agenda.hora_extenso(time(0, 0)), "meia-noite")
+        self.assertEqual(agenda.hora_extenso(time(22, 1)), "vinte e duas e um")
+
+
+class TestRespostas(unittest.TestCase):
+    def r(self, intencao, agora):
+        return agenda.responder(intencao, AULAS, agora)
+
+    def test_quarta_15h(self):
+        self.assertEqual(
+            self.r("hoje", QUARTA_15H),
+            "Hoje, quarta-feira, o senhor tem duas aulas: Estruturas de Dados, das catorze "
+            "horas às dezesseis horas; e Redes de Computadores, das dezesseis horas às "
+            "dezoito horas.")
+        self.assertEqual(
+            self.r("proxima", QUARTA_15H),
+            "O senhor está na aula de Estruturas de Dados, até as dezesseis horas. "
+            "A próxima é Redes de Computadores, hoje às dezesseis horas.")
+        self.assertEqual(
+            self.r("hora_aula", QUARTA_15H),
+            "A aula de Estruturas de Dados começou às catorze horas e vai até as dezesseis "
+            "horas. A próxima é Redes de Computadores, hoje às dezesseis horas.")
+        self.assertEqual(
+            self.r("amanha", QUARTA_15H),
+            "Amanhã, quinta-feira, o senhor tem uma aula: Banco de Dados, das dezenove e "
+            "quinze às vinte e uma e quarenta e cinco.")
+
+    def test_domingo(self):
+        self.assertEqual(self.r("hoje", DOMINGO_10H),
+                         "Hoje, domingo, o senhor não tem aulas.")
+        self.assertEqual(self.r("proxima", DOMINGO_10H),
+                         "A próxima aula é Cálculo I, amanhã às oito horas.")
+        self.assertEqual(self.r("hora_aula", DOMINGO_10H),
+                         "Hoje não há mais aulas. A próxima é Cálculo I, amanhã às oito horas.")
+
+    def test_fim_de_semana_e_semana_seguinte(self):
+        sexta_13h = datetime(2026, 10, 30, 13, 0, tzinfo=MANAUS)
+        self.assertEqual(self.r("proxima", sexta_13h),
+                         "A próxima aula é Cálculo I, na segunda-feira às oito horas.")
+
+    def test_agenda_vazia(self):
+        self.assertEqual(agenda.responder("proxima", [], QUARTA_15H),
+                         "Não há aulas na agenda, senhor.")
+        self.assertEqual(agenda.responder("hoje", [], QUARTA_15H),
+                         "Hoje, quarta-feira, o senhor não tem aulas.")
+
+    def test_erros_de_formato(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "agenda.toml"
+            p.write_text('[[aula]]\nnome = "X"\ndia = "feriado"\ninicio = "08:00"\nfim = "09:00"\n',
+                         encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "aula 1: dia inválido"):
+                agenda.carregar_agenda(p)
+        self.assertIsNone(agenda.carregar_agenda(Path("/nao/existe/agenda.toml")))
+
+
+class TestAgendaNaSessao(unittest.TestCase):
+    """Fluxo completo com o microfone falso: a pergunta não chega ao LLM."""
+
+    def test_pergunta_respondida_sem_llm(self):
+        cfg = copy.deepcopy(CFG)
+        cfg["agenda"] = {"arquivo": "agenda.exemplo.toml"}
+        with mock.patch.object(claps, "agora_no_fuso", lambda fuso: QUARTA_15H):
+            saida, executados, ao_llm = rodar_sessao(cfg, ["Jarvis, qual minha próxima aula?",
+                                                           "tchau"])
+        self.assertEqual((executados, ao_llm), ([], []))
+        self.assertIn("turno: agenda", saida)
+        self.assertIn("Jarvis: O senhor está na aula de Estruturas de Dados", saida)
+
+
+if __name__ == "__main__":
+    unittest.main()

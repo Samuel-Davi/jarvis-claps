@@ -78,6 +78,11 @@ aviso_encerramento = "Encerrando a sessão, senhor."
 frases_encerrar = ["encerrar", "encerrar sessão", "pode encerrar", "pode parar", "tchau",
                    "até logo", "até mais", "valeu jarvis", "obrigado jarvis"]
 
+[agenda]
+# Perguntas sobre aulas ("o que eu tenho hoje", "qual minha próxima aula"...) respondidas
+# pelo código, sem o LLM, no fuso de [servidor] (ou America/Manaus). Modelo: agenda.exemplo.toml.
+arquivo = "agenda.toml"        # fora do git
+
 [filtro]
 min_caracteres = 3
 max_repeticoes = 4           # mesma palavra N vezes seguidas = alucinação

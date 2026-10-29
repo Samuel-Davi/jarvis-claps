@@ -51,8 +51,10 @@ CONFIG_PADRAO = PASTA / "config.toml"
 # Módulos irmãos (sessao.py, tela.py), mesmo com `python -I` (que não põe a pasta do script no path).
 if str(PASTA) not in sys.path:
     sys.path.insert(0, str(PASTA))
-from sessao import (FiltroTranscricao, Memoria, achar_comando, carregar_comandos,  # noqa: E402
-                    com_data, eh_encerramento, executar_comando, prefixo_data, saudacao)
+from sessao import (FiltroTranscricao, Memoria, achar_comando, agora_no_fuso,  # noqa: E402
+                    carregar_comandos, com_data, eh_encerramento, executar_comando,
+                    prefixo_data, saudacao)
+import agenda  # noqa: E402
 
 # Ignora HTTP_PROXY/HTTPS_PROXY do ambiente: as requisições vão direto ao localhost.
 _HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -772,6 +774,11 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     filtro = FiltroTranscricao(cfg)
     comandos = carregar_comandos(cfg)
     memoria = Memoria(cfg["servidor"].get("system_prompt", ""), int(s.get("max_trocas", 10)))
+    try:  # relida a cada sessão: editar o agenda.toml não exige reiniciar o serviço
+        aulas = agenda.carregar_agenda(PASTA / cfg.get("agenda", {}).get("arquivo", "agenda.toml"))
+    except (ValueError, OSError) as e:  # tomllib.TOMLDecodeError é ValueError
+        print(f"  ⚠ agenda ignorada: {e}")
+        aulas = None
     det = DetectorPalmas(cfg)
     lim = float(cfg["gravacao"]["silencio_rms"])
     nivel_mic = nivel_voz = None
@@ -860,6 +867,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 dizer(s.get("despedida", "Até logo, senhor."))
                 break
             cmd = achar_comando(comandos, texto)  # comandos fixos ANTES do LLM
+            pergunta_agenda = agenda.intencao(texto) if cmd is None else None
             if cmd is not None:
                 print(f"  turno: comando {cmd.nome}")  # nome da tabela do config, não a fala
                 try:
@@ -869,6 +877,18 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 except (RuntimeError, OSError) as e:
                     print(f"  ⚠ comando {cmd.nome} falhou: {e}")
                     dizer("Não consegui executar esse comando, senhor.")
+            elif pergunta_agenda is not None:
+                print("  turno: agenda")
+                medidas["sem_llm"] = "agenda"
+                if aulas is None:
+                    resposta = ("Não encontrei a agenda, senhor. Crie o agenda.toml a partir "
+                                "do agenda.exemplo.toml.")
+                else:
+                    fuso = cfg["servidor"].get("fuso") or "America/Manaus"
+                    resposta = agenda.responder(pergunta_agenda, aulas, agora_no_fuso(fuso))
+                medidas["t_resposta"] = time.monotonic()
+                memoria.registrar(texto, resposta)  # o LLM vê a resposta nos turnos seguintes
+                dizer(resposta)
             else:
                 print("  turno: LLM")
                 if tela is not None:
@@ -923,7 +943,8 @@ def mostrar_turno(medidas: dict, voz: "Voz | None") -> None:
     if medidas.get("motivo") == "limite máximo":
         partes[-1] = "limite máximo (sem espera de silêncio)"
     partes.append(f"STT {medidas.get('stt_s', 0):.2f}s")
-    partes.append(f"LLM {medidas['llm_s']:.2f}s" if "llm_s" in medidas else "LLM — (comando)")
+    partes.append(f"LLM {medidas['llm_s']:.2f}s" if "llm_s" in medidas
+                  else f"LLM — ({medidas.get('sem_llm', 'comando')})")
     if fala.get("primeiro_audio_s") is not None:
         partes.append(f"Piper 1º áudio {fala['primeiro_audio_s']:.2f}s")
     if t_som is not None and "t_parou" in medidas:

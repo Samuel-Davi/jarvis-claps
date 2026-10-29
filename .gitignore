@@ -12,3 +12,4 @@ USER.md
 *.mp3
 .context/
 graphify-out/
+agenda.toml
