@@ -26,7 +26,7 @@ espera_fala_s = 4.0        # desiste se ninguém começar a falar neste tempo
 max_gravacao_s = 15.0      # limite máximo da gravação
 descartar_apos_bipe_s = 0.3  # descartado após o fim do bipe (latência + eco do alto-falante)
 bipe_max_s = 1.5           # se o bipe demorar mais que isso, reabre o microfone (pipe ~2 s)
-descartar_abertura_s = 1.5 # transitório ao abrir o pw-record (calibração e reabertura)
+descartar_abertura_s = 1.5 # transitório ao abrir o pw-record (calibração, palmas, início da sessão)
 
 [servidor]
 # O host é fixo em 127.0.0.1 no código; só a porta é configurável.
@@ -67,6 +67,8 @@ ativo = true              # true = duas palmas abrem uma conversa contínua; fal
 inatividade_s = 20         # encerra após este tempo sem fala aceita
 max_trocas = 10            # pares pergunta/resposta mantidos na memória da sessão
 bipe_ouvindo = true        # bipe curto quando volta a ouvir (o bipe é descartado da gravação)
+eco_s = 0.4                # o microfone fica aberto; descarta a fala do Jarvis e mais isto (eco)
+fila_max_s = 2.0           # áudio guardado enquanto a gravação não consome (os mais antigos saem)
 saudacao_manha = "Bom dia, senhor. Em que posso ajudar?"     # 05h–12h
 saudacao_tarde = "Boa tarde, senhor. Em que posso ajudar?"   # 12h–18h
 saudacao_noite = "Boa noite, senhor. Em que posso ajudar?"   # 18h–05h

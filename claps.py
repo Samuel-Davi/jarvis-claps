@@ -151,6 +151,87 @@ class Microfone:
         self.fechar()
 
 
+class EscutaContinua:
+    """Microfone aberto a sessão inteira, lido por uma thread: o pipe do pw-record nunca
+    enche e não há reabertura nem transitório a cada turno.
+
+    Fica muda (blocos lidos e jogados fora) desde a abertura e depois de silenciar(),
+    e até o instante passado a ouvir() (fim da fala/bipe + eco). Os blocos aceitos vão
+    para uma fila limitada a `fila_max_s`; se ela encher, os mais antigos saem. Tem a
+    interface que gravar_fala usa (ler_bloco, tempo, taxa, amostras_bloco); `tempo`
+    conta só os blocos entregues, então os trechos mudos não aparecem como espera.
+    """
+
+    def __init__(self, mic: "Microfone", fila_max_s: float = 2.0):
+        self.mic = mic
+        self.taxa, self.amostras_bloco = mic.taxa, mic.amostras_bloco
+        self._fila: deque[np.ndarray] = deque(
+            maxlen=max(1, int(fila_max_s * mic.taxa / mic.amostras_bloco)))
+        self._cond = threading.Condition()
+        self._mudo = True
+        self._aceitar_em = 0.0  # time.monotonic() a partir do qual os blocos valem
+        self._entregues = 0
+        self.perdidos_fila = 0  # blocos descartados por fila cheia (consumidor atrasado)
+        self._erro: BaseException | None = None
+        self._parar = False
+        mic.abrir()
+        self._thread = threading.Thread(target=self._rodar, name="escuta", daemon=True)
+        self._thread.start()
+
+    @property
+    def tempo(self) -> float:
+        return self._entregues * self.amostras_bloco / self.taxa
+
+    def _rodar(self) -> None:
+        try:
+            while not self._parar:
+                bloco = self.mic.ler_bloco()
+                with self._cond:
+                    if self._mudo or time.monotonic() < self._aceitar_em:
+                        continue  # fala do Jarvis, eco, bipe, STT/LLM: descartado
+                    if len(self._fila) == self._fila.maxlen:
+                        self.perdidos_fila += 1
+                    self._fila.append(bloco)
+                    self._cond.notify()
+        except BaseException as e:  # pw-record caiu: ler_bloco() repassa o erro
+            with self._cond:
+                self._erro = e
+                self._cond.notify_all()
+
+    def silenciar(self) -> None:
+        """Para de aceitar áudio (durante STT, LLM e fala) e esvazia a fila."""
+        with self._cond:
+            self._mudo = True
+            self._fila.clear()
+
+    def ouvir(self, aceitar_em: float) -> None:
+        """Volta a aceitar blocos lidos a partir de `aceitar_em` (time.monotonic())."""
+        with self._cond:
+            self._fila.clear()
+            self._aceitar_em = aceitar_em
+            self._mudo = False
+
+    def ler_bloco(self) -> np.ndarray:
+        with self._cond:
+            while not self._fila:
+                if self._erro is not None:
+                    raise RuntimeError(f"pw-record parou de enviar áudio ({self._erro})")
+                self._cond.wait(timeout=1.0)
+            self._entregues += 1
+            return self._fila.popleft()
+
+    def fechar(self) -> None:
+        self._parar = True
+        self.mic.fechar()  # o read() da thread retorna curto e ela termina
+        self._thread.join(timeout=2)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.fechar()
+
+
 def medir(bloco: np.ndarray) -> tuple[float, float]:
     """(pico, rms) de um bloco, sem o DC offset do microfone (subtrai a média do bloco)."""
     ac = bloco - bloco.mean()
@@ -765,8 +846,9 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     """Sessão aberta por duas palmas: cumprimenta e conversa sem palmas até encerrar.
 
     Encerra com uma frase de [sessao] frases_encerrar, duas palmas enquanto ouve,
-    ou `inatividade_s` sem fala aceita. O microfone fica fechado enquanto o
-    Jarvis fala e é reaberto (descartando o transitório) a cada vez que ouve.
+    ou `inatividade_s` sem fala aceita. O microfone fica aberto a sessão inteira
+    (EscutaContinua); o que ele capta durante STT, LLM, fala do Jarvis e `eco_s`
+    depois dela é descartado.
     """
     s = cfg["sessao"]
     inatividade = float(s.get("inatividade_s", 20))
@@ -799,7 +881,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             tela.estado("falando")
         if voz is not None:
             try:
-                voz.falar(texto, ao_nivel=nivel_voz)  # bloqueia: o microfone só reabre depois
+                voz.falar(texto, ao_nivel=nivel_voz)  # bloqueia; a escuta está muda
             except Exception as e:
                 print(f"  ⚠ Voz falhou: {e}. Seguindo só com texto.")
         fim_fala[0] = time.monotonic()
@@ -813,6 +895,11 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     motivo = "interrompida"
     cpu_ini: float | None = None  # CPU do Chrome medida a partir da 1ª escuta (sem a abertura)
     t_janela = 0.0
+    g = cfg["gravacao"]
+    eco = float(s.get("eco_s", 0.4))
+    # Aberto já mudo: o transitório de abertura do pw-record cai durante a saudação.
+    mic = EscutaContinua(Microfone(cfg), float(s.get("fila_max_s", 2.0)))
+    fim_transitorio = time.monotonic() + float(g["descartar_abertura_s"])
     try:
         dizer(saudacao(cfg))
         ultimo = time.monotonic()
@@ -823,18 +910,22 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 motivo = f"{inatividade:.0f} s sem fala"
                 dizer(aviso_fim)
                 break
-            with Microfone(cfg) as mic:
-                mic.descartar(float(cfg["gravacao"]["descartar_abertura_s"]))
-                if s.get("bipe_ouvindo", True):
-                    posicionar_apos_bipe(cfg, mic)  # bipe + descarte do próprio bipe
-                restante = max(0.5, inatividade - (time.monotonic() - ultimo))
-                if tela is not None:
-                    tela.estado("ouvindo", f"encerra em {restante:.0f} s sem fala")
-                medidas: dict = {"ouvir_s": time.monotonic() - fim_fala[0]}
-                print("🎙  Ouvindo…")
-                det.reiniciar()
-                wav = gravar_fala(cfg, mic, verboso, espera_fala_s=restante, detector=det,
-                                  ao_nivel=nivel_mic, medidas=medidas)
+            # Volta a ouvir: depois do eco da fala, do bipe (tocado com a escuta muda,
+            # só avisa que pode falar) e do transitório de abertura, o que vier por último.
+            aceitar_em = max(fim_fala[0] + eco, fim_transitorio)
+            if s.get("bipe_ouvindo", True):
+                tocar_bipe(cfg)
+                aceitar_em = max(aceitar_em, time.monotonic() + float(g["descartar_apos_bipe_s"]))
+            mic.ouvir(aceitar_em)
+            restante = max(0.5, inatividade - (time.monotonic() - ultimo))
+            if tela is not None:
+                tela.estado("ouvindo", f"encerra em {restante:.0f} s sem fala")
+            medidas: dict = {"ouvir_s": max(aceitar_em, time.monotonic()) - fim_fala[0]}
+            print("🎙  Ouvindo…")
+            det.reiniciar()
+            wav = gravar_fala(cfg, mic, verboso, espera_fala_s=restante, detector=det,
+                              ao_nivel=nivel_mic, medidas=medidas)
+            mic.silenciar()  # STT, LLM e a resposta falada não entram na próxima gravação
             if wav is PALMAS:
                 motivo = "duas palmas"
                 dizer(aviso_fim)
@@ -906,6 +997,9 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 mostrar_turno(medidas, voz)
             ultimo = time.monotonic()
     finally:
+        mic.fechar()
+        if verboso and mic.perdidos_fila:
+            print(f"  ({mic.perdidos_fila} blocos de áudio perdidos por fila cheia)")
         print(f"🔴 Sessão encerrada ({motivo}).")
         if tela is not None:
             tela.estado("encerrada", motivo)
@@ -1040,7 +1134,7 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
             time.sleep(3)
             continue
         if em_sessao:
-            # O microfone de escuta já foi fechado; a sessão abre o seu a cada vez que ouve.
+            # O microfone de escuta já foi fechado; a sessão abre o seu e o mantém até o fim.
             try:
                 executar_sessao(cfg, voz, tela, verboso, salvar_audio)
             except (RuntimeError, OSError) as e:

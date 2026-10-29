@@ -4,7 +4,7 @@
 
 Assistente de voz 100% local. Duas palmas abrem uma conversa contínua: a fala é transcrita na própria máquina, respondida por um modelo local via OpenJarvis e falada de volta, enquanto uma tela mostra o estado em tempo real. Nenhum serviço externo é chamado no fluxo normal.
 
-> **Estado: em desenvolvimento ativo.** Funcionam: palmas, sessão contínua, STT local, respostas do LLM local, voz Piper, tela e encerramento por "tchau". Em ajuste: comandos por voz e formas de encerrar (hoje só casam a frase exata), o tempo para voltar a ouvir (~2 s) e a agenda (o modelo erra dias e horários).
+> **Estado: em desenvolvimento ativo.** Funcionam: palmas, sessão contínua com o microfone sempre aberto, STT local, LLM local, voz Piper, tela, comandos locais por voz, encerramento por voz e agenda respondida sem o LLM. Em ajuste: erros de transcrição em nomes próprios (vocabulário) e a validação dessas mudanças com o microfone real.
 
 📹 **Demonstração:** [VÍDEO — link a preencher]
 
@@ -78,7 +78,7 @@ Medida com `claps.py -v` (linhas `⏱ turno:`). Tabela a preencher depois da gra
 
 - **O modelo de 4B inventa fatos.** Não tem acesso a internet, arquivos nem programas, e responde com confiança mesmo quando não sabe.
 - **A voz é robótica.** Não há voz pt_BR de qualidade `high` no repositório oficial do Piper.
-- **Latência.** São vários segundos entre o fim da fala e a resposta: espera do silêncio, reabertura do microfone (~1,5 s), STT (~1,3–1,7 s), LLM e síntese.
+- **Latência.** São vários segundos entre o fim da fala e a resposta: espera do silêncio, STT (~1,3–1,7 s), LLM e síntese.
 - **Só Linux com PipeWire** (`pw-record`, `pw-play`) e sessão gráfica. Não há suporte a Windows nem macOS.
 - Bater na mesa, estalar os dedos ou portas batendo podem disparar as palmas.
 - Cliques de 60–100 ms ainda podem ser tomados por fala.

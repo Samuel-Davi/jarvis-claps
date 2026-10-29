@@ -9,7 +9,9 @@ import contextlib
 import copy
 import io
 import os
+import re
 import sys
+import time
 import tomllib
 import unittest
 import warnings
@@ -26,11 +28,15 @@ from microfone_falso import MicrofoneFalso  # noqa: E402
 CFG = tomllib.loads((PASTA / "config.toml").read_text(encoding="utf-8"))
 
 
-def rodar_sessao(cfg: dict, falas: list[str], ritmo: float = 0.0) -> tuple[str, list, list]:
+def rodar_sessao(cfg: dict, falas: list[str], ritmo: float = 0.05,
+                 verboso: bool = False) -> tuple[str, list, list]:
     """Roda uma sessão; cada gravação aceita vira a próxima frase de `falas`.
 
-    Retorna (saída impressa, comandos executados, textos enviados ao LLM).
+    Retorna (saída impressa, comandos executados, textos enviados ao LLM). `ritmo`:
+    o microfone falso dorme ritmo x 20 ms por bloco (a escuta lê numa thread).
     """
+    cfg = copy.deepcopy(cfg)
+    cfg["gravacao"]["descartar_abertura_s"] = 0.1  # transitório real não existe aqui
     restantes = list(falas)
     executados: list = []
     ao_llm: list = []
@@ -57,7 +63,7 @@ def rodar_sessao(cfg: dict, falas: list[str], ritmo: float = 0.0) -> tuple[str, 
             mock.patch.dict(os.environ, {}, clear=False), \
             contextlib.redirect_stdout(saida):
         os.environ.pop("INVOCATION_ID", None)  # sem systemd-run no teste
-        claps.executar_sessao(cfg, voz=None, tela=None)
+        claps.executar_sessao(cfg, voz=None, tela=None, verboso=verboso)
     return saida.getvalue(), executados, ao_llm
 
 
@@ -84,6 +90,39 @@ class TestFluxoSessao(unittest.TestCase):
         saida, executados, ao_llm = rodar_sessao(self.cfg, ["a", "tchau"])
         self.assertIn("turno: filtrado", saida)
         self.assertEqual((executados, ao_llm), ([], []))
+
+
+
+class TestEscutaContinua(unittest.TestCase):
+    def test_microfone_aberto_uma_vez_e_volta_rapido(self):
+        cfg = copy.deepcopy(CFG)
+        antes = MicrofoneFalso.abertos
+        saida, _, _ = rodar_sessao(cfg, ["pergunta um", "pergunta dois", "tchau"], verboso=True)
+        self.assertEqual(MicrofoneFalso.abertos - antes, 1)  # sem reabrir a cada turno
+        ouvir = [float(m) for m in re.findall(r"voltou a ouvir em ([\d.]+)s", saida)]
+        self.assertEqual(len(ouvir), 2)  # turnos com LLM (o de "tchau" encerra antes)
+        eco = cfg["sessao"]["eco_s"]
+        for v in ouvir:
+            self.assertGreaterEqual(v, eco - 0.01)
+            self.assertLess(v, eco + 0.3)
+
+    def test_audio_mudo_e_descartado(self):
+        falso = MicrofoneFalso(CFG, silencio_s=0.0, fala_s=1.0, ritmo=0.05)  # só "fala"
+        with claps.EscutaContinua(falso, fila_max_s=0.2) as esc:
+            time.sleep(0.1)
+            self.assertEqual(len(esc._fila), 0)  # mudo desde a abertura
+            t0 = time.monotonic()
+            esc.ouvir(t0 + 0.15)
+            esc.ler_bloco()
+            self.assertGreaterEqual(time.monotonic() - t0, 0.15)  # nada antes do eco
+            esc.silenciar()
+            time.sleep(0.05)
+            self.assertEqual(len(esc._fila), 0)
+            esc.ouvir(time.monotonic())
+            time.sleep(0.2)  # ninguém consome: a fila fica no limite e perde os antigos
+            self.assertEqual(len(esc._fila), esc._fila.maxlen)
+            self.assertGreater(esc.perdidos_fila, 0)
+        self.assertFalse(falso.aberto)
 
 
 if __name__ == "__main__":
