@@ -5,6 +5,8 @@
   alucinações conhecidas do Whisper.
 - Comandos locais: frases fixas -> argv definido no config (sem shell; nada
   da fala ou do modelo entra no comando).
+- tokens(): forma canônica usada para comparar a fala com as frases do config
+  (as duas passam pela mesma função).
 - Memoria: histórico limitado enviado ao /v1/chat/completions.
 - saudacao() / eh_encerramento().
 """
@@ -29,22 +31,47 @@ def normalizar(texto: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
-_VOCATIVOS = ("por favor", "jarvis", "senhor", "ei", "ok")
+# Formas do verbo -> forma canônica ("abre o chrome" e "abrir o chrome" ficam iguais).
+_VERBOS = {
+    "abre": "abrir", "abra": "abrir", "abrir": "abrir",
+    "encerra": "encerrar", "encerre": "encerrar", "encerrar": "encerrar",
+    "fecha": "fechar", "feche": "fechar", "fechar": "fechar",
+}
+# Artigos, preposições e possessivos ignorados nos dois lados ("projeto de jarvis" =
+# "projeto do jarvis"). "para", "pare" e "parar" ficam de fora de propósito: "para"
+# também é o verbo parar ("pode parar", "para, jarvis").
+_IGNORADAS = frozenset({"o", "a", "os", "as", "um", "uma", "do", "da", "dos", "das", "de",
+                        "no", "na", "meu", "minha", "meus", "minhas"})
+# Únicas palavras aceitas antes/depois da frase de um comando (lista fechada).
+_EXTRAS = (("por", "favor"), ("pra", "mim"), ("jarvis",), ("pode",), ("agora",),
+           ("tambem",), ("senhor",), ("ei",), ("ok",))
+_NEGACOES = frozenset({"nao", "nunca", "nem"})
+# Antes de uma frase de encerramento, indicam pergunta ("como encerrar?"), não pedido.
+_PERGUNTAS = frozenset({"como", "quando", "porque", "qual", "onde", "sera"})
 
 
-def sem_vocativos(norm: str) -> str:
-    """Tira vocativos do começo e do fim: 'jarvis abrir vscode por favor' -> 'abrir vscode'."""
-    mudou = True
-    while mudou and norm:
-        mudou = False
-        for v in _VOCATIVOS:
-            if norm == v:
-                return ""
-            if norm.startswith(v + " "):
-                norm, mudou = norm[len(v) + 1:], True
-            if norm.endswith(" " + v):
-                norm, mudou = norm[: -len(v) - 1], True
-    return norm
+def tokens(texto: str) -> tuple[str, ...]:
+    """'Abra o projeto de Jarvis!' -> ('abrir', 'projeto', 'jarvis')."""
+    return tuple(_VERBOS.get(p, p) for p in normalizar(texto).split() if p not in _IGNORADAS)
+
+
+def _so_extras(toks: tuple[str, ...]) -> bool:
+    """True se `toks` é só uma sequência de itens de _EXTRAS (ou vazio)."""
+    i = 0
+    while i < len(toks):
+        for extra in _EXTRAS:
+            if toks[i:i + len(extra)] == extra:
+                i += len(extra)
+                break
+        else:
+            return False
+    return True
+
+
+def _posicoes(toks: tuple[str, ...], frase: tuple[str, ...]) -> list[int]:
+    """Índices em que `frase` aparece inteira e contígua em `toks`."""
+    n = len(frase)
+    return [i for i in range(len(toks) - n + 1) if toks[i:i + n] == frase]
 
 
 # ---------------------------------------------------------------------------
@@ -112,9 +139,14 @@ class Comando:
     resposta: str
 
 
-def carregar_comandos(cfg: dict) -> dict[str, Comando]:
-    """[comandos.<nome>] frases = [...], cmd = [...], resposta = "..." -> {frase normalizada: Comando}."""
-    por_frase: dict[str, Comando] = {}
+def _expandir_home(arg: str) -> str:
+    """'~' e '~/...' -> pasta pessoal. Só para o cmd do config, nunca para o texto falado."""
+    return os.path.expanduser(arg) if arg == "~" or arg.startswith("~/") else arg
+
+
+def carregar_comandos(cfg: dict) -> dict[tuple[str, ...], Comando]:
+    """[comandos.<nome>] frases = [...], cmd = [...], resposta = "..." -> {tokens(frase): Comando}."""
+    por_frase: dict[tuple[str, ...], Comando] = {}
     for nome, c in cfg.get("comandos", {}).items():
         if not isinstance(c, dict):
             raise ValueError(f"[comandos.{nome}] precisa ser uma tabela com frases e cmd")
@@ -123,18 +155,31 @@ def carregar_comandos(cfg: dict) -> dict[str, Comando]:
             raise ValueError(f"[comandos.{nome}] frases precisa ser uma lista de textos")
         if not isinstance(argv, list) or not argv or not all(isinstance(a, str) and a for a in argv):
             raise ValueError(f"[comandos.{nome}] cmd precisa ser uma lista de textos não vazios")
-        cmd = Comando(nome, tuple(argv), str(c.get("resposta", "Pronto, senhor.")))
+        cmd = Comando(nome, tuple(_expandir_home(a) for a in argv),
+                      str(c.get("resposta", "Pronto, senhor.")))
         for frase in frases:
-            chave = sem_vocativos(normalizar(frase))
+            chave = tokens(frase)
+            if not chave or _so_extras(chave):
+                raise ValueError(f"[comandos.{nome}] frase {frase!r} não tem palavras próprias")
             if chave in por_frase and por_frase[chave] != cmd:
                 raise ValueError(f"frase {frase!r} usada em dois comandos")
             por_frase[chave] = cmd
     return por_frase
 
 
-def achar_comando(comandos: dict[str, Comando], texto: str) -> Comando | None:
-    """Só casa a frase inteira (sem vocativos): 'não abrir vscode' não dispara."""
-    return comandos.get(sem_vocativos(normalizar(texto)))
+def achar_comando(comandos: dict[tuple[str, ...], Comando], texto: str) -> Comando | None:
+    """A frase do comando inteira, com só palavras de _EXTRAS nas pontas.
+
+    'jarvis abre o chrome pra mim' dispara; 'não abre o chrome' e 'abre o chrome e o
+    terminal' não. Se mais de uma frase casar, vale a mais longa.
+    """
+    toks = tokens(texto)
+    for frase in sorted(comandos, key=len, reverse=True):
+        for i in _posicoes(toks, frase):
+            antes, depois = toks[:i], toks[i + len(frase):]
+            if not _NEGACOES & set(antes) and _so_extras(antes) and _so_extras(depois):
+                return comandos[frase]
+    return None
 
 
 def executar_comando(cmd: Comando) -> None:
@@ -193,10 +238,27 @@ def saudacao(cfg: dict, agora: datetime | None = None) -> str:
     return s.get("saudacao_noite", "Boa noite, senhor. Em que posso ajudar?")
 
 
+FRASES_ENCERRAR_PADRAO = ("encerrar", "encerrar sessão", "pode encerrar", "pode parar", "tchau",
+                          "até logo", "até mais", "valeu jarvis", "obrigado jarvis")
+
+
 def eh_encerramento(cfg: dict, texto: str) -> bool:
-    """Frase inteira (sem vocativos) igual a uma de [sessao] frases_encerrar."""
-    frases = cfg.get("sessao", {}).get("frases_encerrar", ["encerrar", "tchau", "até logo"])
-    return sem_vocativos(normalizar(texto)) in {sem_vocativos(normalizar(f)) for f in frases}
+    """Uma frase de [sessao] frases_encerrar no FIM do texto (depois dela, só _EXTRAS).
+
+    Antes dela pode vir qualquer coisa ("beleza, tchau"), exceto negação ("não
+    encerra") ou palavra de pergunta ("como encerrar"); texto terminado em "?" não
+    encerra. "valeu jarvis" é comparado com o "jarvis" (não é tirado como vocativo).
+    """
+    if texto.rstrip().endswith("?"):
+        return False
+    toks = tokens(texto)
+    for f in cfg.get("sessao", {}).get("frases_encerrar", FRASES_ENCERRAR_PADRAO):
+        frase = tokens(f)
+        for i in _posicoes(toks, frase) if frase else []:
+            antes = set(toks[:i])
+            if _so_extras(toks[i + len(frase):]) and not antes & (_NEGACOES | _PERGUNTAS):
+                return True
+    return False
 
 
 # ---------------------------------------------------------------------------

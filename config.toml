@@ -72,8 +72,11 @@ saudacao_tarde = "Boa tarde, senhor. Em que posso ajudar?"   # 12h–18h
 saudacao_noite = "Boa noite, senhor. Em que posso ajudar?"   # 18h–05h
 despedida = "Até logo, senhor."
 aviso_encerramento = "Encerrando a sessão, senhor."
-# Frase inteira (sem "jarvis"/"senhor"/"por favor" nas pontas), sem acentos/pontuação.
-frases_encerrar = ["encerrar", "encerrar sessão", "pode encerrar", "tchau", "até logo"]
+# Encerra se o texto TERMINA numa destas frases (acentos, pontuação e artigos não contam;
+# "encerra"/"encerre" = "encerrar"). Antes dela vale qualquer coisa, menos "não"/"nunca"/"nem"
+# ou palavra de pergunta; texto terminado em "?" não encerra.
+frases_encerrar = ["encerrar", "encerrar sessão", "pode encerrar", "pode parar", "tchau",
+                   "até logo", "até mais", "valeu jarvis", "obrigado jarvis"]
 
 [filtro]
 min_caracteres = 3
@@ -93,6 +96,9 @@ legenda_segundos = 6       # some depois deste tempo
 
 # Comandos locais: frases fixas -> programa e argumentos fixos (sem shell).
 # Nada do que for falado ou gerado pelo modelo entra no comando.
+# A frase precisa aparecer inteira; nas pontas só "jarvis", "por favor", "pode", "agora",
+# "também", "pra mim" (e "senhor", "ei", "ok"). Com "não"/"nunca"/"nem" antes, não dispara.
+# "~" no início de um item de cmd vira a pasta pessoal.
 [comandos.vscode]
 frases = ["abrir vscode", "abrir o vscode", "abrir vs code", "abrir o vs code"]
 cmd = ["code"]
@@ -131,5 +137,5 @@ resposta = "Abrindo seu GitHub, senhor."
 
 [comandos.projeto]
 frases = ["abrir o projeto do jarvis", "abre o projeto do jarvis"]
-cmd = ["code", "/home/samuel/Desktop/myarchives/studies/github/jarvis-claps"]
+cmd = ["code", "~/Desktop/myarchives/studies/github/jarvis-claps"]
 resposta = "Abrindo o projeto no VS Code, senhor."

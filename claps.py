@@ -847,6 +847,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             texto = (r.get("text") or "").strip()
             recusa = filtro.avaliar(r)
             if recusa:
+                print("  turno: filtrado")  # categoria sem o texto; o motivo só no -v
                 if verboso:
                     print(f"  (ignorado: {recusa}; STT {medidas['stt_s']:.2f}s)")
                 continue  # transcrição recusada não renova a inatividade
@@ -854,11 +855,13 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             if tela is not None:
                 tela.mensagem("voce", texto)
             if eh_encerramento(cfg, texto):
+                print("  turno: encerra")
                 motivo = "pedido"
                 dizer(s.get("despedida", "Até logo, senhor."))
                 break
             cmd = achar_comando(comandos, texto)  # comandos fixos ANTES do LLM
             if cmd is not None:
+                print(f"  turno: comando {cmd.nome}")  # nome da tabela do config, não a fala
                 try:
                     executar_comando(cmd)
                     medidas["t_resposta"] = time.monotonic()
@@ -867,6 +870,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                     print(f"  ⚠ comando {cmd.nome} falhou: {e}")
                     dizer("Não consegui executar esse comando, senhor.")
             else:
+                print("  turno: LLM")
                 if tela is not None:
                     tela.estado("pensando")
                 t0 = time.monotonic()
