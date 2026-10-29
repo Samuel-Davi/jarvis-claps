@@ -11,3 +11,4 @@ USER.md
 *.wav
 *.mp3
 .context/
+graphify-out/

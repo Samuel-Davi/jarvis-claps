@@ -106,7 +106,7 @@ volume = 0.3               # 0.0 a 1.0
 
 [comandos.terminal]
 frases = ["abrir o terminal", "abre o terminal", "abra o terminal"]
-cmd = ["ptyxis"]                       # ou o que o which encontrar
+cmd = ["ptyxis"]
 resposta = "Abrindo o terminal, senhor."
 
 [comandos.chrome]

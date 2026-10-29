@@ -4,6 +4,8 @@
 
 Assistente de voz 100% local. Duas palmas abrem uma conversa contínua: a fala é transcrita na própria máquina, respondida por um modelo local via OpenJarvis e falada de volta, enquanto uma tela mostra o estado em tempo real. Nenhum serviço externo é chamado no fluxo normal.
 
+> **Estado: em desenvolvimento ativo.** Funcionam: palmas, sessão contínua, STT local, respostas do LLM local, voz Piper, tela e encerramento por "tchau". Em ajuste: comandos por voz e formas de encerrar (hoje só casam a frase exata), o tempo para voltar a ouvir (~2 s) e a agenda (o modelo erra dias e horários).
+
 📹 **Demonstração:** [VÍDEO — link a preencher]
 
 ## Como funciona
@@ -44,7 +46,7 @@ Referência de hardware: notebook com GPU NVIDIA de 6 GB, 14 GB de RAM, Ubuntu, 
 
 | Decisão | Motivo | Medido |
 |---|---|---|
-| **STT local (Whisper `small` + `initial_prompt`) em vez do STT do servidor** | O `base` do servidor errava a maioria das frases de teste; o `small` com vocabulário acertou quase todas. A rota do OpenJarvis não aceita `initial_prompt` nem `beam_size`. | 7 WAVs gravados com `--salvar-audio`, transcritos com `comparar_stt.py`. O `base` acertou 2 das 7; o `small` com vocabulário acertou quase todas. |
+| **STT local (Whisper `small` + `initial_prompt`) em vez do STT do servidor** | O `base` do servidor errava a maioria das frases de teste; o `small` com vocabulário foi melhor (avaliação informal com 7 frases gravadas por mim, sem gabarito formal). A rota do OpenJarvis não aceita `initial_prompt` nem `beam_size`. | 7 WAVs gravados com `--salvar-audio`, transcritos com `comparar_stt.py`. O `base` acertou 2 das 7; o `small` com vocabulário foi melhor, em avaliação informal com 7 frases gravadas por mim, sem gabarito formal. |
 | **`beam_size = 5`** | Foi a única configuração que acertou todas as frases. | ~1,3–1,7 s por frase na CPU (int8), nos mesmos 7 WAVs. |
 | **`cpu_threads = 8`** | ~25% mais rápido que 4 threads; 12 não ganhou nada. | `comparar_stt.py` variando as threads, nos mesmos WAVs. |
 | **CPU em vez de CUDA** | O ctranslate2 4.7.1 exige `libcublas.so.12` (CUDA 12 + cuDNN 9, ~2,5 GB via pip), que não estão instaladas. A CPU bastou. | Não medido em CUDA. |
@@ -80,6 +82,15 @@ Medida com `claps.py -v` (linhas `⏱ turno:`). Tabela a preencher depois da gra
 - **Só Linux com PipeWire** (`pw-record`, `pw-play`) e sessão gráfica. Não há suporte a Windows nem macOS.
 - Bater na mesa, estalar os dedos ou portas batendo podem disparar as palmas.
 - Cliques de 60–100 ms ainda podem ser tomados por fala.
+
+## Configuração pessoal
+
+Ficam fora do git; cada um cria os seus a partir dos modelos versionados:
+
+- `~/.config/jarvis/USER.md`: perfil que o OpenJarvis injeta no prompt (modelo: `perfil.exemplo.md`).
+- `vocabulario.txt`: termos que o Whisper deve reconhecer, um por linha (modelo: `vocabulario.exemplo.txt`).
+
+Os `[comandos.*]` ficam no `config.toml`, que é versionado: use `~` em vez de caminhos absolutos e não ponha nada pessoal.
 
 ## Como rodar
 
