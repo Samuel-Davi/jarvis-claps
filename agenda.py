@@ -53,6 +53,18 @@ def _hora(valor: object, onde: str) -> time:
         raise ValueError(f"{onde}: hora inválida (use \"HH:MM\")") from None
 
 
+def _dias(valor: object, onde: str) -> list[int]:
+    """'segunda e quarta', 'terça, quinta' ou ["segunda", "quarta"] -> [0, 2]."""
+    partes = valor if isinstance(valor, list) else [valor]
+    # normalizar() já tira vírgulas e acentos; "segunda-feira" vira "segunda feira".
+    nomes = [n for p in partes for n in normalizar(str(p)).split() if n not in ("e", "feira")]
+    dias = [_DIA_POR_NOME.get(n) for n in nomes]
+    if not dias or None in dias:
+        raise ValueError(f"{onde}: dia inválido (use segunda, terça, ..., domingo; "
+                         "vários: \"segunda e quarta\")")
+    return sorted(set(dias))
+
+
 def carregar_agenda(caminho: Path) -> list[Aula] | None:
     """Lista de aulas, ou None se o arquivo não existir. Erros dizem só a posição."""
     if not caminho.is_file():
@@ -63,13 +75,11 @@ def carregar_agenda(caminho: Path) -> list[Aula] | None:
         onde = f"{caminho.name}, aula {i}"
         if not isinstance(a, dict) or not str(a.get("nome", "")).strip():
             raise ValueError(f"{onde}: falta o nome")
-        dia = _DIA_POR_NOME.get(normalizar(str(a.get("dia", ""))))
-        if dia is None:
-            raise ValueError(f"{onde}: dia inválido (use segunda, terça, ..., domingo)")
+        dias = _dias(a.get("dia", ""), onde)
         inicio, fim = _hora(a.get("inicio"), onde), _hora(a.get("fim"), onde)
         if fim <= inicio:
             raise ValueError(f"{onde}: o fim precisa ser depois do início")
-        aulas.append(Aula(str(a["nome"]).strip(), dia, inicio, fim))
+        aulas.extend(Aula(str(a["nome"]).strip(), d, inicio, fim) for d in dias)
     return sorted(aulas, key=lambda a: (a.dia, a.inicio))
 
 

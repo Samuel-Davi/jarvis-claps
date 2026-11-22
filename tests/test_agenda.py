@@ -105,6 +105,20 @@ class TestRespostas(unittest.TestCase):
                 agenda.carregar_agenda(p)
         self.assertIsNone(agenda.carregar_agenda(Path("/nao/existe/agenda.toml")))
 
+    def test_varios_dias(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "agenda.toml"
+            for dia in ('"segunda e quarta"', '"Segunda-feira, quarta-feira"', '["segunda", "quarta"]'):
+                p.write_text(f'[[aula]]\nnome = "X"\ndia = {dia}\ninicio = "08:00"\nfim = "09:00"\n',
+                             encoding="utf-8")
+                self.assertEqual([a.dia for a in agenda.carregar_agenda(p)], [0, 2], dia)
+            for dia in ('"segunda e feriado"', '""', '"e"'):
+                p.write_text(f'[[aula]]\nnome = "X"\ndia = {dia}\ninicio = "08:00"\nfim = "09:00"\n',
+                             encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "aula 1: dia inválido"):
+                    agenda.carregar_agenda(p)
+
 
 class TestAgendaNaSessao(unittest.TestCase):
     """Fluxo completo com o microfone falso: a pergunta não chega ao LLM."""

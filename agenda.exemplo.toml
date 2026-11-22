@@ -4,6 +4,7 @@
 # Cada [[aula]] é uma aula semanal:
 #   nome   = como o Jarvis vai falar
 #   dia    = segunda, terça, quarta, quinta, sexta, sábado ou domingo
+#            vários dias: "segunda e quarta" ou ["segunda", "quarta"]
 #   inicio = "HH:MM" (24 h)    fim = "HH:MM"
 
 [[aula]]
