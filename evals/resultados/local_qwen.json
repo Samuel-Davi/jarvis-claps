@@ -1,0 +1,90 @@
+{
+  "timestamp": "2026-11-24T11:51:33",
+  "backend": "local",
+  "modelo": "qwen3.5:4b",
+  "suites": {
+    "ferramentas": {
+      "acertos": 44,
+      "total": 46,
+      "acertos_base": 29,
+      "tempos": {
+        "media_s": 1.148,
+        "mediana_s": 0.907,
+        "p90_s": 1.313,
+        "max_s": 9.785
+      },
+      "falhas": [
+        {
+          "frase": "não abre o chrome",
+          "esperado": [
+            null,
+            null
+          ],
+          "veio": [
+            "abrir_programa",
+            {
+              "programa": "chrome"
+            }
+          ]
+        },
+        {
+          "frase": "como tá a saúde geral do computador?",
+          "esperado": [
+            "estado_do_pc",
+            "tudo"
+          ],
+          "veio": [
+            null,
+            {}
+          ]
+        }
+      ]
+    },
+    "conversa": {
+      "acertos": 8,
+      "total": 8,
+      "tempos": {
+        "media_s": 1.171,
+        "mediana_s": 1.212,
+        "p90_s": 1.464,
+        "max_s": 1.652
+      },
+      "falhas": []
+    },
+    "agenda_memoria": {
+      "acertos": 3,
+      "total": 6,
+      "tempos": {
+        "media_s": 0.997,
+        "mediana_s": 1.035,
+        "p90_s": 1.402,
+        "max_s": 1.402
+      },
+      "falhas": [
+        {
+          "frase": "Qual é esse outro compromisso que você não falou?",
+          "erros": [
+            "faltou um de ('web academy', '18', 'dezoito')"
+          ],
+          "resposta": "[Segunda-feira, 23 de novembro de 2026, 22:40] Não está na agenda do senhor."
+        },
+        {
+          "frase": "E qual é o compromisso das duas da tarde?",
+          "erros": [
+            "faltou um de ('ciencia de dados',)",
+            "contém termo proibido ['web academy']"
+          ],
+          "resposta": "[Segunda-feira, 23 de novembro de 2026, 22:40] O senhor tem Web Academy às dezesseis e trinta minutos da tarde."
+        },
+        {
+          "frase": "Tem algum prazo pra hoje?",
+          "erros": [
+            "faltou um de ('relatorio',)",
+            "contém termo proibido ['nao ha']"
+          ],
+          "resposta": "[Segunda-feira, 23 de novembro de 2026, 22:40] Não há prazos especificados para hoje na agenda do senhor."
+        }
+      ]
+    }
+  }
+}
