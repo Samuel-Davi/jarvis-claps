@@ -62,6 +62,7 @@ import ferramentas  # noqa: E402
 import routinely  # noqa: E402
 import voz_fish  # noqa: E402
 import llm_nuvem  # noqa: E402
+import memoria_fatos  # noqa: E402
 
 # Ignora HTTP_PROXY/HTTPS_PROXY do ambiente: as requisições vão direto ao localhost.
 _HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -1085,9 +1086,19 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     pesquisa = bool(cfg.get("pesquisa", {}).get("ativo", False))
     tools = ferramentas.definicoes(cfg) if ferramentas.ativas(cfg) else None
     # Com ferramentas, o prompt é o de [ferramentas] (o de [servidor] manda falar "abre ...").
-    prompt = (cfg["ferramentas"].get("system_prompt") if tools else None) or \
+    prompt_base = (cfg["ferramentas"].get("system_prompt") if tools else None) or \
         cfg["servidor"].get("system_prompt", "")
-    memoria = Memoria(prompt, int(s.get("max_trocas", 10)))
+    fatos = memoria_fatos.carregar(cfg, PASTA)
+    max_fatos_prompt = int(cfg.get("memoria", {}).get("max_no_prompt", 30))
+    confirmar_memoria = bool(cfg.get("memoria", {}).get("confirmar", True))
+    pendente_memoria: list[tuple[str, str] | None] = [None]
+
+    def _prompt_atual() -> str:
+        bloco = fatos.bloco_prompt(max_fatos_prompt) if fatos is not None else ""
+        base = prompt_base.strip()
+        return f"{base}\n\n{bloco}" if bloco else base
+
+    memoria = Memoria(_prompt_atual(), int(s.get("max_trocas", 10)))
     try:  # relida a cada sessão: editar o agenda.toml não exige reiniciar o serviço
         aulas = agenda.carregar_agenda(PASTA / cfg.get("agenda", {}).get("arquivo", "agenda.toml"))
     except (ValueError, OSError) as e:  # tomllib.TOMLDecodeError é ValueError
@@ -1226,6 +1237,34 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         resultado_conta = acoes.conta(parte)
         if resultado_conta is not None:
             return "conta", resultado_conta, True
+        if fatos is not None:
+            pedido_mem = memoria_fatos.intencao(parte)
+            if pedido_mem is not None:
+                acao_m, conteudo_m = pedido_mem
+                if acao_m == "listar":
+                    return "memoria listar", memoria_fatos.resumir_fatos(fatos.listar()), False
+                if acao_m == "guardar":
+                    if confirmar_memoria:
+                        pendente_memoria[0] = ("guardar", conteudo_m)
+                        return ("memoria pendente",
+                                f"Guardo isto na memória, senhor: {conteudo_m}? Pode confirmar?",
+                                False)
+                    fatos.adicionar(conteudo_m)
+                    memoria.system = _prompt_atual()
+                    return "memoria guardar", "Guardado na memória, senhor.", False
+                if acao_m == "esquecer":
+                    achados = fatos.buscar(conteudo_m)
+                    if not achados:
+                        return ("memoria esquecer",
+                                "Não encontrei nada sobre isso na memória, senhor.", False)
+                    alvo = achados[0]
+                    if confirmar_memoria:
+                        pendente_memoria[0] = ("esquecer", alvo.id)
+                        return ("memoria pendente",
+                                f"Apago isto da memória, senhor: {alvo.texto}?", False)
+                    fatos.remover(alvo.id)
+                    memoria.system = _prompt_atual()
+                    return "memoria esquecer", "Apagado da memória, senhor.", False
         pergunta_agenda = agenda.intencao(parte)
         fuso = cfg["servidor"].get("fuso") or "America/Manaus"
         if pergunta_agenda is None and agenda.pergunta_hora(parte):
@@ -1346,6 +1385,37 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 ultimo = time.monotonic()
                 dizer(ultima_fala[0] or "Ainda não disse nada, senhor.")
                 continue
+            if pendente_memoria[0] is not None and fatos is not None:
+                acao_p, dado_p = pendente_memoria[0]
+                pendente_memoria[0] = None
+                decisao = memoria_fatos.resposta_confirmacao(texto)
+                if decisao is True:
+                    if acao_p == "guardar":
+                        fatos.adicionar(dado_p)
+                        fala_m = "Guardado na memória, senhor."
+                    else:
+                        fatos.remover(dado_p)
+                        fala_m = "Apagado da memória, senhor."
+                    memoria.system = _prompt_atual()
+                    print(f"  turno: memoria {acao_p} confirmada")
+                    medidas["sem_llm"] = "memoria"
+                    medidas["t_resposta"] = time.monotonic()
+                    dizer(fala_m)
+                    if verboso:
+                        mostrar_turno(medidas, voz)
+                    ultimo = time.monotonic()
+                    continue
+                if decisao is False:
+                    fala_m = ("Tudo bem, não guardei, senhor." if acao_p == "guardar"
+                              else "Tudo bem, mantive na memória, senhor.")
+                    print(f"  turno: memoria {acao_p} cancelada")
+                    medidas["sem_llm"] = "memoria"
+                    medidas["t_resposta"] = time.monotonic()
+                    dizer(fala_m)
+                    if verboso:
+                        mostrar_turno(medidas, voz)
+                    ultimo = time.monotonic()
+                    continue
             # Uma fala pode ter vários pedidos ("pesquisa X e abre o GitHub"): cada parte vai
             # ao despacho local; as que não forem ações locais seguem juntas para o LLM.
             partes = [p for parte in acoes.dividir_pedidos(texto)

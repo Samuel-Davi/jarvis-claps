@@ -150,6 +150,16 @@ atualizar_min = 30
 espera_s = 8                 # quanto a sessão espera a API se o cache estiver vazio
 resumo_primeira_sessao = true  # na 1ª sessão do dia, depois da saudação, diz o que falta hoje
 
+[memoria]
+# Memória persistente entre sessões (memoria_fatos.py, inspirada no LocalFactStore).
+# Arquivo JSONL local (fora do git, chmod 600). Só grava ou apaga após confirmação.
+# Privacidade: os fatos guardados entram no system_prompt (e vão ao Gemini se ativo).
+ativo = true
+arquivo = "memoria.jsonl"
+max_fatos = 1000
+max_no_prompt = 30
+confirmar = true
+
 [interrupcao]
 # Enquanto o Jarvis fala ou o LLM pensa: duas palmas param e voltam a ouvir (com bipe);
 # com o fone conectado, falar por voz_min_s também para e já grava o novo pedido. "Para",
