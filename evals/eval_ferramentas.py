@@ -42,6 +42,7 @@ if str(PASTA) not in sys.path:
 
 import ferramentas  # noqa: E402
 import llm_nuvem  # noqa: E402
+import skills  # noqa: E402
 from sessao import normalizar  # noqa: E402
 
 _HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -387,18 +388,28 @@ def rodar_suite(args: argparse.Namespace, cfg: dict, chamar, modelo: str) -> dic
 
     if "ferramentas" in suites:
         tools = ferramentas.definicoes(cfg)
+        usar_skills = not args.sem_skills and skills.ativo(cfg)
         system = cfg["ferramentas"]["system_prompt"]
         casos = list(CASOS_BASE if args.so_base else CASOS)
         if args.limite:
             casos = casos[:args.limite]
         ok = ok_base = 0
         total_base = min(len(casos), len(CASOS_BASE))
-        tempos, falhas = [], []
-        print(f"=== ferramentas ({len(casos)} casos | {args.backend}: {modelo}) ===")
+        tempos, falhas, qtd_tools, bytes_tools = [], [], [], []
+        modo = "com skills" if usar_skills else "todas as tools"
+        print(f"=== ferramentas ({len(casos)} casos | {args.backend}: {modelo} | {modo}) ===")
         for i, (frase, esperada, arg) in enumerate(casos):
             msgs = [{"role": "system", "content": system}, {"role": "user", "content": DATA + frase}]
+            if usar_skills:
+                rota = skills.rotear(cfg, frase, tools)
+                tools_turno = rota.ferramentas or None
+                msgs = skills.aplicar_instrucao(msgs, rota.instrucao)
+            else:
+                tools_turno = tools
+            qtd_tools.append(len(tools_turno or []))
+            bytes_tools.append(len(json.dumps(tools_turno, ensure_ascii=False)) if tools_turno else 0)
             try:
-                msg, dt, _ = invocar(msgs, tools)
+                msg, dt, _ = invocar(msgs, tools_turno)
             except llm_nuvem.SemNuvem:
                 print("  ⚠ Interrompido: nuvem indisponível (cota/erro).")
                 break
@@ -412,11 +423,15 @@ def rodar_suite(args: argparse.Namespace, cfg: dict, chamar, modelo: str) -> dic
                                "veio": [nome, parsed]})
                 print(f"  ✗ {frase!r}: esperado {esperada}/{arg}, veio {nome} {parsed}")
         res_t = _resumo_tempos(tempos)
+        media_tools = round(sum(qtd_tools) / len(qtd_tools), 2) if qtd_tools else 0.0
+        media_bytes = round(sum(bytes_tools) / len(bytes_tools)) if bytes_tools else 0
         print(f"acertos {ok}/{len(tempos)} (base {ok_base}/{min(len(tempos), total_base)}); "
+              f"tools/turno {media_tools:.2f}/{len(tools)} (~{media_bytes} B); "
               f"média {res_t['media_s']:.2f}s, p90 {res_t['p90_s']:.2f}s, máx {res_t['max_s']:.2f}s")
         relatorio["suites"]["ferramentas"] = {
             "acertos": ok, "total": len(tempos), "acertos_base": ok_base,
-            "tempos": res_t, "falhas": falhas,
+            "usar_skills": usar_skills, "media_tools": media_tools,
+            "media_bytes_tools": media_bytes, "tempos": res_t, "falhas": falhas,
         }
 
     if "conversa" in suites:
@@ -489,6 +504,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    default="ferramentas")
     p.add_argument("--so-base", action="store_true",
                    help="Na suite ferramentas, roda só os 30 casos originais de referência.")
+    p.add_argument("--sem-skills", action="store_true",
+                   help="Desativa o roteador de skills e envia todas as ferramentas em todo turno.")
     p.add_argument("--limite", type=int, default=0,
                    help="Limita a N casos por suite (útil para smoke test).")
     p.add_argument("--rpm", type=float, default=0.0,

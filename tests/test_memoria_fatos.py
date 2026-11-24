@@ -79,17 +79,29 @@ class TestIntencaoEConfirmacao(unittest.TestCase):
             memoria_fatos.intencao("Perfeito, agora esquece sobre o café"),
             ("esquecer", "o cafe"),
         )
+        self.assertEqual(
+            memoria_fatos.intencao("Apague o que você sabe sobre café"),
+            ("esquecer", "cafe"),
+        )
+        self.assertEqual(
+            memoria_fatos.intencao("Tá, apaga café da memória"),
+            ("esquecer", "cafe"),
+        )
+        self.assertEqual(memoria_fatos.intencao("Beleza, então, você tem algo salvo na memória?"),
+                         ("listar", ""))
         self.assertEqual(memoria_fatos.intencao("O que você lembra sobre mim?"), ("listar", ""))
         # Negação e agenda não disparam memória
         self.assertIsNone(memoria_fatos.intencao("Não anota que eu gosto de chuva"))
         self.assertIsNone(memoria_fatos.intencao("Me lembre as aulas de amanhã"))
 
     def test_confirmacoes(self):
-        for sim in ("Sim", "pode guardar", "Claro, Jarvis", "ok", "isso mesmo"):
+        for sim in ("Sim", "pode guardar", "Claro, Jarvis", "ok", "isso mesmo",
+                    "Pode apagar a memória", "Sim, apague da memória", "Sim, pode salvar"):
             self.assertIs(memoria_fatos.resposta_confirmacao(sim), True, sim)
-        for nao in ("Não", "cancela", "deixa pra lá", "não precisa"):
+        for nao in ("Não", "cancela", "deixa pra lá", "não precisa", "Não, cancela isso"):
             self.assertIs(memoria_fatos.resposta_confirmacao(nao), False, nao)
         self.assertIsNone(memoria_fatos.resposta_confirmacao("Que horas são?"))
+        self.assertIsNone(memoria_fatos.resposta_confirmacao("Sim, mas que horas são?"))
 
 
 class TestMemoriaNaSessao(unittest.TestCase):

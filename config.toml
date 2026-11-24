@@ -73,8 +73,8 @@ volume = 1.1               # 0.0 a 1.0 (multiplica o áudio sintetizado)
 # O texto de cada resposta vai para o Fish Audio. Sem crédito (402), sem rede ou com a
 # chave errada, a fala sai pelo Piper acima. Confira com: claps.py --testar-fish
 ativo = true
-reference_id = "9ee108018bed4c478857da99afeb9039"  # id da voz (página da voz no fish.audio); vazio = voz padrão
-modelo = "s2.1-pro"        # header "model"; "s2.1-pro-free" é o gratuito
+reference_id = "82d13948027e4be69892dd3d0104e681"  # id da voz (página da voz no fish.audio); vazio = voz padrão
+modelo = "s2.1-pro-free"        # header "model"; "s2.1-pro-free" é o gratuito
 latencia = "balanced"      # "low", "normal" ou "balanced"
 sample_rate = 44100        # pcm: 8000, 16000, 24000, 32000 ou 44100
 velocidade = 1.0           # prosody.speed, 0.5 a 2.0
@@ -122,7 +122,7 @@ aviso_encerramento = "Encerrando a sessão, senhor."
 frases_encerrar = ["encerrar", "encerrar sessão", "pode encerrar", "pode parar", "pode desligar",
                    "pode descansar", "dispensado", "tchau", "até logo", "até mais", "até amanhã",
                    "valeu jarvis", "obrigado jarvis", "obrigada jarvis", "brigado jarvis",
-                   "falou jarvis", "só isso", "só isso valeu", "só isso obrigado",
+                   "falou jarvis", "só isso", "só isso mesmo", "só isso valeu", "só isso obrigado",
                    "por hoje é só", "por hoje é isso", "por enquanto é só",
                    "obrigado por hoje", "obrigada por hoje", "valeu por hoje"]
 
@@ -159,6 +159,13 @@ arquivo = "memoria.jsonl"
 max_fatos = 1000
 max_no_prompt = 30
 confirmar = true
+
+[skills]
+# Roteador de skills (skills.py): envia ao LLM só as ferramentas do domínio da fala,
+# mantendo o contexto enxuto para o modelo 4B conforme novas ferramentas forem criadas.
+# ativo = false volta a enviar todas as ferramentas em todo turno.
+ativo = true
+max_skills = 2
 
 [interrupcao]
 # Enquanto o Jarvis fala ou o LLM pensa: duas palmas param e voltam a ouvir (com bipe);

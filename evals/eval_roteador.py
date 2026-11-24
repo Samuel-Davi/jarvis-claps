@@ -119,6 +119,7 @@ CASOS: list[tuple[str, str | dict, list[str]]] = [
     ("sessao", "Tchau", ["encerra"]),
     ("sessao", "Valeu Jarvis", ["encerra"]),
     ("sessao", "Por hoje é só, Jarvis, obrigado", ["encerra"]),
+    ("sessao", "Beleza Jarvis, é só isso mesmo, obrigado", ["encerra"]),
     ("sessao", "Tá bom Jarvis, obrigado por hoje", ["encerra"]),
     ("sessao", "Chamei sem querer, Jarvis, obrigado, tchau", ["encerra"]),
     ("sessao", "Não encerra ainda", ["llm"]),

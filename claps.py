@@ -63,6 +63,7 @@ import routinely  # noqa: E402
 import voz_fish  # noqa: E402
 import llm_nuvem  # noqa: E402
 import memoria_fatos  # noqa: E402
+import skills  # noqa: E402
 
 # Ignora HTTP_PROXY/HTTPS_PROXY do ambiente: as requisições vão direto ao localhost.
 _HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -1444,7 +1445,16 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 t0 = time.monotonic()
                 msgs = memoria.mensagens(pergunta, com_data(cfg, pergunta))
                 if tools:
-                    resposta = pensar(lambda: conversar(cfg, pergunta, msgs, ferramentas=tools))
+                    rota = skills.rotear(cfg, pergunta, tools)
+                    msgs_envio = skills.aplicar_instrucao(msgs, rota.instrucao)
+                    if verboso:
+                        print(f"  (skills: {', '.join(rota.skills)}; "
+                              f"{len(rota.ferramentas)}/{len(tools)} tools)")
+                    if rota.ferramentas:
+                        resposta = pensar(lambda: conversar(cfg, pergunta, msgs_envio,
+                                                            ferramentas=rota.ferramentas))
+                    else:
+                        resposta = pensar(lambda: conversar(cfg, pergunta, msgs_envio))
                 else:
                     resposta = pensar(lambda: conversar(cfg, pergunta, msgs))
                 if resposta is None:  # interrompido pensando: nada na memória nem na fala

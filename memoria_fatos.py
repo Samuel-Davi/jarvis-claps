@@ -194,9 +194,15 @@ _RE_GUARDAR = re.compile(
 
 _RE_ESQUECER = re.compile(
     r"^" + _VOCATIVOS +
-    r"(?:(?:esquec[ae]r?)\s+(?:que|sobre|o\s+fato\s+(?:de\s+que|sobre))|"
-    r"(?:apag[ae]r?|remov[ae]r?|tir[ae]r?)\s+(?:da\s+memoria)\s+(?:que|sobre|o\s+fato\s+sobre)?)"
+    r"(?:(?:esquec[ae]r?)\s+(?:que|sobre|o\s+fato\s+(?:de\s+que|sobre)|o\s+que\s+voce\s+sabe\s+sobre)"
+    r"|(?:apag(?:a|ue|ar)|remov[ae]r?|tir[ae]r?)\s+(?:da\s+memoria)\s+(?:que|sobre|o\s+fato\s+sobre)?"
+    r"|(?:apag(?:a|ue|ar)|remov[ae]r?|tir[ae]r?)\s+(?:o\s+que\s+voce\s+sabe\s+)?sobre)"
     r"\s*(.+)$"
+)
+
+_RE_ESQUECER_MEIO = re.compile(
+    r"^" + _VOCATIVOS +
+    r"(?:apag(?:a|ue|ar)|remov[ae]r?|tir[ae]r?)\s+(.+?)\s+da\s+memoria$"
 )
 
 _FRASES_LISTAR = (
@@ -204,6 +210,8 @@ _FRASES_LISTAR = (
     "o que vc lembra",
     "o que tem na memoria",
     "o que voce tem na memoria",
+    "algo salvo na memoria",
+    "algo na memoria",
     "quais fatos voce lembra",
     "lista sua memoria",
     "listar memoria",
@@ -245,7 +253,7 @@ def intencao(texto: str) -> tuple[str, str] | None:
         if len(normalizar(conteudo)) >= 3:
             return ("guardar", conteudo)
         return None
-    m = _RE_ESQUECER.match(norm)
+    m = _RE_ESQUECER.match(norm) or _RE_ESQUECER_MEIO.match(norm)
     if m:
         conteudo = _limpar_conteudo(m.group(1))
         if len(conteudo) >= 2:
@@ -259,15 +267,28 @@ def _extrair_pos_marcador(original: str, marcador: str, fallback: str) -> str:
     return _limpar_conteudo(m.group(1) if m else fallback)
 
 
+_VERBOS_CONF = frozenset({"guardar", "guarda", "guarde", "salvar", "salva", "salve",
+                          "anotar", "anota", "anote", "apagar", "apaga", "apague",
+                          "esquecer", "esquece", "esqueca", "remover", "remove", "remova"})
+
+
 def resposta_confirmacao(texto: str) -> bool | None:
     """True = confirmou, False = cancelou, None = outro assunto (cancela e segue o fluxo)."""
+    if texto.rstrip().endswith("?"):
+        return None
     t = " " + normalizar(texto) + " "
     for extra in _EXTRAS_CONF:
         t = t.replace(extra, " ")
     limpo = re.sub(r"\s+", " ", t).strip()
-    if limpo in _SIM or (limpo.startswith("sim ") and limpo[4:] in _SIM):
+    if not limpo:
+        return None
+    palavras = limpo.split()
+    if limpo in _SIM or (palavras[0] == "sim" and len(palavras) <= 6 and "mas" not in palavras):
         return True
-    if limpo in _NAO or (limpo.startswith("nao ") and limpo[4:] in _NAO):
+    if palavras[0] == "pode" and len(palavras) <= 6 and bool(set(palavras[1:]) & _VERBOS_CONF):
+        return True
+    if limpo in _NAO or (palavras[0] in ("nao", "cancela", "cancelar")
+                         and len(palavras) <= 5 and "mas" not in palavras):
         return False
     return None
 
