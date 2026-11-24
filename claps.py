@@ -1013,7 +1013,7 @@ def conversar(cfg: dict, texto: str, mensagens: list[dict] | None = None,
     if ferramentas:
         payload["tools"] = ferramentas
     msg = None
-    if not so_local and _NUVEM is not None and _NUVEM.disponivel():
+    if not so_local and _NUVEM is not None and _NUVEM.deve_usar(mensagens, ferramentas):
         try:
             msg, _ULTIMO_LLM = _NUVEM.pedir(payload), "nuvem"
         except llm_nuvem.SemNuvem:
@@ -1828,7 +1828,9 @@ def main() -> None:
                                "max_tokens": 10})
         except llm_nuvem.SemNuvem:
             sys.exit("Gemini não respondeu (motivo acima).")
-        print(f"  Gemini {nuvem.modelo}: {time.monotonic() - t0:.2f}s -> {msg.get('content')!r}")
+        c = nuvem.cota.resumo()
+        print(f"  Gemini {nuvem.modelo}: {time.monotonic() - t0:.2f}s -> {msg.get('content')!r} "
+              f"(cota hoje: {c['usados_dia']}/{c['max_dia']})")
         return
     if args.testar_fish:
         k = voz_fish.chave(PASTA)

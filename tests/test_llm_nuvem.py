@@ -3,8 +3,10 @@
 import io
 import json
 import sys
+import tempfile
 import unittest
 import urllib.error
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -150,6 +152,69 @@ class TestConversar(unittest.TestCase):
         r, _ = self.rodar(gemini(abrir), so_local=True)
         self.assertEqual(r, "local")
         abrir.assert_not_called()
+
+    def test_cota_diaria_por_minuto_e_402(self):
+        rel = Relogio()
+        dia = [date(2026, 11, 24)]
+        with tempfile.TemporaryDirectory() as tmp:
+            arq = Path(tmp) / "cota.json"
+            cfg_c = {**CFG_N, "max_por_minuto": 2, "max_por_dia": 3}
+            g = llm_nuvem.Gemini(cfg_c, "k", abrir=lambda req, timeout: resposta({"content": "ok"}),
+                                 relogio=rel, arquivo_cota=arq, hoje=lambda: dia[0])
+            g.pedir({"messages": []})
+            g.pedir({"messages": []})
+            self.assertFalse(g.disponivel())  # bateu 2/min
+            rel.t += 61
+            self.assertTrue(g.disponivel())
+            g.pedir({"messages": []})
+            self.assertFalse(g.disponivel())  # bateu 3/dia
+
+            # Novo cliente lê a cota persistida no disco
+            g2 = llm_nuvem.Gemini(cfg_c, "k", abrir=lambda req, timeout: resposta({"content": "ok"}),
+                                  relogio=rel, arquivo_cota=arq, hoje=lambda: dia[0])
+            self.assertEqual(g2.cota.resumo()["usados_dia"], 3)
+            self.assertFalse(g2.disponivel())
+
+            # Virou o dia: zera automaticamente
+            dia[0] = date(2026, 11, 25)
+            self.assertTrue(g2.disponivel())
+
+        # HTTP 402 pausa por pausa_saldo_s
+        g402 = llm_nuvem.Gemini({**CFG_N, "pausa_saldo_s": 3600}, "k",
+                                abrir=mock.Mock(side_effect=erro_http(402)), relogio=rel)
+        with mock.patch("builtins.print"), self.assertRaises(llm_nuvem.SemNuvem):
+            g402.pedir({"messages": []})
+        self.assertFalse(g402.disponivel())
+        rel.t += 3599
+        self.assertFalse(g402.disponivel())
+        rel.t += 2
+        self.assertTrue(g402.disponivel())
+
+    def test_estrategia_economico(self):
+        abrir = mock.Mock(side_effect=lambda req, timeout: resposta({"content": "nuvem"}))
+        g = llm_nuvem.Gemini({**CFG_N, "estrategia": "economico"}, "k", abrir=abrir, relogio=Relogio())
+        # Turno curto simples -> fica no local (economiza cota)
+        r_curto, _ = self.rodar(g)
+        self.assertEqual(r_curto, "local")
+        abrir.assert_not_called()
+
+        # Turno com RAG no system -> vai para a nuvem
+        msgs_rag = [
+            {"role": "system", "content": "Base.\nTrechos encontrados nas notas e projetos"},
+            {"role": "user", "content": "como funciona?"},
+        ]
+        r_rag, _ = self.rodar(g, mensagens=msgs_rag)
+        self.assertEqual(r_rag, "nuvem")
+        self.assertEqual(abrir.call_count, 1)
+
+        # Turno com agenda completa na memória -> vai para a nuvem
+        msgs_ag = [
+            {"role": "assistant", "content": "(Agenda completa de hoje, e não há mais nada nela: ...)"},
+            {"role": "user", "content": "qual o outro?"},
+        ]
+        r_ag, _ = self.rodar(g, mensagens=msgs_ag)
+        self.assertEqual(r_ag, "nuvem")
+        self.assertEqual(abrir.call_count, 2)
 
 
 if __name__ == "__main__":

@@ -52,10 +52,14 @@ timeout_chat_s = 180
 # reasoning_effort "minimal" (5,8 s sem; "none" dá HTTP 400 neste modelo).
 ativo = true
 modelo = "gemini-3.5-flash-lite"   # grátis: 15 por minuto, 500 por dia
+estrategia = "nuvem_primeiro"      # "nuvem_primeiro" | "economico" (4B simples, nuvem RAG/agenda/longo) | "so_local"
+max_por_minuto = 15                # controle local de cota por minuto (0 = sem limite)
+max_por_dia = 500                  # controle local de cota diária em cota_nuvem.json (0 = sem limite)
 reasoning_effort = "minimal"
 timeout_s = 4              # acima disso o pedido vai ao modelo local (bom: máx 1,7 s)
 pausa_falha_s = 60         # rede, timeout, 503/5xx: fica no local por este tempo
 pausa_cota_s = 600         # 429 (limite por minuto ou por dia)
+pausa_saldo_s = 21600      # 402 (sem saldo/crédito): tenta de novo depois de 6 h
 pre_carregar_local = true  # carrega o qwen na GPU no início (reserva instantânea);
                            # false libera a GPU, mas a 1ª queda para o local demora
 
