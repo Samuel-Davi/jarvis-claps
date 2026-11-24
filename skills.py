@@ -82,6 +82,19 @@ SKILLS_PADRAO: tuple[Skill, ...] = (
         }),
         frases=("tira do mudo", "tirar do mudo", "muito alto", "muito baixo", "por cento"),
     ),
+    Skill(
+        nome="notas",
+        descricao="Consultar projetos, documentação e notas locais (RAG SQLite FTS5 / Obsidian).",
+        ferramentas=(),
+        termos=frozenset({
+            "nota", "notas", "anotei", "anotacao", "anotacoes", "obsidian", "vault",
+            "documentacao", "documento", "documentos", "readme", "arquitetura",
+            "roadmap", "projetos", "repositorio", "contexto", "piper", "whisper",
+            "openjarvis", "routinely", "fts5", "mcp",
+        }),
+        frases=("minhas notas", "meus projetos", "no projeto", "do projeto",
+                "o que eu anotei", "na documentacao"),
+    ),
 )
 
 _EXTRAS: list[Skill] = []
@@ -102,12 +115,15 @@ def limpar_extras() -> None:
 
 
 def catalogo(cfg: dict) -> list[Skill]:
-    """Skills padrão + extras, enriquecendo `apps` com os nomes de [comandos.*]."""
+    """Skills padrão + extras (extras com mesmo nome sobrescrevem padrão); `apps` lê [comandos.*]."""
     nomes_cmd = frozenset(
         normalizar(k) for k, v in cfg.get("comandos", {}).items() if isinstance(v, dict)
     )
+    por_nome: dict[str, Skill] = {sk.nome: sk for sk in SKILLS_PADRAO}
+    for sk in _EXTRAS:
+        por_nome[sk.nome] = sk
     resultado: list[Skill] = []
-    for sk in (*SKILLS_PADRAO, *_EXTRAS):
+    for sk in por_nome.values():
         if sk.nome == "apps" and nomes_cmd:
             resultado.append(Skill(
                 nome=sk.nome,
@@ -168,7 +184,11 @@ def rotear(cfg: dict, texto: str, todas_ferramentas: list[dict] | None) -> RotaS
         return RotaSkill(skills=("conversa",), ferramentas=[], instrucao="")
 
     pontuadas.sort(reverse=True)
-    escolhidas = [sk for _, _, sk in pontuadas[:max_skills]]
+    # Se a 1ª skill domina por >= 3x, não arrasta uma 2ª skill fraca (ex.: "projeto" em nota).
+    if len(pontuadas) > 1 and pontuadas[0][0] >= 3 * pontuadas[1][0]:
+        escolhidas = [pontuadas[0][2]]
+    else:
+        escolhidas = [sk for _, _, sk in pontuadas[:max_skills]]
     nomes_permitidos = {nome for sk in escolhidas for nome in sk.ferramentas}
     filtradas = [
         t for t in lista

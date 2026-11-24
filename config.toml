@@ -173,6 +173,16 @@ max_skills = 2
 ativo = true
 porta = 8766
 
+[rag]
+# Busca local com SQLite FTS5 sobre projetos e notas (.md/.txt) — vetores só se precisar.
+# Para incluir um vault do Obsidian depois, basta adicionar a pasta em `pastas` (ex.: "~/Notas").
+# Privacidade: trechos encontrados entram no prompt do turno (e vão ao Gemini se ativo).
+ativo = true
+banco = "rag.db"
+pastas = ["docs", "README.md"]
+max_trechos = 3
+max_chars = 1200
+
 [interrupcao]
 # Enquanto o Jarvis fala ou o LLM pensa: duas palmas param e voltam a ouvir (com bipe);
 # com o fone conectado, falar por voz_min_s também para e já grava o novo pedido. "Para",

@@ -65,6 +65,7 @@ import llm_nuvem  # noqa: E402
 import memoria_fatos  # noqa: E402
 import skills  # noqa: E402
 import mcp_voz  # noqa: E402
+import rag_fts  # noqa: E402
 
 # Ignora HTTP_PROXY/HTTPS_PROXY do ambiente: as requisições vão direto ao localhost.
 _HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -1091,6 +1092,13 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     prompt_base = (cfg["ferramentas"].get("system_prompt") if tools else None) or \
         cfg["servidor"].get("system_prompt", "")
     fatos = memoria_fatos.carregar(cfg, PASTA)
+    try:
+        indice_rag = rag_fts.carregar(cfg, PASTA)
+    except OSError as e:
+        print(f"  ⚠ RAG ignorado: {e}")
+        indice_rag = None
+    max_trechos_rag = int(cfg.get("rag", {}).get("max_trechos", 3))
+    max_chars_rag = int(cfg.get("rag", {}).get("max_chars", 1200))
     max_fatos_prompt = int(cfg.get("memoria", {}).get("max_no_prompt", 30))
     confirmar_memoria = bool(cfg.get("memoria", {}).get("confirmar", True))
     pendente_memoria: list[tuple[str, str] | None] = [None]
@@ -1447,7 +1455,15 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 msgs = memoria.mensagens(pergunta, com_data(cfg, pergunta))
                 if tools:
                     rota = skills.rotear(cfg, pergunta, tools)
-                    msgs_envio = skills.aplicar_instrucao(msgs, rota.instrucao)
+                    extra_turno = rota.instrucao
+                    if indice_rag is not None and "notas" in rota.skills:
+                        trechos_rag = indice_rag.buscar(pergunta, limite=max_trechos_rag)
+                        bloco_rag = rag_fts.formatar_contexto(trechos_rag, max_chars=max_chars_rag)
+                        if bloco_rag:
+                            extra_turno = f"{extra_turno}\n\n{bloco_rag}".strip()
+                            if verboso:
+                                print(f"  (RAG FTS5: {len(trechos_rag)} trecho(s))")
+                    msgs_envio = skills.aplicar_instrucao(msgs, extra_turno)
                     if verboso:
                         print(f"  (skills: {', '.join(rota.skills)}; "
                               f"{len(rota.ferramentas)}/{len(tools)} tools)")
