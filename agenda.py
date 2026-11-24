@@ -11,6 +11,7 @@ Os dias e os números são escritos aqui, em português, sem depender do locale.
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
@@ -92,8 +93,15 @@ _SOBRE_AGENDA = frozenset({"tenho", "agenda", "aula", "aulas", "compromisso", "c
 
 def intencao(texto: str) -> str | None:
     """'hoje', 'amanha', 'proxima', 'hora_aula' ou None (segue para o LLM)."""
-    norm = normalizar(texto)
-    palavras = set(norm.split())
+    lista = normalizar(texto).split()
+    # "Não, mas me lembre as aulas de amanhã": o "não" do início, seguido de pontuação
+    # ou "mas", responde ao Jarvis. "Não quero saber das aulas" continua sendo negação.
+    if lista[1:2] == ["mas"] and lista[0] == "nao":
+        lista = lista[2:]
+    elif lista[:1] == ["nao"] and re.match(r"\s*n[ãa]o\s*[,.;!]", texto, re.IGNORECASE):
+        lista = lista[1:]
+    norm = " ".join(lista)
+    palavras = set(lista)
     if "nao" in palavras or not palavras & _SOBRE_AGENDA:
         return None
     if "amanha" in palavras:
@@ -104,7 +112,83 @@ def intencao(texto: str) -> str | None:
         return "hora_aula"
     if "hoje" in palavras or "o que eu tenho" in norm:
         return "hoje"
+    # "O que tenho à noite?", "Quais compromissos de tarde?": período + pergunta = hoje.
+    if (palavras & {"que", "quais", "qual"}) and periodo(texto, 0) is not None:
+        return "hoje"
     return None
+
+
+# ---------------------------------------------------------------------------
+# Período da pergunta ("à noite", "a partir das 4 da tarde")
+# ---------------------------------------------------------------------------
+
+_HORA_POR_NOME = {"uma": 1, "duas": 2, "tres": 3, "quatro": 4, "cinco": 5, "seis": 6,
+                  "sete": 7, "oito": 8, "nove": 9, "dez": 10, "onze": 11, "doze": 12}
+_NUM = r"(\d{1,2})\s*(?:h|horas?)?\s*(\d{2})?(?:\s*(?:da|de)\s+(manha|tarde|noite))?"
+_DESDE = re.compile(r"\b(?:a partir|depois|desde)\s+d?[ao]s?\s+" + _NUM)
+_ATE = re.compile(r"\bate\s+(?:as\s+|a\s+)?" + _NUM)
+_PERIODOS = (("manha", 5 * 60, 12 * 60, "de manhã"), ("tarde", 12 * 60, 18 * 60, "à tarde"),
+             ("noite", 18 * 60, 24 * 60, "à noite"))
+
+
+def _minuto_de(h: str, m: str | None, quando: str | None) -> int | None:
+    hora, minuto = int(h), int(m or 0)
+    if quando in ("tarde", "noite") and hora < 12:
+        hora += 12
+    elif quando is None and 1 <= hora <= 6:
+        hora += 12  # "a partir das 4": ninguém pergunta da agenda às 4 da madrugada
+    if hora > 24 or minuto > 59:
+        return None
+    return hora * 60 + minuto
+
+
+def periodo(texto: str, agora_min: int) -> tuple[int, int, str] | None:
+    """(início, fim, rótulo) em minutos do dia, ou None (o dia todo).
+
+    'a partir das 4 da tarde' -> (960, 1440, 'a partir das dezesseis horas');
+    'à noite' -> (1080, 1440, 'à noite'); 'até as 10' -> (0, 600, ...);
+    'o que falta'/'resto do dia'/'agora' -> (agora_min, 1440, 'a partir de agora')."""
+    norm = normalizar(texto)
+    norm = re.sub(r"\b(as|das|os|dos|a|da)\s+(" + "|".join(_HORA_POR_NOME) + r")\b",
+                  lambda m: f"{m.group(1)} {_HORA_POR_NOME[m.group(2)]}", norm)
+    m = _DESDE.search(norm)
+    if m:
+        ini = _minuto_de(*m.groups())
+        if ini is not None:
+            return ini, 24 * 60, "a partir " + _com_preposicao("de", time(ini // 60 % 24, ini % 60))
+    m = _ATE.search(norm)
+    if m:
+        fim = _minuto_de(*m.groups())
+        if fim is not None:
+            return 0, fim, _com_preposicao("até", time(fim // 60 % 24, fim % 60))
+    palavras = set(norm.split())
+    for nome, ini, fim, rotulo in _PERIODOS:
+        if nome in palavras and not ("bom" in palavras or "boa" in palavras):
+            return ini, fim, rotulo
+    if "falta" in palavras or "resto do dia" in norm or "ainda" in palavras \
+            or re.search(r"\bde agora\b|\bagora\b", norm):
+        return agora_min, 24 * 60, "a partir de agora"
+    return None
+
+
+_PEDE_HORA = ("que horas sao", "que hora e", "que hora sao", "me diz a hora", "me diga a hora",
+              "fala a hora", "verifica o horario", "verifique o horario", "ver o horario",
+              "qual o horario", "qual e o horario", "horario agora", "hora agora")
+
+
+def pergunta_hora(texto: str) -> bool:
+    """'Que horas são?' / 'Verifique o horário pra mim' (sem falar de aula)."""
+    norm = normalizar(texto)
+    palavras = set(norm.split())
+    if palavras & {"aula", "aulas", "nao"}:
+        return False
+    return any(p in norm for p in _PEDE_HORA)
+
+
+def responder_hora(agora: datetime) -> str:
+    h = hora_extenso(agora.time().replace(second=0, microsecond=0))
+    verbo = "É" if h.startswith(("uma", "meio", "meia")) else "São"
+    return f"{verbo} {h}, senhor."
 
 
 # ---------------------------------------------------------------------------

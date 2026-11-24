@@ -41,6 +41,33 @@ class TestIntencao(unittest.TestCase):
             self.assertEqual(agenda.intencao(texto), esperado, texto)
 
 
+class TestNaoNoInicio(unittest.TestCase):
+    def test_nao_que_responde_ao_jarvis(self):
+        for t in ("Não, mas me lembre quais são as aulas de amanhã.", "Não. Quais as aulas de amanhã?",
+                  "não mas quais as aulas de amanhã"):
+            self.assertEqual(agenda.intencao(t), "amanha", t)
+
+    def test_negacao_continua_valendo(self):
+        for t in ("não quero saber das aulas de amanhã", "hoje eu não tenho aula"):
+            self.assertIsNone(agenda.intencao(t), t)
+
+
+class TestHora(unittest.TestCase):
+    def test_pergunta(self):
+        for t in ("Que horas são, Jarvis?", "Verifique o horário pra mim, por favor",
+                  "me diz a hora"):
+            self.assertTrue(agenda.pergunta_hora(t), t)
+        for t in ("que horas é a aula hoje", "não precisa ver o horário", "que dia é hoje"):
+            self.assertFalse(agenda.pergunta_hora(t), t)
+
+    def test_resposta(self):
+        from datetime import datetime
+        casos = {(18, 50): "São dezoito e cinquenta, senhor.", (1, 0): "É uma hora, senhor.",
+                 (12, 0): "É meio-dia, senhor.", (13, 5): "São treze e cinco, senhor."}
+        for (h, m), esperado in casos.items():
+            self.assertEqual(agenda.responder_hora(datetime(2026, 11, 23, h, m)), esperado)
+
+
 class TestExtenso(unittest.TestCase):
     def test_horas(self):
         self.assertEqual(agenda.hora_extenso(time(14, 0)), "catorze horas")

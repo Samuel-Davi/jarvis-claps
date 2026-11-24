@@ -24,6 +24,7 @@ class TestGravarFala(unittest.TestCase):
         # Na sessão a espera (inatividade restante, até 20 s) passa de max_gravacao_s (15 s):
         # antes, o limite chegava sem nenhum bloco de fala e np.concatenate([]) quebrava.
         cfg = copy.deepcopy(CFG)
+        cfg["gravacao"]["max_gravacao_s"] = 15.0  # o teste não depende do valor do config
         with MicrofoneFalso(cfg, fala_s=0) as mic:
             wav = claps.gravar_fala(cfg, mic, espera_fala_s=20.0)
         self.assertIsNone(wav)

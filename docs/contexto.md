@@ -16,8 +16,8 @@ microfone ─ PipeWire (pw-record, PCM por pipe, nada em disco)
 claps.py ── palmas: DetectorPalmas (pico curto acima de [palmas] limiar)
    │        fala:   gravar_fala (RMS sem DC, mediana móvel, fim por silêncio)
    ▼
-stt_local.py ── faster-whisper small, CPU int8, 8 threads, beam 5,
-   │            initial_prompt = vocabulario.txt
+stt_local.py ── faster-whisper large-v3-turbo, GPU int8_float16, beam 5, VAD,
+   │            initial_prompt = vocabulario.txt (reserva: small na CPU)
    ▼
 sessao.py ── filtro de transcrições falsas → comandos fixos → memória da sessão
    │
@@ -42,6 +42,8 @@ claps.py ──► tela.py (HTTP + SSE em 127.0.0.1:8765) ──► tela.html no
 | Arquivo | O que faz |
 |---|---|
 | `claps.py` | Programa principal: microfone, palmas, gravação da fala, voz (Piper), níveis da tela, modo sessão, medição por turno (`-v`) e CLI (`--calibrar`, `--testar-*`). |
+| `llm_nuvem.py` | Cliente do Gemini (stdlib, rota compatível com a OpenAI) com pausa por erro/cota; `claps.conversar` cai no LLM local quando ele falha. |
+| `voz_fish.py` | Cliente do TTS do Fish Audio (stdlib): stream PCM, pausa por falta de crédito ou erro, saldo da API. A reserva no Piper fica em `claps.VozComReserva`. |
 | `sessao.py` | Lógica sem áudio do modo sessão: normalização de texto, filtro de alucinações, comandos fixos, memória, saudação, prefixo de data. |
 | `stt_local.py` | Transcrição local com faster-whisper; modelo carregado e aquecido uma vez; áudio em memória (array numpy). |
 | `tela.py` | Servidor HTTP só em 127.0.0.1 (stdlib): `/` (página) e `/eventos` (SSE). Abre e fecha o Chrome em modo app com perfil próprio. |
@@ -67,14 +69,37 @@ Chrome), `vocabulario.txt`, e, quando existirem, `.venv-stt/`, `debug_audio/`
   `beam_size`), por isso a transcrição é feita aqui (`[stt] backend = "local"`);
   `"servidor"` ficou como alternativa. Benchmark: `cpu_threads = 8` foi ~25% mais
   rápido que 4 (12 não ganhou nada); `beam_size = 5` foi o único que acertou
-  todas as frases (~1,3–1,7 s por frase). Em CUDA não roda: o ctranslate2 4.7.1
-  precisa de `libcublas.so.12` (CUDA 12 + cuDNN 9), que não estão instaladas
-  (~2,5 GB via pip), e a CPU bastou.
+  todas as frases (~1,3–1,7 s por frase).
+- **Desde 2026-11-23: large-v3-turbo na GPU.** Em 14 falas reais o turbo acertou
+  bem mais que o small (termos técnicos, números, "abre"), mas na CPU leva ~7 s
+  (beam 1 não ajuda; o custo é o encoder). Na GPU, ~0,3–0,6 s. As bibliotecas CUDA
+  12 / cuDNN 9 vêm do pip (`requirements-stt-cuda.txt`, ~2,2 GB no `.venv`) e são
+  carregadas por `stt_local.carregar_libs_cuda()`, sem `LD_LIBRARY_PATH`.
+  `float16` não cabe junto com o qwen em 6 GB; `int8_float16` usa ~1,2 GB.
+  **A ordem importa:** se o qwen for (re)carregado com o Whisper já na GPU, o Ollama
+  põe ~21% dele na CPU (metade da velocidade). Por isso o `carregar_stt` chama o
+  LLM antes do Whisper e o Ollama roda com `OLLAMA_KEEP_ALIVE=-1` (drop-in em
+  `/etc/systemd/system/ollama.service.d/`). Se a GPU falhar, `[stt] reserva`
+  (small na CPU) assume, ao carregar ou no meio da sessão.
 - **Piper para a voz.** É local, sem chave, com RTF ~0,07 na CPU, e toca frase
   por frase por pipe. A voz e os ajustes ficam em `[voz]` do `config.toml`.
   Vozes pt_BR baixadas em `voices/` (SHA-256 conferido): faber, cadu e jeff
   (medium) e edresson (low). O tom mais grave é obtido tocando a
   `taxa × tom` com a velocidade compensada.
+- **Gemini na frente do qwen (`[llm_nuvem]`, `llm_nuvem.py`).** O mesmo payload
+  do OpenJarvis vai à rota OpenAI do Gemini (`gemini-3.5-flash-lite`,
+  `reasoning_effort = "minimal"`: 29/30 no eval de ferramentas, ~1 s; sem isso
+  5,8 s; `"none"` dá 400). Se falhar, o mesmo pedido vai ao qwen local: 503/rede/
+  timeout (`timeout_s` 4) pausam `pausa_falha_s`, 429 pausa `pausa_cota_s`,
+  400/401/403/404 desligam até reiniciar. No plano grátis houve muitos 503 e
+  timeouts (2026-11-24), por isso o qwen continua pré-carregado
+  (`pre_carregar_local`). O histórico da sessão vai para o Google.
+- **Fish Audio na frente do Piper (opcional, `[voz.fish]`).** Voz da nuvem
+  paga, em PCM por stream (`voz_fish.py`), enquanto houver crédito; o Piper
+  continua carregado e assume por fala: 402 (crédito acabou) pausa o Fish por
+  `reverificar_h`; chave/voz errada desliga até reiniciar; rede/429/5xx pausa
+  `pausa_falha_s`. O texto das respostas vai para o Fish Audio. Chave em
+  `FISH_API_KEY` no `.env`; `--testar-fish` mostra o crédito sem gastar.
 - **Modo sessão.** Duas palmas abrem uma conversa contínua. Ela encerra por
   frase ("encerrar", "tchau", "até logo"), por duas palmas ou por
   `inatividade_s`. O microfone fica fechado enquanto o Jarvis fala (sem eco) e
@@ -83,6 +108,39 @@ Chrome), `vocabulario.txt`, e, quando existirem, `.venv-stt/`, `debug_audio/`
   `max_trocas`. O filtro recusa texto vazio, curto, repetitivo ou alucinações
   conhecidas do Whisper. O `confidence` da rota de STT é a probabilidade do
   idioma, não serve para filtrar.
+- **Routinely (`[routinely]`, desde 2026-11-23).** Só leitura, com token pessoal
+  `rtly_…` (rota `GET /integrations/today` do Routinely; só `Authorization: Bearer`).
+  `ROUTINELY_API` (a URL direta do Render: o proxy da Vercel não repassa o header) e
+  `ROUTINELY_TOKEN` ficam no `.env` desta pasta (fora do git, `chmod 600`); o token nunca
+  é impresso. A API grátis do Render dorme após 15 min, então uma thread mantém hoje em
+  cache a cada `atualizar_min` (~48 chamadas/dia; o limite é 30/min) e a sessão só espera
+  `espera_s`. Na 1ª sessão do dia, depois da saudação, o Jarvis diz o que falta hoje
+  (compromissos + blocos não concluídos + aulas do `agenda.toml` que não estejam no
+  Routinely, até 6 itens); o dia só é marcado como resumido
+  (`~/.local/state/jarvis-claps/ultimo_resumo`, só a data) se o Routinely respondeu.
+  "O que eu tenho hoje/amanhã" usa a mesma linha do tempo; sem resposta, cai no
+  `agenda.toml`. É a primeira chamada de rede do Jarvis fora do 127.0.0.1 (além do
+  navegador). Testar sem microfone: `claps.py --testar-routinely`.
+- **Ferramentas do LLM (`[ferramentas]`, desde 2026-11-23).** Quando a fala não casa
+  com comando, pesquisa, conta, hora nem agenda, o pedido vai ao LLM com `tools`
+  (formato OpenAI); o OpenJarvis repassa e devolve a escolha sem executar
+  (`server/routes.py`, caminho com `request_body.tools`). `ferramentas.py` valida contra
+  uma lista fechada e executa: `abrir_programa` (só `[comandos.*]`),
+  `pesquisar_na_internet` (URL fixa de `[pesquisa]`), `estado_do_pc` (só lê `/proc`,
+  `/sys`, `nvidia-smi`) e `volume` (`wpctl`, 0–100). Com "não/nunca/nem" na fala nada
+  muda o PC. Turnos de ferramenta ficam fora da memória (como os comandos). O prompt de
+  `[ferramentas]` substitui o de `[servidor]` e precisa das **quebras de linha**: em uma
+  linha só o acerto caiu de 29/30 para 25–27/30. Medição: `evals/eval_ferramentas.py`.
+- **Interromper o Jarvis (`[interrupcao]`, desde 2026-11-23).** Enquanto ele fala
+  ou o LLM pensa, a `EscutaContinua` fica em modo vigia: cada bloco vai ao
+  `Interruptor`. Duas palmas param e voltam a ouvir (com bipe). Com o fone
+  conectado, voz por `voz_min_s` acima de `limiar_voz` corta o pw-play (de outra
+  thread, porque a escrita no pipe pode bloquear) e já grava o novo pedido, a partir
+  dos últimos `pre_fala_s` guardados. Sem o fone a voz não conta: o microfone ouviria
+  o próprio Jarvis (precisaria de cancelamento de eco, `voz = "sempre"`). Interrompido
+  pensando, a resposta que chegar depois é descartada e não entra na memória. "Para",
+  "chega" e "espera" sozinhos só calam o Jarvis. Ouvindo, duas palmas continuam
+  encerrando a sessão. O `-v` mostra o maior RMS da vigia em cada fala (calibração).
 - **Detecção de fala.** O RMS é calculado sem o DC offset do microfone, e a
   mediana móvel de 5 blocos ignora cliques de até 40 ms. Cliques de 60–100 ms
   ainda podem iniciar fala (limitação conhecida; a janela de 11 resolveria na
@@ -148,7 +206,7 @@ Chrome), `vocabulario.txt`, e, quando existirem, `.venv-stt/`, `debug_audio/`
 systemctl --user status jarvis-api jarvis-claps      # estado dos serviços
 journalctl --user -u jarvis-claps -f                 # log do jarvis-claps
 tail -f ~/.openjarvis/server.log                     # log da API
-jarvis-escuta                                        # pausa/retoma a escuta (notificação)
+jarvis-escuta                                        # pausa/retoma; ao pausar, descarrega o LLM (RAM e GPU)
 systemctl --user restart jarvis-api                  # reinicia a API
 
 # Rodar à mão (com o serviço pausado), a partir desta pasta:

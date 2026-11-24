@@ -29,8 +29,9 @@ CFG = tomllib.loads((PASTA / "config.toml").read_text(encoding="utf-8"))
 
 
 def rodar_sessao(cfg: dict, falas: list[str], ritmo: float = 0.05,
-                 verboso: bool = False) -> tuple[str, list, list]:
-    """Roda uma sessão; cada gravação aceita vira a próxima frase de `falas`.
+                 verboso: bool = False, resposta_llm=None) -> tuple[str, list, list]:
+    """Roda uma sessão; cada gravação aceita vira a próxima frase de `falas` (texto, ou
+    dict com o resultado do STT, como {"text": ..., "logprob": -1.2}).
 
     Retorna (saída impressa, comandos executados, textos enviados ao LLM). `ritmo`:
     o microfone falso dorme ritmo x 20 ms por bloco (a escuta lê numa thread).
@@ -43,11 +44,15 @@ def rodar_sessao(cfg: dict, falas: list[str], ritmo: float = 0.05,
     executar_real = claps.executar_comando
 
     def transcrever(_cfg, _wav):
-        return {"text": restantes.pop(0) if restantes else "tchau", "language": "pt",
-                "confidence": 1.0}
+        fala = restantes.pop(0) if restantes else "tchau"
+        if isinstance(fala, dict):  # {"text": ..., "logprob": ...}: resultado completo do STT
+            return {"language": "pt", "confidence": 1.0, **fala}
+        return {"text": fala, "language": "pt", "confidence": 1.0}
 
-    def conversar(_cfg, texto, _mensagens=None):
+    def conversar(_cfg, texto, _mensagens=None, ferramentas=None):
         ao_llm.append(texto)
+        if resposta_llm is not None:  # callable(ferramentas) -> resposta, para os testes de tools
+            return resposta_llm(ferramentas)
         return "Resposta do modelo."
 
     def executar(cmd):
@@ -60,6 +65,7 @@ def rodar_sessao(cfg: dict, falas: list[str], ritmo: float = 0.05,
             mock.patch.object(claps, "transcrever", transcrever), \
             mock.patch.object(claps, "conversar", conversar), \
             mock.patch.object(claps, "executar_comando", executar), \
+            mock.patch.object(claps, "fone_conectado", lambda: False), \
             mock.patch.dict(os.environ, {}, clear=False), \
             contextlib.redirect_stdout(saida):
         os.environ.pop("INVOCATION_ID", None)  # sem systemd-run no teste

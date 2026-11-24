@@ -52,12 +52,21 @@ CONFIG_PADRAO = PASTA / "config.toml"
 if str(PASTA) not in sys.path:
     sys.path.insert(0, str(PASTA))
 from sessao import (FiltroTranscricao, Memoria, achar_comando, agora_no_fuso,  # noqa: E402
-                    carregar_comandos, com_data, eh_encerramento, executar_comando,
+                    carregar_comandos, com_data, eh_encerramento, eh_parar, eh_repetir,
+                    executar_comando,
+                    encurtar_resposta, expandir_abrir,
                     prefixo_data, saudacao)
 import agenda  # noqa: E402
+import acoes  # noqa: E402
+import ferramentas  # noqa: E402
+import routinely  # noqa: E402
+import voz_fish  # noqa: E402
+import llm_nuvem  # noqa: E402
 
 # Ignora HTTP_PROXY/HTTPS_PROXY do ambiente: as requisições vão direto ao localhost.
 _HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+# Resposta local para texto que o Whisper transcreveu com confiança baixa ([filtro] min_logprob).
+NAO_ENTENDI = "Não entendi, senhor. Pode repetir?"
 
 
 # ---------------------------------------------------------------------------
@@ -91,6 +100,29 @@ def salvar_valores(caminho: Path, valores: dict[str, float]) -> None:
 # Áudio (PipeWire)
 # ---------------------------------------------------------------------------
 
+def fone_conectado() -> bool | None:
+    """True/False pela rota de saída "Headphones"/"Headset" das placas ALSA (pw-dump,
+    ~20 ms); None se não der para saber (sem pw-dump ou sem rota de fone)."""
+    try:
+        r = subprocess.run(["pw-dump"], capture_output=True, timeout=3, check=True)
+        objetos = json.loads(r.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    disponivel = None
+    for o in objetos:
+        info = o.get("info") or {}
+        if not str(o.get("type", "")).endswith("Device"):
+            continue
+        for rota in (info.get("params") or {}).get("EnumRoute") or []:
+            nome = str(rota.get("name", "")).lower()
+            if rota.get("direction") == "Output" and ("headphone" in nome or "headset" in nome):
+                if rota.get("available") == "yes":
+                    return True
+                if rota.get("available") == "no":
+                    disponivel = False
+    return disponivel
+
+
 class Microfone:
     """Lê blocos de PCM s16 mono do `pw-record` por pipe. Nada é escrito em disco."""
 
@@ -100,6 +132,8 @@ class Microfone:
         self.amostras_bloco = int(self.taxa * a["bloco_ms"] / 1000)
         self.bytes_bloco = self.amostras_bloco * 2
         self.dispositivo = a.get("dispositivo", "")
+        self.sem_fone = a.get("microfone_sem_fone", "")
+        self.alvo = ""  # o --target usado na última abertura ("" = padrão do PipeWire)
         self.proc: subprocess.Popen | None = None
         self.amostras_lidas = 0
 
@@ -108,11 +142,21 @@ class Microfone:
         """Tempo do stream em segundos, contado pelas amostras lidas."""
         return self.amostras_lidas / self.taxa
 
+    def escolher_alvo(self) -> str:
+        """[audio] dispositivo, se houver; senão microfone_sem_fone quando o fone está
+        desconectado (a entrada do fone fica muda sem ele); senão o padrão do PipeWire."""
+        if self.dispositivo:
+            return self.dispositivo
+        if self.sem_fone and fone_conectado() is False:
+            return self.sem_fone
+        return ""
+
     def abrir(self) -> None:
         cmd = ["pw-record", "--rate", str(self.taxa), "--channels", "1",
                "--format", "s16", "--raw"]
-        if self.dispositivo:
-            cmd += ["--target", self.dispositivo]
+        self.alvo = self.escolher_alvo()
+        if self.alvo:
+            cmd += ["--target", self.alvo]
         cmd.append("-")
         # Sessão própria: o Ctrl+C chega só ao Python, que encerra o processo em fechar().
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -172,6 +216,12 @@ class EscutaContinua:
         self._aceitar_em = 0.0  # time.monotonic() a partir do qual os blocos valem
         self._entregues = 0
         self.perdidos_fila = 0  # blocos descartados por fila cheia (consumidor atrasado)
+        # Vigia (Jarvis falando ou pensando): cada bloco vai ao Interruptor; os últimos
+        # `pre_fala_s` ficam guardados para não cortar o começo do novo pedido.
+        self._vigia: "Interruptor | None" = None
+        self._pre: deque[np.ndarray] = deque(maxlen=self._fila.maxlen)
+        self.interrompido = threading.Event()
+        self.motivo_interrupcao: str | None = None
         self._erro: BaseException | None = None
         self._parar = False
         mic.abrir()
@@ -187,6 +237,20 @@ class EscutaContinua:
             while not self._parar:
                 bloco = self.mic.ler_bloco()
                 with self._cond:
+                    if self._vigia is not None:
+                        self._pre.append(bloco)
+                        motivo = self._vigia.processar(bloco, self.mic.tempo)
+                        if motivo:
+                            self._vigia = None
+                            self.motivo_interrupcao = motivo
+                            if motivo == "voz":
+                                # o senhor já está falando: a gravação começa pelo que veio antes
+                                self._fila.clear()
+                                self._fila.extend(self._pre)
+                                self._mudo, self._aceitar_em = False, 0.0
+                                self._cond.notify()
+                            self.interrompido.set()
+                        continue
                     if self._mudo or time.monotonic() < self._aceitar_em:
                         continue  # fala do Jarvis, eco, bipe, STT/LLM: descartado
                     if len(self._fila) == self._fila.maxlen:
@@ -204,9 +268,29 @@ class EscutaContinua:
             self._mudo = True
             self._fila.clear()
 
+    def vigiar(self, interruptor: "Interruptor", pre_fala_s: float = 0.6) -> None:
+        """Enquanto o Jarvis fala ou pensa: nada vai para a fila, mas cada bloco passa pelo
+        `interruptor`. Ao interromper, `interrompido` é setado; com "voz", a escuta já
+        volta a aceitar áudio, começando pelos últimos `pre_fala_s` guardados."""
+        n = max(1, int(pre_fala_s * self.taxa / self.amostras_bloco))
+        with self._cond:
+            self._fila.clear()
+            self._mudo = True
+            self._pre = deque(maxlen=min(n, self._fila.maxlen or n))
+            self.interrompido.clear()
+            self.motivo_interrupcao = None
+            self._vigia = interruptor
+
+    def parar_vigia(self) -> str | None:
+        """Desliga a vigia; devolve o motivo da interrupção ("palmas", "voz") ou None."""
+        with self._cond:
+            self._vigia = None
+            return self.motivo_interrupcao
+
     def ouvir(self, aceitar_em: float) -> None:
         """Volta a aceitar blocos lidos a partir de `aceitar_em` (time.monotonic())."""
         with self._cond:
+            self._vigia = None
             self._fila.clear()
             self._aceitar_em = aceitar_em
             self._mudo = False
@@ -444,18 +528,30 @@ class Voz:
                   f"({self.taxa_modelo} Hz); tom {tom:.2f} -> pw-play {self.taxa} Hz, "
                   f"velocidade {velocidade:.2f} -> length_scale {velocidade * tom:.3f}")
 
-    def falar(self, texto: str, ao_nivel: Callable[[float], None] | None = None) -> None:
+    def falar(self, texto: str, ao_nivel: Callable[[float], None] | None = None,
+              parar: threading.Event | None = None) -> bool:
         """Fala e só retorna quando o áudio termina. Ctrl+C para a fala e propaga.
 
         Com `ao_nivel`, publica o nível (0..1) da voz a cada 50 ms, no ritmo da reprodução.
+        Com `parar`, encerra o pw-play assim que o evento for setado (interrupção) e
+        devolve True; senão False.
         """
         self.ultima_medida = None  # zera antes de qualquer retorno: o turno não reusa a anterior
         texto = limpar_para_fala(texto)
         if not texto:
-            return
+            return False
+        blocos = ((b.audio_float_array, b.audio_int16_bytes)
+                  for b in self.voz.synthesize(texto, syn_config=self.syn))
+        return self._tocar(blocos, self.taxa, ao_nivel, parar)
+
+    def _tocar(self, blocos, taxa: int, ao_nivel: Callable[[float], None] | None = None,
+               parar: threading.Event | None = None) -> bool:
+        """Toca blocos (float32 -1..1, bytes s16le) a `taxa` Hz; mede e devolve se foi
+        interrompida. Serve ao Piper e ao Fish Audio (VozComReserva)."""
+        self.ultima_medida = None
         # Sessão própria: quem encerra o pw-play no Ctrl+C é o Python (em _encerrar).
         player = subprocess.Popen(
-            ["pw-play", "--rate", str(self.taxa), "--channels", "1",
+            ["pw-play", "--rate", str(taxa), "--channels", "1",
              "--format", "s16", "--raw", "-"],
             stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
         )
@@ -467,9 +563,20 @@ class Voz:
         agenda = _AgendaNiveis(ao_nivel) if ao_nivel is not None else None
         fim_previsto = 0.0
         t_som: float | None = None  # quando o 1º áudio deve sair no alto-falante
+        fim = threading.Event()
+        if parar is not None:
+            # Encerra o pw-play de outra thread: a escrita no pipe pode estar bloqueada
+            # (cabe ~1,5 s de áudio), e a interrupção não deve esperar por ela.
+            def _vigiar_parada() -> None:
+                while not fim.is_set():
+                    if parar.wait(0.05):
+                        _encerrar(player)
+                        return
+            threading.Thread(target=_vigiar_parada, name="parar-voz", daemon=True).start()
+        interrompida = lambda: parar is not None and parar.is_set()  # noqa: E731
+        frases = iter(blocos)
         try:
-            frases = iter(self.voz.synthesize(texto, syn_config=self.syn))
-            while True:
+            while not interrompida():
                 t1 = time.monotonic()
                 try:
                     bloco = next(frases)
@@ -480,13 +587,21 @@ class Voz:
                     primeiro = time.monotonic() - t0
                     t_som = time.monotonic() + LATENCIA_PLAY_S
                 if agenda is not None:
-                    fim_previsto = agenda.agendar_bloco(bloco.audio_float_array, self.taxa,
-                                                        fim_previsto)
-                dados = bloco.audio_int16_bytes
+                    fim_previsto = agenda.agendar_bloco(bloco[0], taxa, fim_previsto)
+                dados = bloco[1]
                 amostras += len(dados) // 2
-                player.stdin.write(dados)
-                player.stdin.flush()
-            player.stdin.close()
+                try:
+                    player.stdin.write(dados)
+                    player.stdin.flush()
+                except (BrokenPipeError, ValueError):
+                    if interrompida():
+                        break  # pw-play encerrado pela interrupção
+                    raise
+            try:
+                player.stdin.close()
+            except (BrokenPipeError, ValueError):
+                if not interrompida():
+                    raise
             player.wait()
             if agenda is not None:
                 agenda.encerrar()
@@ -495,24 +610,72 @@ class Voz:
             if agenda is not None:
                 agenda.encerrar()
             raise
+        finally:
+            fim.set()
+            fechar = getattr(frases, "close", None)
+            if fechar is not None:
+                fechar()  # gerador do Fish: fecha a conexão se a fala parou no meio
         self.ultima_medida = {"primeiro_audio_s": primeiro, "sintese_s": sintese,
-                              "audio_s": amostras / self.taxa, "t_som": t_som}
+                              "audio_s": amostras / taxa, "t_som": t_som,
+                              "interrompida": interrompida()}
         if self.verboso:
-            dur = amostras / self.taxa
+            dur = amostras / taxa
             if dur:
                 print(f"  voz: 1º áudio em {primeiro:.2f}s, síntese {sintese:.2f}s, "
                       f"áudio {dur:.2f}s (RTF {sintese / dur:.2f})")
+        return self.ultima_medida["interrompida"]
+
+
+class VozComReserva:
+    """Fish Audio enquanto houver crédito e conexão; a voz local (Piper) no resto.
+
+    A troca é por fala: se o Fish não abrir o stream (402, rede, chave), esta fala
+    já sai pelo Piper, sem repetir nada.
+    """
+
+    def __init__(self, fish: voz_fish.FishTTS, local: Voz, verboso: bool = False):
+        self.fish, self.local, self.verboso = fish, local, verboso
+        self.ultima_medida = None
+
+    def falar(self, texto: str, ao_nivel: Callable[[float], None] | None = None,
+              parar: threading.Event | None = None) -> bool:
+        limpo = limpar_para_fala(texto)
+        if limpo and self.fish.disponivel():
+            try:
+                resp = self.fish.abrir(limpo)
+            except voz_fish.SemFish:
+                pass
+            else:
+                interrompida = self.local._tocar(self.fish.blocos(resp), self.fish.taxa,
+                                                 ao_nivel, parar)
+                self.ultima_medida = self.local.ultima_medida
+                if interrompida or self.ultima_medida["audio_s"] > 0:
+                    return interrompida
+                print("  ⚠ Fish Audio: resposta sem áudio; usando a voz local")
+        interrompida = self.local.falar(texto, ao_nivel, parar)
+        self.ultima_medida = self.local.ultima_medida
+        return interrompida
+
+
+def com_fish(cfg: dict, local: Voz, verboso: bool) -> "Voz | VozComReserva":
+    fish = voz_fish.cliente(cfg.get("voz", {}), PASTA, verboso)
+    if fish is None:
+        return local
+    print("  voz: Fish Audio (reserva: Piper)")
+    return VozComReserva(fish, local, verboso)
 
 
 def carregar_voz(cfg: dict, verboso: bool, tom: float | None = None,
-                 velocidade: float | None = None, voz: str | None = None) -> "Voz | None":
+                 velocidade: float | None = None,
+                 voz: str | None = None) -> "Voz | VozComReserva | None":
     if not cfg.get("voz", {}).get("ativo", False):
         return None
     try:
-        return Voz(cfg, verboso, tom=tom, velocidade=velocidade, voz=voz)
+        local = Voz(cfg, verboso, tom=tom, velocidade=velocidade, voz=voz)
     except Exception as e:
         print(f"⚠ Voz indisponível: {e}. Seguindo só com texto.")
         return None
+    return com_fish(cfg, local, verboso)
 
 
 # ---------------------------------------------------------------------------
@@ -561,6 +724,45 @@ class DetectorPalmas:
                 return True
         self.ultima_palma = inicio
         return False
+
+
+class Interruptor:
+    """Decide, bloco a bloco, se o senhor interrompeu o Jarvis (falando ou pensando).
+
+    "palmas": duas palmas ([interrupcao] palmas). "voz": RMS suavizado >= limiar_voz por
+    voz_min_s seguidos, só quando `voz` (com o fone: o microfone não ouve o alto-falante).
+    O primeiro `ignorar_s` é ignorado (começo da fala do Jarvis). Guarda o maior RMS
+    suavizado visto (`rms_max`), para calibrar o limiar pelo -v.
+    """
+
+    def __init__(self, cfg: dict, voz: bool, taxa: int, amostras_bloco: int):
+        it = cfg.get("interrupcao", {})
+        self.palmas = DetectorPalmas(cfg) if it.get("palmas", True) else None
+        self.voz = voz
+        self.limiar = float(it.get("limiar_voz", 0.045))
+        bloco_s = amostras_bloco / taxa
+        self.min_blocos = max(1, math.ceil(float(it.get("voz_min_s", 0.3)) / bloco_s))
+        self.ignorar_s = float(it.get("ignorar_s", 0.3))
+        self.mm = MedianaMovel(int(cfg["gravacao"]["suavizacao_blocos"]))
+        self.t0: float | None = None
+        self.seguidos = 0
+        self.rms_max = 0.0
+
+    def processar(self, bloco: np.ndarray, t: float) -> str | None:
+        if self.t0 is None:
+            self.t0 = t
+        pico, rms = medir(bloco)
+        suave = self.mm.adicionar(rms)
+        if t - self.t0 < self.ignorar_s:
+            return None
+        self.rms_max = max(self.rms_max, suave)
+        if self.palmas is not None and self.palmas.processar(pico, t):
+            return "palmas"
+        if self.voz:
+            self.seguidos = self.seguidos + 1 if suave >= self.limiar else 0
+            if self.seguidos >= self.min_blocos:
+                return "voz"
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -748,6 +950,9 @@ def _requisitar(req: urllib.request.Request, timeout: float) -> dict:
 
 
 _TRANSCRITOR = None  # TranscritorLocal, carregado em main() quando [stt] backend = "local"
+_ROUTINELY = None  # routinely.ClienteRoutinely, criado em main() com [routinely] ativo e o .env
+_NUVEM = None  # llm_nuvem.Gemini, criado em main() com [llm_nuvem] ativo e a chave no .env
+_ULTIMO_LLM = ""  # quem respondeu o último conversar(): "nuvem" ou "local" (só para o -v)
 
 
 def transcrever(cfg: dict, wav: bytes) -> dict:
@@ -779,8 +984,16 @@ def transcrever_servidor(cfg: dict, wav: bytes) -> dict:
     return _requisitar(req, cfg["servidor"]["timeout_transcricao_s"])
 
 
-def conversar(cfg: dict, texto: str, mensagens: list[dict] | None = None) -> str:
-    """Sem `mensagens`, envia system_prompt + texto; o modo sessão passa o histórico pronto."""
+def conversar(cfg: dict, texto: str, mensagens: list[dict] | None = None,
+              ferramentas: list[dict] | None = None, so_local: bool = False) -> "str | dict":
+    """Sem `mensagens`, envia system_prompt + texto; o modo sessão passa o histórico pronto.
+
+    Com `ferramentas` (formato OpenAI), devolve {"content": ..., "tool_calls": [...]}: o
+    OpenJarvis repassa as tools ao modelo e devolve a escolha sem executar nada
+    (server/routes.py, caminho com request_body.tools). Sem elas, devolve o texto.
+    Com [llm_nuvem] ligado, tenta o Gemini primeiro; se ele falhar, o mesmo pedido vai ao
+    LLM local. `so_local` pula a nuvem (pré-carregar o modelo local na GPU)."""
+    global _ULTIMO_LLM
     s = cfg["servidor"]
     if mensagens is None:
         mensagens = []
@@ -793,14 +1006,27 @@ def conversar(cfg: dict, texto: str, mensagens: list[dict] | None = None) -> str
         "max_tokens": s.get("max_tokens", 512),
         "stream": False,
     }
-    req = urllib.request.Request(
-        _url(cfg, "/v1/chat/completions"), data=json.dumps(payload).encode(),
-        method="POST", headers={"Content-Type": "application/json"},
-    )
-    resp = _requisitar(req, s["timeout_chat_s"])
+    if ferramentas:
+        payload["tools"] = ferramentas
+    msg = None
+    if not so_local and _NUVEM is not None and _NUVEM.disponivel():
+        try:
+            msg, _ULTIMO_LLM = _NUVEM.pedir(payload), "nuvem"
+        except llm_nuvem.SemNuvem:
+            pass
+    resp: object = msg
     try:
-        return resp["choices"][0]["message"]["content"] or ""
-    except (KeyError, IndexError, TypeError):
+        if msg is None:
+            req = urllib.request.Request(
+                _url(cfg, "/v1/chat/completions"), data=json.dumps(payload).encode(),
+                method="POST", headers={"Content-Type": "application/json"},
+            )
+            resp = _requisitar(req, s["timeout_chat_s"])
+            msg, _ULTIMO_LLM = resp["choices"][0]["message"], "local"
+        if ferramentas:
+            return {"content": msg.get("content") or "", "tool_calls": msg.get("tool_calls") or []}
+        return msg["content"] or ""
+    except (KeyError, IndexError, TypeError, AttributeError):
         raise RuntimeError(f"Resposta inesperada do chat: {str(resp)[:300]}") from None
 
 
@@ -854,8 +1080,14 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     inatividade = float(s.get("inatividade_s", 20))
     aviso_fim = s.get("aviso_encerramento", "Encerrando a sessão, senhor.")
     filtro = FiltroTranscricao(cfg)
+    ultima_fala = [""]  # para o "pode repetir?"
     comandos = carregar_comandos(cfg)
-    memoria = Memoria(cfg["servidor"].get("system_prompt", ""), int(s.get("max_trocas", 10)))
+    pesquisa = bool(cfg.get("pesquisa", {}).get("ativo", False))
+    tools = ferramentas.definicoes(cfg) if ferramentas.ativas(cfg) else None
+    # Com ferramentas, o prompt é o de [ferramentas] (o de [servidor] manda falar "abre ...").
+    prompt = (cfg["ferramentas"].get("system_prompt") if tools else None) or \
+        cfg["servidor"].get("system_prompt", "")
+    memoria = Memoria(prompt, int(s.get("max_trocas", 10)))
     try:  # relida a cada sessão: editar o agenda.toml não exige reiniciar o serviço
         aulas = agenda.carregar_agenda(PASTA / cfg.get("agenda", {}).get("arquivo", "agenda.toml"))
     except (ValueError, OSError) as e:  # tomllib.TOMLDecodeError é ValueError
@@ -873,18 +1105,152 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             tela.nivel("voz", valor)
 
     fim_fala = [time.monotonic()]  # quando o Jarvis parou de falar (para a medida ouvir_s)
+    it = cfg.get("interrupcao", {})
+    interromper = bool(it.get("ativo", True))
+    pre_fala_s = float(it.get("pre_fala_s", 0.6))
+    interrupcao: list[str | None] = [None]  # "palmas"/"voz" da última fala ou espera do LLM
 
-    def dizer(texto: str) -> None:
+    def novo_interruptor() -> Interruptor:
+        modo = it.get("voz", "fone")
+        com_voz = modo == "sempre" or (modo == "fone" and fone_conectado() is True)
+        return Interruptor(cfg, com_voz, mic.taxa, mic.amostras_bloco)
+
+    def avisar_interrupcao(motivo: str, quando: str) -> None:
+        print(f"  ✋ interrompido ({motivo}, {quando})")
+        if tela is not None:
+            tela.estado("ouvindo")
+
+    def dizer(texto: str, interrompivel: bool = True) -> None:
+        if texto != NAO_ENTENDI:  # "repete" depois do "não entendi" repete a resposta de antes
+            ultima_fala[0] = texto
         print(f"\nJarvis: {texto}\n")
         if tela is not None:
             tela.mensagem("jarvis", texto)
             tela.estado("falando")
         if voz is not None:
+            vigia = novo_interruptor() if interrompivel and interromper else None
+            if vigia is not None:
+                mic.vigiar(vigia, pre_fala_s)
             try:
-                voz.falar(texto, ao_nivel=nivel_voz)  # bloqueia; a escuta está muda
+                voz.falar(texto, ao_nivel=nivel_voz,  # bloqueia; a escuta só vigia
+                          parar=mic.interrompido if vigia is not None else None)
             except Exception as e:
                 print(f"  ⚠ Voz falhou: {e}. Seguindo só com texto.")
+            if vigia is not None:
+                motivo = mic.parar_vigia()
+                if verboso:
+                    print(f"  (vigia: RMS máx {vigia.rms_max:.3f}, limiar "
+                          f"{vigia.limiar:.3f}, voz {'sim' if vigia.voz else 'não'})")
+                if motivo:
+                    interrupcao[0] = motivo
+                    avisar_interrupcao(motivo, "falando")
         fim_fala[0] = time.monotonic()
+
+    def pensar(funcao: Callable[[], str]) -> str | None:
+        """Roda `funcao` (o LLM) vigiando o microfone; None se o senhor interromper (a
+        resposta que chegar depois é descartada)."""
+        if not interromper:
+            return funcao()
+        mic.vigiar(novo_interruptor(), pre_fala_s)
+        caixa: dict = {}
+        pronto = threading.Event()
+
+        def rodar() -> None:
+            try:
+                caixa["r"] = funcao()
+            except BaseException as e:  # repassado na thread da sessão
+                caixa["e"] = e
+            finally:
+                pronto.set()
+
+        threading.Thread(target=rodar, name="llm", daemon=True).start()
+        while not pronto.wait(0.01) and not mic.interrompido.is_set():
+            pass
+        motivo = mic.parar_vigia()
+        if motivo and not pronto.is_set():
+            interrupcao[0] = motivo
+            avisar_interrupcao(motivo, "pensando")
+            return None
+        # resposta pronta: vale ela (uma fala que começou junto é pega pela vigia da fala)
+        mic.silenciar()
+        if "e" in caixa:
+            raise caixa["e"]
+        return caixa["r"]
+
+    def resumo_do_dia() -> None:
+        """Primeira sessão do dia: o que falta hoje (Routinely + aulas). Só marca o dia
+        como resumido se o Routinely respondeu; senão tenta de novo na próxima sessão."""
+        r = cfg.get("routinely", {})
+        if _ROUTINELY is None or not r.get("resumo_primeira_sessao", True):
+            return
+        agora = agora_no_fuso(cfg["servidor"].get("fuso") or "America/Manaus")
+        if routinely.ja_resumiu(agora.date()):
+            return
+        dados = _ROUTINELY.obter(agora.date(), float(r.get("espera_s", 8)))
+        if dados is None:
+            print("  (resumo do dia adiado: Routinely sem resposta)")
+            return
+        print("  turno: resumo do dia")  # categoria; a rotina não vai para o log
+        fala = routinely.resumo(dados, aulas, agora.date(), "Hoje",
+                                a_partir_de=routinely.agora_minutos(agora))
+        dizer(fala)
+        memoria.registrar("O que eu tenho hoje?",
+                          fala + " " + routinely.lista_completa(dados, aulas, agora.date()))
+        routinely.marcar_resumo(agora.date())
+
+    def acao_local(parte: str) -> tuple[str, str, bool | str] | None:
+        """Executa uma parte da fala sem o LLM, se for ação local, e devolve (categoria
+        para o log, resposta falada, guardar na memória: True guarda a resposta, um texto
+        guarda esse texto no lugar dela); senão None. Mesma ordem de
+        antes: comando, pesquisa, conta, hora (se não for agenda), agenda."""
+        cmd = achar_comando(comandos, parte)  # comandos fixos ANTES do LLM
+        if cmd is not None:
+            try:
+                executar_comando(cmd)
+                return f"comando {cmd.nome}", cmd.resposta, False  # nome da tabela, não a fala
+            except (RuntimeError, OSError) as e:
+                print(f"  ⚠ comando {cmd.nome} falhou: {e}")
+                return f"comando {cmd.nome}", "Não consegui executar esse comando, senhor.", False
+        consulta = acoes.consulta_pesquisa(parte) if pesquisa else None
+        if consulta is not None:
+            try:
+                cmd_p = acoes.comando_pesquisa(cfg, consulta)
+                executar_comando(cmd_p)
+                resposta = cmd_p.resposta
+            except (RuntimeError, OSError, ValueError) as e:
+                print(f"  ⚠ pesquisa falhou: {e}")
+                resposta = "Não consegui abrir a pesquisa, senhor."
+            # Fora da memória, como os comandos: com "Pesquisando X" no histórico, o LLM
+            # passava a responder "Pesquisando..." sem abrir nada.
+            return "pesquisa", resposta, False
+        resultado_conta = acoes.conta(parte)
+        if resultado_conta is not None:
+            return "conta", resultado_conta, True
+        pergunta_agenda = agenda.intencao(parte)
+        fuso = cfg["servidor"].get("fuso") or "America/Manaus"
+        if pergunta_agenda is None and agenda.pergunta_hora(parte):
+            return "hora", agenda.responder_hora(agora_no_fuso(fuso)), False
+        if pergunta_agenda is not None:
+            agora = agora_no_fuso(fuso)
+            if _ROUTINELY is not None and pergunta_agenda in ("hoje", "amanha"):
+                # Rotina do Routinely + aulas do agenda.toml numa linha do tempo; se a API
+                # não responder a tempo, cai nas aulas do agenda.toml.
+                dia = agora.date() if pergunta_agenda == "hoje" else routinely.amanha(agora.date())
+                dados = _ROUTINELY.obter(dia, float(cfg["routinely"].get("espera_s", 8)))
+                if dados is not None:
+                    rotulo = "Hoje" if pergunta_agenda == "hoje" else "Amanhã"
+                    # "à noite", "a partir das 4 da tarde": só esse pedaço do dia.
+                    janela = agenda.periodo(parte, routinely.agora_minutos(agora))
+                    fala = routinely.resumo(dados, aulas, dia, rotulo, janela=janela)
+                    # A memória leva a agenda inteira: sem ela o LLM inventava o
+                    # "mais um compromisso" que a fala não detalhou.
+                    return ("agenda", fala,
+                            fala + " " + routinely.lista_completa(dados, aulas, dia, rotulo))
+            if aulas is None:
+                return "agenda", ("Não encontrei a agenda, senhor. Crie o agenda.toml a partir "
+                                  "do agenda.exemplo.toml."), True
+            return "agenda", agenda.responder(pergunta_agenda, aulas, agora), True
+        return None
 
     if tela is not None:
         tela.limpar()
@@ -901,22 +1267,29 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     mic = EscutaContinua(Microfone(cfg), float(s.get("fila_max_s", 2.0)))
     fim_transitorio = time.monotonic() + float(g["descartar_abertura_s"])
     try:
-        dizer(saudacao(cfg))
+        dizer(saudacao(cfg), interrompivel=False)  # o transitório de abertura cai aqui
+        resumo_do_dia()
         ultimo = time.monotonic()
         while True:
             if verboso and tela is not None and cpu_ini is None:
                 cpu_ini, t_janela = tela.cpu_janela_s(), time.monotonic()
             if inatividade - (time.monotonic() - ultimo) <= 0:
                 motivo = f"{inatividade:.0f} s sem fala"
-                dizer(aviso_fim)
+                dizer(aviso_fim, interrompivel=False)
                 break
             # Volta a ouvir: depois do eco da fala, do bipe (tocado com a escuta muda,
             # só avisa que pode falar) e do transitório de abertura, o que vier por último.
             aceitar_em = max(fim_fala[0] + eco, fim_transitorio)
-            if s.get("bipe_ouvindo", True):
-                tocar_bipe(cfg)
-                aceitar_em = max(aceitar_em, time.monotonic() + float(g["descartar_apos_bipe_s"]))
-            mic.ouvir(aceitar_em)
+            if interrupcao[0] == "voz":
+                # Interrompido falando: a escuta já está gravando o novo pedido (sem bipe).
+                aceitar_em = time.monotonic()
+            else:
+                if s.get("bipe_ouvindo", True):
+                    tocar_bipe(cfg)
+                    aceitar_em = max(aceitar_em,
+                                     time.monotonic() + float(g["descartar_apos_bipe_s"]))
+                mic.ouvir(aceitar_em)
+            interrupcao[0] = None
             restante = max(0.5, inatividade - (time.monotonic() - ultimo))
             if tela is not None:
                 tela.estado("ouvindo", f"encerra em {restante:.0f} s sem fala")
@@ -928,7 +1301,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             mic.silenciar()  # STT, LLM e a resposta falada não entram na próxima gravação
             if wav is PALMAS:
                 motivo = "duas palmas"
-                dizer(aviso_fim)
+                dizer(aviso_fim, interrompivel=False)
                 break
             if wav is None:
                 continue  # o começo do laço confere a inatividade
@@ -952,47 +1325,84 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             print(f"  Você: {texto}")
             if tela is not None:
                 tela.mensagem("voce", texto)
+            if filtro.incerta(r):
+                print("  turno: incerto")  # categoria; o valor só no -v
+                if verboso:
+                    print(f"  (logprob {r['logprob']:.2f} < {filtro.min_logprob:.2f})")
+                ultimo = time.monotonic()
+                dizer(NAO_ENTENDI)
+                continue
             if eh_encerramento(cfg, texto):
                 print("  turno: encerra")
                 motivo = "pedido"
-                dizer(s.get("despedida", "Até logo, senhor."))
+                dizer(s.get("despedida", "Até logo, senhor."), interrompivel=False)
                 break
-            cmd = achar_comando(comandos, texto)  # comandos fixos ANTES do LLM
-            pergunta_agenda = agenda.intencao(texto) if cmd is None else None
-            if cmd is not None:
-                print(f"  turno: comando {cmd.nome}")  # nome da tabela do config, não a fala
-                try:
-                    executar_comando(cmd)
-                    medidas["t_resposta"] = time.monotonic()
-                    dizer(cmd.resposta)
-                except (RuntimeError, OSError) as e:
-                    print(f"  ⚠ comando {cmd.nome} falhou: {e}")
-                    dizer("Não consegui executar esse comando, senhor.")
-            elif pergunta_agenda is not None:
-                print("  turno: agenda")
-                medidas["sem_llm"] = "agenda"
-                if aulas is None:
-                    resposta = ("Não encontrei a agenda, senhor. Crie o agenda.toml a partir "
-                                "do agenda.exemplo.toml.")
-                else:
-                    fuso = cfg["servidor"].get("fuso") or "America/Manaus"
-                    resposta = agenda.responder(pergunta_agenda, aulas, agora_no_fuso(fuso))
-                medidas["t_resposta"] = time.monotonic()
-                memoria.registrar(texto, resposta)  # o LLM vê a resposta nos turnos seguintes
-                dizer(resposta)
-            else:
+            if eh_parar(texto):
+                print("  turno: parar")  # "para", "chega", "espera": só volta a ouvir
+                ultimo = time.monotonic()
+                continue
+            if eh_repetir(texto):
+                print("  turno: repetir")
+                ultimo = time.monotonic()
+                dizer(ultima_fala[0] or "Ainda não disse nada, senhor.")
+                continue
+            # Uma fala pode ter vários pedidos ("pesquisa X e abre o GitHub"): cada parte vai
+            # ao despacho local; as que não forem ações locais seguem juntas para o LLM.
+            partes = [p for parte in acoes.dividir_pedidos(texto)
+                      for p in expandir_abrir(comandos, parte)]
+            if len(partes) > 1:
+                print(f"  ({len(partes)} pedidos na mesma fala)")
+            respostas: list[str] = []
+            resto: list[str] = []
+            categorias: list[str] = []
+            for parte in partes:
+                feito = acao_local(parte)
+                if feito is None:
+                    resto.append(parte)
+                    continue
+                categoria, resposta, guardar = feito
+                print(f"  turno: {categoria}")  # categoria, nunca o texto
+                categorias.append(categoria.split()[0])
+                if guardar:  # o LLM vê a resposta (ou o texto dado) nos próximos turnos
+                    memoria.registrar(parte, guardar if isinstance(guardar, str) else resposta)
+                respostas.append(resposta)
+            if resto:
                 print("  turno: LLM")
                 if tela is not None:
                     tela.estado("pensando")
+                pergunta = texto if not respostas else " e ".join(resto)
                 t0 = time.monotonic()
-                resposta = conversar(cfg, texto, memoria.mensagens(texto, com_data(cfg, texto))).strip()
+                msgs = memoria.mensagens(pergunta, com_data(cfg, pergunta))
+                if tools:
+                    resposta = pensar(lambda: conversar(cfg, pergunta, msgs, ferramentas=tools))
+                else:
+                    resposta = pensar(lambda: conversar(cfg, pergunta, msgs))
+                if resposta is None:  # interrompido pensando: nada na memória nem na fala
+                    ultimo = time.monotonic()
+                    continue
                 medidas["llm_s"] = time.monotonic() - t0
-                medidas["t_resposta"] = time.monotonic()
                 if verboso:
-                    print(f"  (chat {time.monotonic() - t0:.1f}s; "
+                    print(f"  (chat {_ULTIMO_LLM} {time.monotonic() - t0:.1f}s; "
                           f"{len(memoria.trocas)} trocas na memória)")
-                memoria.registrar(texto, resposta)
-                dizer(resposta or "Desculpe, senhor, não tenho resposta para isso.")
+                chamadas = resposta.get("tool_calls", []) if isinstance(resposta, dict) else []
+                if chamadas:
+                    # O modelo escolheu; o código valida e executa (lista fechada). Fora da
+                    # memória, como os comandos: o histórico com "Abrindo..." ensinava o
+                    # modelo a responder em texto em vez de chamar a ferramenta.
+                    for nome, fala in ferramentas.executar(cfg, chamadas, pergunta,
+                                                           executar_comando):
+                        print(f"  turno: ferramenta {nome}")  # o nome, nunca os argumentos
+                        respostas.append(fala)
+                else:
+                    texto_llm = resposta.get("content", "") if isinstance(resposta, dict) else resposta
+                    texto_llm = encurtar_resposta(texto_llm,
+                                                  int(cfg["servidor"].get("max_frases", 2)))
+                    memoria.registrar(pergunta, texto_llm)
+                    respostas.append(texto_llm or "Desculpe, senhor, não tenho resposta para isso.")
+            else:
+                medidas["sem_llm"] = "+".join(categorias)
+            medidas["t_resposta"] = time.monotonic()
+            dizer(" ".join(respostas))
             if verboso:
                 mostrar_turno(medidas, voz)
             ultimo = time.monotonic()
@@ -1020,6 +1430,17 @@ def carregar_stt(cfg: dict, verboso: bool) -> None:
             print("  STT: servidor (/v1/speech/transcribe)")
         return
     from stt_local import TranscritorLocal
+    pre_carregar = _NUVEM is None or cfg.get("llm_nuvem", {}).get("pre_carregar_local", True)
+    if cfg["stt"].get("device", "cpu") == "cuda" and pre_carregar:
+        # O LLM vai para a GPU antes do Whisper: se o Whisper ocupar a memória primeiro, o
+        # Ollama põe parte do LLM na CPU (medido: ~21%, metade da velocidade).
+        t0 = time.monotonic()
+        try:
+            conversar(cfg, "Responda só: ok.", so_local=True)
+            if verboso:
+                print(f"  LLM carregado antes do STT na GPU em {time.monotonic() - t0:.1f}s")
+        except (RuntimeError, OSError) as e:
+            print(f"  ⚠ não consegui carregar o LLM antes do STT: {e}")
     try:
         _TRANSCRITOR = TranscritorLocal(cfg, PASTA, verboso)
     except RuntimeError as e:
@@ -1089,7 +1510,8 @@ def iniciar_tela(cfg: dict) -> "Tela | None":
     try:
         tela = Tela(int(t.get("porta", 8765)), PASTA, legenda=bool(t.get("legenda", True)),
                     legenda_s=float(t.get("legenda_segundos", 6)),
-                    tela_cheia=bool(t.get("tela_cheia", True)))
+                    tela_cheia=bool(t.get("tela_cheia", False)),
+                    tamanho=tuple(t.get("tamanho", (360, 360))))
         tela.iniciar()
     except (OSError, ValueError) as e:
         print(f"⚠ Tela indisponível: {e}. Seguindo sem tela.")
@@ -1110,11 +1532,21 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
             # fala; só é fechado antes das requisições HTTP (que levam segundos e
             # encheriam o pipe). `espera` (>= transitório de abertura) é descartado.
             with Microfone(cfg) as mic:
+                if mic.sem_fone:
+                    print(f"  🎙  microfone: {'interno (sem fone)' if mic.alvo else 'padrão'}")
                 mic.descartar(espera)
                 det.reiniciar()
                 proximo_medidor = 0.0
+                proxima_checagem = mic.tempo + 3.0
+                trocou = False
                 while True:
                     t = mic.tempo
+                    # Fone conectado/desconectado: reabre no microfone certo.
+                    if mic.sem_fone and t >= proxima_checagem:
+                        proxima_checagem = t + 3.0
+                        if mic.escolher_alvo() != mic.alvo:
+                            trocou = True
+                            break
                     pico, _ = medir(mic.ler_bloco())
                     if verboso and t >= proximo_medidor:
                         barra = "#" * int(min(pico, 1.0) * 40)
@@ -1122,6 +1554,8 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
                         proximo_medidor = t + 0.2
                     if det.processar(pico, t):
                         break
+                if trocou:
+                    continue  # reabre o Microfone com o novo alvo
                 if verboso:
                     print()
                 print("👏👏 Ativado!")
@@ -1232,6 +1666,7 @@ def _sigterm(signum, frame):
 
 
 def main() -> None:
+    global _ROUTINELY, _NUVEM
     signal.signal(signal.SIGTERM, _sigterm)
     ap = argparse.ArgumentParser(description="Ativador por duas palmas para o OpenJarvis local.")
     ap.add_argument("--config", type=Path, default=CONFIG_PADRAO)
@@ -1240,6 +1675,12 @@ def main() -> None:
     ap.add_argument("--testar-servidor", action="store_true", help="só verifica a API, sem microfone")
     ap.add_argument("--testar-voz", metavar="TEXTO",
                     help="só fala TEXTO com a voz configurada (sem microfone nem servidor)")
+    ap.add_argument("--testar-nuvem", action="store_true",
+                    help="manda um pedido curto ao Gemini de [llm_nuvem] (gasta 1 pedido da cota)")
+    ap.add_argument("--testar-fish", action="store_true",
+                    help="confere a FISH_API_KEY e mostra o crédito da API (não gasta crédito)")
+    ap.add_argument("--testar-routinely", action="store_true",
+                    help="busca a rotina de hoje no Routinely e mostra o resumo (sem microfone)")
     ap.add_argument("--testar-stt", type=Path, metavar="WAV",
                     help="transcreve um WAV com o [stt] configurado (sem microfone)")
     ap.add_argument("--voz", metavar="NOME",
@@ -1259,12 +1700,56 @@ def main() -> None:
         sys.exit(0 if testar_servidor(cfg) else 1)
     if args.testar_voz is not None:
         try:
-            Voz(cfg, verboso=True, tom=args.tom, velocidade=args.velocidade,
-                voz=args.voz).falar(args.testar_voz)
+            com_fish(cfg, Voz(cfg, verboso=True, tom=args.tom, velocidade=args.velocidade,
+                              voz=args.voz), True).falar(args.testar_voz)
         except KeyboardInterrupt:
             print("\nEncerrado.")
         except Exception as e:
             sys.exit(f"Voz falhou: {e}")
+        return
+    if args.testar_nuvem:
+        nuvem = llm_nuvem.cliente({**cfg, "llm_nuvem": {**cfg.get("llm_nuvem", {}), "ativo": True}},
+                                  PASTA)
+        if nuvem is None:
+            sys.exit("Falta GEMINI_API_KEY no .env.")
+        t0 = time.monotonic()
+        try:
+            msg = nuvem.pedir({"messages": [{"role": "user", "content": "Responda só: ok."}],
+                               "max_tokens": 10})
+        except llm_nuvem.SemNuvem:
+            sys.exit("Gemini não respondeu (motivo acima).")
+        print(f"  Gemini {nuvem.modelo}: {time.monotonic() - t0:.2f}s -> {msg.get('content')!r}")
+        return
+    if args.testar_fish:
+        k = voz_fish.chave(PASTA)
+        if not k:
+            sys.exit("Falta FISH_API_KEY no .env.")
+        try:
+            print(f"  Fish Audio: crédito da API {voz_fish.FishTTS({}, k).credito()}")
+        except urllib.error.HTTPError as e:
+            sys.exit(f"Fish Audio: HTTP {e.code}")
+        except OSError as e:
+            sys.exit(f"Fish Audio: sem resposta ({e.__class__.__name__})")
+        return
+    if args.testar_routinely:
+        rt = routinely.cliente({**cfg, "routinely": {**cfg.get("routinely", {}), "ativo": True}},
+                               PASTA)
+        if rt is None:
+            sys.exit("Routinely não configurado (ROUTINELY_API e ROUTINELY_TOKEN no .env).")
+        agora = agora_no_fuso(cfg["servidor"].get("fuso") or "America/Manaus")
+        t0 = time.monotonic()
+        try:
+            dados = rt.buscar(agora.date())
+        except routinely.ErroRoutinely as e:
+            sys.exit(f"Routinely: {e}")
+        print(f"  {time.monotonic() - t0:.1f}s: {len(dados.get('blocks', []))} blocos, "
+              f"{len(dados.get('commitments', []))} compromissos, "
+              f"{len(dados.get('tasksDue', []))} tarefas com prazo")
+        try:
+            aulas_t = agenda.carregar_agenda(PASTA / cfg.get("agenda", {}).get("arquivo", "agenda.toml"))
+        except (ValueError, OSError):
+            aulas_t = None
+        print("  " + routinely.resumo(dados, aulas_t, agora.date()))
         return
     if args.testar_stt is not None:
         carregar_stt(cfg, verboso=True)
@@ -1297,7 +1782,15 @@ def main() -> None:
                 print(f"  Data na mensagem do usuário: {data}")
             if args.verboso and (aviso := verificar_perfil()):
                 print(f"  ⚠ {aviso}. Depois de editar, reinicie o servidor do OpenJarvis.")
+            _NUVEM = llm_nuvem.cliente(cfg, PASTA)
+            if _NUVEM is not None:
+                print(f"  LLM: Gemini {_NUVEM.modelo} (reserva: {cfg['servidor']['modelo']} local)")
             carregar_stt(cfg, args.verboso)
+            _ROUTINELY = routinely.cliente(cfg, PASTA)
+            if _ROUTINELY is not None:  # mantém o dia de hoje em cache (o Render dorme)
+                fuso_rt = cfg["servidor"].get("fuso") or "America/Manaus"
+                _ROUTINELY.iniciar(lambda: agora_no_fuso(fuso_rt).date())
+                print("  Routinely: ligado (atualiza em segundo plano)")
             tela = None if args.sem_tela else iniciar_tela(cfg)
             try:
                 modo_escuta(cfg, args.verboso,

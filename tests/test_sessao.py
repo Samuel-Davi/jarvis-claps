@@ -71,6 +71,22 @@ class TestComandos(unittest.TestCase):
             carregar_comandos({"comandos": {"x": {"frases": ["jarvis por favor"], "cmd": ["true"]}}})
 
 
+class TestEncurtarResposta(unittest.TestCase):
+    def test_corta_nas_primeiras_frases(self):
+        from sessao import encurtar_resposta
+        t = "Primeira frase. Segunda frase! Terceira frase? Quarta."
+        self.assertEqual(encurtar_resposta(t, 2), "Primeira frase. Segunda frase!")
+        self.assertEqual(encurtar_resposta(t, 0), t)
+
+    def test_tira_frase_truncada_e_colchetes(self):
+        from sessao import encurtar_resposta
+        self.assertEqual(encurtar_resposta("Uma frase completa. E outra que foi cort", 2),
+                         "Uma frase completa.")
+        self.assertEqual(encurtar_resposta("[23/11/2026, 22:25] senhor, sim.", 2), "Senhor, sim.")
+        self.assertEqual(encurtar_resposta("Sem pontuação nenhuma", 2), "Sem pontuação nenhuma")
+        self.assertEqual(encurtar_resposta("Versão 3.5 do modelo. Ok.", 1), "Versão 3.5 do modelo.")
+
+
 class TestEncerramento(unittest.TestCase):
     def enc(self, texto):
         return eh_encerramento(CFG, texto)
@@ -85,11 +101,32 @@ class TestEncerramento(unittest.TestCase):
                   "Eu disse que pode encerrar", "Pode fechar, Jarvis, até logo"):
             self.assertTrue(self.enc(t), t)
 
+    def test_frases_novas(self):
+        for t in ("Só isso, Jarvis.", "É só isso", "era só isso, obrigado", "Só isso, valeu!",
+                  "Por hoje é só.", "Beleza, por enquanto é só", "Falou, Jarvis",
+                  "Brigado, Jarvis", "Pode desligar", "até amanhã, Jarvis"):
+            self.assertTrue(self.enc(t), t)
+
+    def test_nao_encerra_frases_novas(self):
+        for t in ("Só isso?", "é só isso que você sabe fazer", "não é só isso",
+                  "só isso não, abre o terminal também"):
+            self.assertFalse(self.enc(t), t)
+
     def test_nao_encerra(self):
         for t in ("não encerra", "Nunca pode parar", "como encerrar a sessão",
                   "Posso dizer tchau?", "tchau é uma palavra italiana", "valeu",
                   "obrigado", "para", "Jarvis"):
             self.assertFalse(self.enc(t), t)
+
+
+class TestFiltroMuletas(unittest.TestCase):
+    def test_so_muleta_e_recusada(self):
+        from sessao import FiltroTranscricao
+        f = FiltroTranscricao(CFG)
+        for t in ("Ahm...", "Hum.", "Ahn, hum", "Então..."):
+            self.assertIsNotNone(f.avaliar({"text": t}), t)
+        for t in ("Jarvis?", "Ahm, abre o terminal", "tipo assim, quanto é 2 mais 2"):
+            self.assertIsNone(f.avaliar({"text": t}), t)
 
 
 if __name__ == "__main__":

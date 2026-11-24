@@ -44,7 +44,11 @@ _IGNORADAS = frozenset({"o", "a", "os", "as", "um", "uma", "do", "da", "dos", "d
                         "no", "na", "meu", "minha", "meus", "minhas"})
 # Únicas palavras aceitas antes/depois da frase de um comando (lista fechada).
 _EXTRAS = (("por", "favor"), ("pra", "mim"), ("jarvis",), ("pode",), ("agora",),
-           ("tambem",), ("senhor",), ("ei",), ("ok",))
+           ("tambem",), ("senhor",), ("ei",), ("ok",),
+           # muletas de começo de frase ("Tá, abre o Disney Plus", "Beleza, abre o terminal")
+           ("ta",), ("beleza",), ("entao",), ("bom",), ("certo",))
+# Só depois de uma frase de encerramento: "por hoje é só, Jarvis, obrigado".
+_AGRADECIMENTOS = (("obrigado",), ("obrigada",), ("brigado",), ("valeu",))
 _NEGACOES = frozenset({"nao", "nunca", "nem"})
 # Antes de uma frase de encerramento, indicam pergunta ("como encerrar?"), não pedido.
 _PERGUNTAS = frozenset({"como", "quando", "porque", "qual", "onde", "sera"})
@@ -55,11 +59,11 @@ def tokens(texto: str) -> tuple[str, ...]:
     return tuple(_VERBOS.get(p, p) for p in normalizar(texto).split() if p not in _IGNORADAS)
 
 
-def _so_extras(toks: tuple[str, ...]) -> bool:
-    """True se `toks` é só uma sequência de itens de _EXTRAS (ou vazio)."""
+def _so_extras(toks: tuple[str, ...], extras: tuple = _EXTRAS) -> bool:
+    """True se `toks` é só uma sequência de itens de `extras` (ou vazio)."""
     i = 0
     while i < len(toks):
-        for extra in _EXTRAS:
+        for extra in extras:
             if toks[i:i + len(extra)] == extra:
                 i += len(extra)
                 break
@@ -90,12 +94,22 @@ ALUCINACOES_PADRAO = (
 )
 
 
+# Hesitações que o Whisper transcreve sozinhas ("Ahm...", "Hum."): não são pedido.
+_MULETAS = frozenset({"ah", "ahh", "ahm", "ahn", "eh", "ehh", "e", "hm", "hmm", "hum", "humm",
+                      "uh", "uhm", "um", "tipo", "entao"})
+
+
+def _fora_do_latino(texto: str) -> bool:
+    return any(c.isalpha() and not unicodedata.name(c, "").startswith("LATIN") for c in texto)
+
+
 class FiltroTranscricao:
     def __init__(self, cfg: dict):
         f = cfg.get("filtro", {})
         self.min_caracteres = int(f.get("min_caracteres", 3))
         self.max_repeticoes = int(f.get("max_repeticoes", 4))
         self.min_conf_idioma = float(f.get("min_confianca_idioma", 0.5))
+        self.min_logprob = float(f.get("min_logprob", -0.8))
         self.alucinacoes = [normalizar(a) for a in f.get("alucinacoes", ALUCINACOES_PADRAO)]
         self.idioma_forcado = bool(cfg.get("stt", {}).get("idioma", cfg["servidor"].get("idioma", "")))
 
@@ -107,6 +121,8 @@ class FiltroTranscricao:
             return "vazio ou só pontuação/símbolos"
         if len(norm.replace(" ", "")) < self.min_caracteres:
             return f"curto demais ({texto!r})"
+        if set(norm.split()) <= _MULETAS:
+            return f"só muleta ({texto!r})"
         for a in self.alucinacoes:
             if norm == a or (len(a) >= 12 and a in norm):
                 return f"alucinação conhecida ({a!r})"
@@ -126,6 +142,15 @@ class FiltroTranscricao:
             if resultado.get("language") not in (None, "pt"):
                 return f"idioma detectado: {resultado.get('language')}"
         return None
+
+    def incerta(self, resultado: dict) -> bool:
+        """Texto transcrito com confiança baixa (só o STT local mede): é fala, mas o
+        Whisper chutou ("Xem xong"). Melhor pedir para repetir do que mandar ao LLM."""
+        lp = resultado.get("logprob")
+        if lp is not None and lp < self.min_logprob:
+            return True
+        # Com o idioma fixo, letra fora do alfabeto latino ("Tá bom, 모르겠어") é chute.
+        return self.idioma_forcado and _fora_do_latino(resultado.get("text") or "")
 
 
 # ---------------------------------------------------------------------------
@@ -180,6 +205,29 @@ def achar_comando(comandos: dict[tuple[str, ...], Comando], texto: str) -> Coman
             if not _NEGACOES & set(antes) and _so_extras(antes) and _so_extras(depois):
                 return comandos[frase]
     return None
+
+
+_ABRIR_VARIOS = re.compile(r"^(?:(?:jarvis|ei|ok|ta|beleza|entao|pode|por favor)\s+)*"
+                           r"(abre|abra|abrir)\s+(.+)$")
+
+
+def expandir_abrir(comandos: dict[tuple[str, ...], Comando], texto: str) -> list[str]:
+    """'Abre o Chrome e o terminal' -> ['abre o chrome', 'abre o terminal'], se CADA
+    item for um comando conhecido; senão [texto]. (O verbo vale para todos os itens.)"""
+    # Como normalizar(), mas mantendo as vírgulas (separam os itens).
+    s = unicodedata.normalize("NFKD", texto.lower())
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    s = re.sub(r"\s+", " ", re.sub(r"[^\w\s,]", " ", s)).strip()
+    m = _ABRIR_VARIOS.match(re.sub(r"^(?:\w+\s*,\s*)+(?=abr)", "", s))
+    if not m:
+        return [texto]
+    itens = [i.strip() for i in re.split(r"\s+e\s+|\s*,\s*", m.group(2)) if i.strip()]
+    if len(itens) < 2:
+        return [texto]
+    partes = [f"{m.group(1)} {i}" for i in itens]
+    if all(achar_comando(comandos, p) is not None for p in partes):
+        return partes
+    return [texto]
 
 
 def executar_comando(cmd: Comando) -> None:
@@ -242,8 +290,55 @@ FRASES_ENCERRAR_PADRAO = ("encerrar", "encerrar sessão", "pode encerrar", "pode
                           "até logo", "até mais", "valeu jarvis", "obrigado jarvis")
 
 
+_PARAR = frozenset({"para", "pare", "chega", "silencio", "espera", "pera", "perai",
+                    "cala boca", "cala a boca", "para por favor", "espera ai"})
+
+
+def eh_parar(texto: str) -> bool:
+    """'Para!', 'Jarvis, chega', 'Espera aí': só calar e voltar a ouvir (sem resposta).
+    "Pode parar" encerra a sessão (eh_encerramento é conferido antes)."""
+    palavras = [p for p in normalizar(texto).split() if p not in ("jarvis", "ok", "ei", "ta")]
+    return " ".join(palavras) in _PARAR
+
+
+# "Pode repetir?": repete a última fala do Jarvis igual, sem o LLM (que reescreveria).
+_REPETIR = frozenset({"repete", "repetir", "repita", "repete isso", "repete ai", "repita isso",
+                      "fala de novo", "diz de novo", "fala outra vez", "diz outra vez",
+                      "de novo", "o que voce disse", "o que voce falou", "nao ouvi"})
+
+
+def eh_repetir(texto: str) -> bool:
+    """'Pode repetir, por favor?', 'Jarvis, repete aí': a frase inteira é o pedido."""
+    t = " " + normalizar(texto) + " "
+    for extra in (" jarvis ", " ok ", " ei ", " ta ", " pode ", " por favor ", " senhor ",
+                  " pra mim ", " voce ", " poderia ", " consegue ", " me "):
+        t = t.replace(extra, " ")
+    t = re.sub(r"\s+", " ", t).strip()
+    return t in _REPETIR or normalizar(texto) in _REPETIR
+
+
+_FIM_DE_FRASE = re.compile(r"(?<=[.!?…])\s+")
+
+
+def encurtar_resposta(texto: str, max_frases: int = 2) -> str:
+    """As primeiras `max_frases` frases do LLM (0 = sem corte). Uma frase final cortada
+    pelo max_tokens (sem pontuação) sai se sobrar pelo menos uma frase completa."""
+    texto = re.sub(r"\s+", " ", texto).strip()
+    # O modelo às vezes repete o "[Agora é ...]" da mensagem do usuário no começo.
+    texto = re.sub(r"^(?:\[[^\]]{0,120}\]\s*)+", "", texto)
+    if texto[:1].islower():
+        texto = texto[0].upper() + texto[1:]
+    if max_frases <= 0 or not texto:
+        return texto
+    frases = _FIM_DE_FRASE.split(texto)
+    if len(frases) > 1 and not re.search(r"[.!?…]$", frases[-1]):
+        frases = frases[:-1]  # truncada no meio
+    return " ".join(frases[:max_frases])
+
+
 def eh_encerramento(cfg: dict, texto: str) -> bool:
-    """Uma frase de [sessao] frases_encerrar no FIM do texto (depois dela, só _EXTRAS).
+    """Uma frase de [sessao] frases_encerrar no FIM do texto (depois dela, só _EXTRAS
+    e agradecimentos: "por hoje é só, Jarvis, obrigado").
 
     Antes dela pode vir qualquer coisa ("beleza, tchau"), exceto negação ("não
     encerra") ou palavra de pergunta ("como encerrar"); texto terminado em "?" não
@@ -256,7 +351,8 @@ def eh_encerramento(cfg: dict, texto: str) -> bool:
         frase = tokens(f)
         for i in _posicoes(toks, frase) if frase else []:
             antes = set(toks[:i])
-            if _so_extras(toks[i + len(frase):]) and not antes & (_NEGACOES | _PERGUNTAS):
+            depois = toks[i + len(frase):]
+            if _so_extras(depois, _EXTRAS + _AGRADECIMENTOS) and not antes & (_NEGACOES | _PERGUNTAS):
                 return True
     return False
 

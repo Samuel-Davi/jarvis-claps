@@ -1,6 +1,6 @@
 [Unit]
 Description=OpenJarvis API (127.0.0.1:8000) para o jarvis-claps
-Documentation=file://%h/Desktop/myarchives/studies/github/jarvis-claps/README.md
+Documentation=file://%h/Desktop/myarchives/studies/github/jarvis/jarvis-claps/README.md
 
 [Service]
 # "jarvis start" sobe o "jarvis serve" em segundo plano e grava o PID em server.pid.

@@ -1,0 +1,304 @@
+"""Ações rápidas do modo sessão, sem o LLM (testáveis sem microfone).
+
+- conta(): "quanto é 15% de 230" -> "O resultado é 34,5, senhor." A fala vira uma
+  expressão só com números e operadores, avaliada por uma árvore AST restrita
+  (nunca eval). Fora desse formato devolve None e a frase segue para o LLM.
+- consulta_pesquisa() / comando_pesquisa(): "pesquisa receita de bolo" abre o navegador
+  na busca. A fala entra no comando só codificada (quote_plus) dentro do parâmetro
+  da URL fixa de [pesquisa] url; programa e argumentos vêm do config.
+"""
+
+from __future__ import annotations
+
+import ast
+import math
+import operator
+import re
+import unicodedata
+from urllib.parse import quote_plus
+
+from sessao import Comando
+
+
+def _sem_acentos(texto: str) -> str:
+    s = unicodedata.normalize("NFKD", texto.lower())
+    return "".join(c for c in s if not unicodedata.combining(c))
+
+
+# ---------------------------------------------------------------------------
+# Cálculo
+# ---------------------------------------------------------------------------
+
+# Começos aceitos (sem acentos), depois de "jarvis", "ei", "ok", "por favor".
+_GATILHOS_CONTA = re.compile(
+    r"^(?:(?:jarvis|ei|ok|por favor)[\s,]+)*"
+    r"(?:quanto (?:que )?(?:e|da|seria)|calcul(?:a|e|ar)(?: pra mim)?(?: quanto e)?"
+    r"|qual (?:e )?o resultado de|faz a conta(?: de)?)\s+(.+)$")
+
+_UNIDADES = {"zero": 0, "um": 1, "uma": 1, "dois": 2, "duas": 2, "tres": 3, "quatro": 4,
+             "cinco": 5, "seis": 6, "sete": 7, "oito": 8, "nove": 9, "dez": 10, "onze": 11,
+             "doze": 12, "treze": 13, "quatorze": 14, "catorze": 14, "quinze": 15,
+             "dezesseis": 16, "dezessete": 17, "dezoito": 18, "dezenove": 19, "vinte": 20,
+             "trinta": 30, "quarenta": 40, "cinquenta": 50, "sessenta": 60, "setenta": 70,
+             "oitenta": 80, "noventa": 90, "cem": 100, "cento": 100, "duzentos": 200,
+             "trezentos": 300, "quatrocentos": 400, "quinhentos": 500, "seiscentos": 600,
+             "setecentos": 700, "oitocentos": 800, "novecentos": 900}
+
+# Trocas feitas em ordem, com o texto entre espaços (as mais longas primeiro).
+_OPERADORES = (
+    (" raiz quadrada de ", " raiz "), (" raiz de ", " raiz "),
+    (" multiplicado por ", " * "), (" vezes ", " * "), (" x ", " * "), ("×", " * "),
+    (" dividido por ", " / "), (" divido por ", " / "), (" dividido ", " / "), ("÷", " / "),
+    (" elevado ao quadrado ", " ^ 2 "), (" ao quadrado ", " ^ 2 "),
+    (" elevado ao cubo ", " ^ 3 "), (" ao cubo ", " ^ 3 "),
+    (" elevado ao ", " ^ "), (" elevado a ", " ^ "), (" elevado na ", " ^ "),
+    (" por cento de ", " % de "), (" por cento ", " % "),
+    (" mais ", " + "), (" menos ", " - "),
+)
+
+_BINARIOS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+             ast.Div: operator.truediv, ast.Pow: operator.pow}
+_LIMITE = 1e15
+
+
+class _ForaDoFormato(Exception):
+    pass
+
+
+def _numeros_por_extenso(palavras: list[str]) -> list[str]:
+    """['vinte', 'e', 'cinco', '+', 'mil'] -> ['25', '+', '1000']."""
+    saida: list[str] = []
+    total = parcial = None
+    i = 0
+    while i < len(palavras):
+        p = palavras[i]
+        if p in _UNIDADES or p == "mil":
+            if p == "mil":
+                total = (total or 0) + (parcial if parcial is not None else 1) * 1000
+                parcial = None
+            else:
+                parcial = (parcial or 0) + _UNIDADES[p]
+            i += 1
+            # "e" só junta partes de um mesmo número ("vinte e cinco", "mil e duzentos").
+            if i + 1 < len(palavras) and palavras[i] == "e" and palavras[i + 1] in _UNIDADES:
+                i += 1
+            continue
+        if total is not None or parcial is not None:
+            saida.append(str((total or 0) + (parcial or 0)))
+            total = parcial = None
+        saida.append(p)
+        i += 1
+    if total is not None or parcial is not None:
+        saida.append(str((total or 0) + (parcial or 0)))
+    return saida
+
+
+def _expressao(trecho: str) -> str:
+    """'15% de 230' -> '(15/100)*230'. Levanta _ForaDoFormato se sobrar palavra."""
+    s = f" {trecho.strip().rstrip('?.!').strip()} "
+    s = re.sub(r"(\d{1,3}(?:\.\d{3})+)(?!\d)", lambda m: m.group(1).replace(".", ""), s)  # 1.000
+    s = re.sub(r"(\d),(\d)", r"\1.\2", s)  # 2,5 -> 2.5
+    s = s.replace("%", " % ")
+    for de, para in _OPERADORES:
+        s = s.replace(de, para)
+    palavras = [p for p in re.split(r"\s+|(?=[()+\-*/^])|(?<=[()+\-*/^])", s) if p and p.strip()]
+    palavras = [p for p in _numeros_por_extenso(palavras) if p not in ("o", "a", "e")]
+    partes: list[str] = []
+    i = 0
+    while i < len(palavras):
+        p = palavras[i]
+        if p == "%":
+            if i + 1 < len(palavras) and palavras[i + 1] == "de":
+                partes.append("/100*")
+                i += 2
+            else:
+                partes.append("/100")
+                i += 1
+            continue
+        if p == "raiz":
+            partes.append("raiz")
+        elif re.fullmatch(r"\d+(?:\.\d+)?", p) or p in ("+", "-", "*", "/", "^", "(", ")"):
+            partes.append(p)
+        else:
+            raise _ForaDoFormato(p)
+        i += 1
+    if not any(re.fullmatch(r"\d+(?:\.\d+)?", p) for p in partes):
+        raise _ForaDoFormato("sem número")
+    # "raiz 16" -> "raiz(16)": a raiz vale só para o número logo depois.
+    expr = " ".join(partes)
+    expr = re.sub(r"raiz\s+(-\s*)?(\d+(?:\.\d+)?)", r"raiz(\1\2)", expr)
+    return expr.replace("/100*", "/ 100 *").replace("/100", "/ 100").replace("^", "**")
+
+
+def _avaliar(no: ast.AST) -> float:
+    if isinstance(no, ast.Expression):
+        return _avaliar(no.body)
+    if isinstance(no, ast.Constant) and type(no.value) in (int, float):
+        return no.value
+    if isinstance(no, ast.UnaryOp) and isinstance(no.op, (ast.USub, ast.UAdd)):
+        v = _avaliar(no.operand)
+        return -v if isinstance(no.op, ast.USub) else v
+    if isinstance(no, ast.BinOp) and type(no.op) in _BINARIOS:
+        a, b = _avaliar(no.left), _avaliar(no.right)
+        if isinstance(no.op, ast.Pow) and (abs(b) > 100 or abs(a) > 1e6):
+            raise OverflowError
+        r = _BINARIOS[type(no.op)](a, b)
+        if isinstance(r, complex) or abs(r) > _LIMITE:
+            raise OverflowError
+        return r
+    if (isinstance(no, ast.Call) and isinstance(no.func, ast.Name) and no.func.id == "raiz"
+            and len(no.args) == 1 and not no.keywords):
+        v = _avaliar(no.args[0])
+        if v < 0:
+            raise ValueError
+        return math.sqrt(v)
+    raise _ForaDoFormato(type(no).__name__)
+
+
+def falar_numero(x: float) -> str:
+    """34.5 -> '34,5'; -3 -> 'menos 3'; 1/3 -> 'aproximadamente 0,33'. Vírgula decimal."""
+    r = round(x, 2)
+    texto = str(int(abs(r))) if r == int(r) else f"{abs(r):.2f}".rstrip("0").replace(".", ",")
+    if r < 0:
+        texto = f"menos {texto}"
+    return f"aproximadamente {texto}" if abs(x - r) > 1e-9 else texto
+
+
+def conta(texto: str) -> str | None:
+    """Resposta falada para um pedido de conta, ou None se não for uma conta."""
+    m = _GATILHOS_CONTA.match(_sem_acentos(texto).strip())
+    if not m:
+        return None
+    try:
+        expr = _expressao(m.group(1))
+        resultado = _avaliar(ast.parse(expr, mode="eval"))
+    except (_ForaDoFormato, SyntaxError):
+        return None  # "quanto é o dólar hoje" vai para o LLM
+    except ZeroDivisionError:
+        return "Não dá para dividir por zero, senhor."
+    except (OverflowError, ValueError):
+        return "Esse número fica grande demais ou não existe, senhor."
+    return f"O resultado é {falar_numero(resultado)}, senhor."
+
+
+# ---------------------------------------------------------------------------
+# Pesquisa
+# ---------------------------------------------------------------------------
+
+_VERBOS_PESQUISA = ("pesquisar", "pesquisa", "pesquise", "procurar", "procura", "procure",
+                    "buscar", "busca", "busque", "googlar", "googla", "googlea")
+# Muletas aceitas antes do pedido ("tá, então pesquisa...", "jarvis, você pode buscar...").
+_MULETAS = (r"(?:(?:jarvis|ei|ok|ta|tah|entao|beleza|bom|agora|e|tipo|por favor|pode"
+            r"|voce pode|tu pode|consegue|da pra|da para)[\s,]+)*")
+_FONTE = r"(?:no google|na internet|na web)"
+_PESQUISA = re.compile(
+    "^" + _MULETAS +
+    r"(?:(?:" + "|".join(_VERBOS_PESQUISA) + r")\b"
+    r"|(?:da|de|faz|faca|fazer) uma (?:pesquisa|pesquisada|busca|procurada)\b)[\s,]*"
+    r"(?:(?:pra mim|para mim|ai|rapidinho)\b[\s,]*)*"
+    r"(?:" + _FONTE + r"\b[\s,]*)?"
+    r"(?:(?:sobre|por|pelo|pela|de|do|da)\s+)?(.*)$")
+# "verifica quanto está o dólar no google": verbos de olhar só valem com a fonte dita.
+_VERIFICA = re.compile(
+    "^" + _MULETAS +
+    r"(?:verifica|verifique|ve|veja|olha|olhe|confere|confira|consulta|consulte)\b"
+    r"(?:[\s,]+(?:pra mim|para mim|ai)\b)*[\s,]*(.*?)[\s,]+" + _FONTE + r"\b(.*)$")
+_SUFIXOS = re.compile(r"(?:[\s,]+(?:no google|na internet|na web|pra mim|por favor|jarvis))+$")
+MAX_CONSULTA = 200
+
+
+def consulta_pesquisa(texto: str) -> str | None:
+    """'Jarvis, pesquisa no Google receita de pão.' -> 'receita de pão'; senão None.
+
+    O casamento é feito sem acentos, mas a consulta sai do texto original (mesmo
+    tamanho: a remoção de acentos de NFKD+combining preserva 1 caractere por letra).
+    """
+    original = texto.strip()
+    base = _sem_acentos(original)
+    if len(base) != len(original.lower()):
+        base = original = original.lower()  # caracteres raros: casa sem tirar acentos
+    m = _PESQUISA.match(base)
+    if m:
+        trechos = [(m.start(1), m.end(1))]
+    else:
+        m = _VERIFICA.match(base)
+        if not m:
+            return None
+        trechos = [(m.start(1), m.end(1)), (m.start(2), m.end(2))]
+    partes = []
+    for ini, fim in trechos:
+        resto = base[ini:fim]
+        s = _SUFIXOS.search(resto)
+        partes.append(original[ini:ini + (s.start() if s else len(resto))])
+    consulta = " ".join(p.strip(" \t,.!?;:\"'") for p in partes).strip(" \t,.!?;:\"'")
+    if not consulta:
+        return None
+    return consulta[:MAX_CONSULTA]
+
+
+# ---------------------------------------------------------------------------
+# Pedidos compostos: "pesquisa X e abre o meu github"
+# ---------------------------------------------------------------------------
+
+# Começos de pedido que justificam dividir a fala. Só divide antes de um destes: assim
+# "pesquisa arroz e feijão" e "abre o chrome e o terminal" continuam uma parte só.
+_ACAO = (r"(?:abre|abra|abrir|pesquisa|pesquise|pesquisar|procura|procure|procurar|busca|"
+         r"busque|buscar|calcula|calcule|calcular|quanto e|quanto da|que horas|qual a hora|"
+         r"me diz a hora|me diga a hora|quais sao as aulas|quais as aulas|qual a minha proxima|"
+         r"qual minha proxima|o que eu tenho)\b")
+_PREFIXO_PARTE = r"(?:(?:jarvis|tambem|pode|por favor|ai)[\s,]+)*"
+_DIVISOR = re.compile(r"(?:\s*[,;]\s*(?:e\s+)?|\s+e\s+)(?:(?:depois|tambem|ai|entao)[\s,]+)?"
+                      r"(?=" + _PREFIXO_PARTE + _ACAO + ")")
+MAX_PARTES = 4
+_SO_MULETA = frozenset({"jarvis", "ta", "tah", "beleza", "ok", "ei", "entao", "bom", "certo",
+                        "pode", "por", "favor", "e", "ai", "agora"})
+
+
+def dividir_pedidos(texto: str) -> list[str]:
+    """'Pesquisa o campeão do brasileirão e abre o meu GitHub, por favor' ->
+    ['Pesquisa o campeão do brasileirão', 'abre o meu GitHub, por favor'].
+
+    Divide em " e ", vírgula ou ";" só quando o trecho seguinte começa um pedido
+    (_ACAO). Sem divisão, devolve [texto]. No máximo MAX_PARTES partes (o resto fica
+    na última).
+    """
+    original = texto.strip()
+    base = _sem_acentos(original)
+    if len(base) != len(original.lower()):
+        base = original = original.lower()  # caracteres raros: divide sem tirar acentos
+    partes, ini = [], 0
+    for m in _DIVISOR.finditer(base):
+        if len(partes) == MAX_PARTES - 1:
+            break
+        partes.append(original[ini:m.start()])
+        ini = m.end()
+    partes.append(original[ini:])
+    # "Jarvis, pesquisa..." / "Tá, abre...": um começo só de vocativo ou muleta não é
+    # pedido; vai junto com o seguinte.
+    juntas: list[str] = []
+    pendente = ""
+    for p in partes:
+        p = p.strip(" \t,;.")
+        if not p:
+            continue
+        if set(_sem_acentos(p).replace(",", " ").split()) <= _SO_MULETA:
+            pendente = f"{pendente} {p}".strip()
+            continue
+        juntas.append(f"{pendente}, {p}" if pendente else p)
+        pendente = ""
+    if pendente and juntas:
+        juntas[-1] = f"{juntas[-1]}, {pendente}"
+    return juntas or [original]
+
+
+def comando_pesquisa(cfg: dict, consulta: str) -> Comando:
+    """Comando com o argv de [pesquisa] cmd + a URL com a consulta codificada."""
+    p = cfg.get("pesquisa", {})
+    argv, url = p.get("cmd", ["xdg-open"]), str(p.get("url", ""))
+    if not isinstance(argv, list) or not argv or not all(isinstance(a, str) and a for a in argv):
+        raise ValueError("[pesquisa] cmd precisa ser uma lista de textos não vazios")
+    if not url.startswith("https://") or url.count("{consulta}") != 1:
+        raise ValueError('[pesquisa] url precisa começar com https:// e ter um "{consulta}"')
+    resposta = str(p.get("resposta", "Pesquisando {consulta}, senhor."))
+    return Comando("pesquisa", (*argv, url.replace("{consulta}", quote_plus(consulta))),
+                   resposta.replace("{consulta}", consulta))

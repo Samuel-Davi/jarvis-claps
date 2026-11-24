@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -27,9 +28,29 @@ _CSP = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inlin
         "connect-src 'self'; img-src 'self' data:")
 
 
+def canto_superior_direito(saida_xrandr: str, largura: int, margem: int = 16) -> tuple[int, int] | None:
+    """Posição (x, y) do canto superior direito do monitor principal, a partir do `xrandr --query`."""
+    monitores = re.findall(r" connected( primary)? (\d+)x(\d+)\+(\d+)\+(\d+)", saida_xrandr)
+    if not monitores:
+        return None
+    m = next((m for m in monitores if m[0]), monitores[0])
+    w, _, x, y = (int(v) for v in m[1:])
+    return x + w - largura - margem, y + margem
+
+
+def _posicao_pop_up(largura: int) -> tuple[int, int] | None:
+    try:
+        saida = subprocess.run(["xrandr", "--query"], capture_output=True, text=True,
+                               timeout=2).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return canto_superior_direito(saida, largura)
+
+
 class Tela:
     def __init__(self, porta: int, pasta: Path, *, legenda: bool = True,
-                 legenda_s: float = 6.0, tela_cheia: bool = True):
+                 legenda_s: float = 6.0, tela_cheia: bool = True,
+                 tamanho: tuple[int, int] = (360, 360)):
         if not 1024 <= porta <= 65535:
             raise ValueError(f"porta da tela inválida: {porta}")
         self.porta = porta
@@ -39,6 +60,10 @@ class Tela:
         self._legenda_ligada = legenda
         self._legenda_s = float(legenda_s)
         self._tela_cheia = tela_cheia
+        largura, altura = (int(v) for v in tamanho)
+        if not (200 <= largura <= 4000 and 200 <= altura <= 4000):
+            raise ValueError(f"tamanho da tela inválido: {largura}x{altura}")
+        self._tamanho = (largura, altura)
         self._cond = threading.Condition()
         self._versao = 0
         self._estado = "esperando"
@@ -167,7 +192,9 @@ class Tela:
     def abrir_janela(self) -> str | None:
         """Chrome em modo app (sem barra), com perfil próprio para poder fechar depois.
 
-        Com tela_cheia, usa --start-fullscreen (o mesmo que apertar F11 ao abrir; sai com F11).
+        Com tela_cheia, usa --start-fullscreen (o mesmo que apertar F11 ao abrir; sai com F11);
+        sem ela, uma janela pequena de `tamanho` (pop-up) no canto superior direito do
+        monitor principal.
         Não usa --kiosk, que não deixa sair da tela cheia.
         """
         if self._janela is not None and self._janela.poll() is None:
@@ -175,7 +202,14 @@ class Tela:
         for nome in CANDIDATOS_CHROME:
             exe = shutil.which(nome)
             if exe:
-                tamanho = ["--start-fullscreen"] if self._tela_cheia else ["--window-size=900,900"]
+                if self._tela_cheia:
+                    tamanho = ["--start-fullscreen"]
+                else:
+                    tamanho = ["--window-size={},{}".format(*self._tamanho)]
+                    pos = _posicao_pop_up(self._tamanho[0])
+                    if pos:
+                        # No Wayland nativo o Chrome ignora --window-position; via XWayland, não.
+                        tamanho += ["--ozone-platform=x11", "--window-position={},{}".format(*pos)]
                 self._janela = subprocess.Popen(
                     [exe, f"--app={self.url}", f"--user-data-dir={self._perfil}",
                      "--no-first-run", "--no-default-browser-check", *tamanho],

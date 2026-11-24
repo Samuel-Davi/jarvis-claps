@@ -4,7 +4,7 @@
 
 Assistente de voz 100% local. Duas palmas abrem uma conversa contínua: a fala é transcrita na própria máquina, respondida por um modelo local via OpenJarvis e falada de volta, enquanto uma tela mostra o estado em tempo real. Nenhum serviço externo é chamado no fluxo normal.
 
-> **Estado: em desenvolvimento ativo.** Funcionam: palmas, sessão contínua com o microfone sempre aberto, STT local, LLM local, voz Piper, tela, comandos locais por voz, encerramento por voz e agenda respondida sem o LLM. Em ajuste: erros de transcrição em nomes próprios (vocabulário) e a validação dessas mudanças com o microfone real.
+> **Estado: em desenvolvimento ativo.** Funcionam: palmas, sessão contínua com o microfone sempre aberto, STT local, LLM local, voz Piper, tela, comandos locais por voz, encerramento por voz, agenda, contas e pesquisa no navegador respondidas sem o LLM. Em ajuste: erros de transcrição em nomes próprios (vocabulário) e a validação dessas mudanças com o microfone real.
 
 📹 **Demonstração:** [VÍDEO — link a preencher]
 
@@ -55,7 +55,7 @@ Referência de hardware: notebook com GPU NVIDIA de 6 GB, 14 GB de RAM, Ubuntu, 
 
 ## Guardrails
 
-- **Comandos fixos, sem shell.** Cada comando é uma frase fixa mapeada para um `argv` fixo no `config.toml` (`sessao.py`). **Nada do que é falado ou gerado pelo modelo entra no comando.**
+- **Comandos fixos, sem shell.** Cada comando é uma frase fixa mapeada para um `argv` fixo no `config.toml` (`sessao.py`). **Nada do que é falado ou gerado pelo modelo entra no comando.** Única exceção: em `[pesquisa]` (`acoes.py`), a consulta falada entra só codificada (`quote_plus`) no parâmetro de uma URL `https://` fixa do config. Contas faladas são avaliadas por uma árvore AST restrita a números e operadores, nunca por `eval`.
 - **Servidor sem ferramentas.** O OpenJarvis roda com `agent = "simple"` e a requisição não envia `tools`. Com o `orchestrator`, o chat podia ler arquivos e executar Python sem confirmação.
 - **Microfone fechado enquanto o Jarvis fala**, para evitar eco e realimentação. Ele reabre descartando o transitório.
 - **A tela nunca recebe o texto do usuário.** Ela recebe só o estado, os níveis de áudio e a última frase do Jarvis (`tela.py`). O HTML não usa bibliotecas nem CDN.

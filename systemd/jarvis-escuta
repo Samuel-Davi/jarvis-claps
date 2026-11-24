@@ -1,8 +1,24 @@
 #!/bin/sh
 # Alterna a escuta do jarvis-claps (para um atalho de teclado do GNOME).
+# Ao pausar, também descarrega o LLM do Ollama ([servidor] modelo do config.toml): com
+# OLLAMA_KEEP_ALIVE=-1 ele ficaria na RAM e na GPU para sempre. Ao retomar, o
+# jarvis-claps carrega o LLM antes do Whisper, a ordem que mantém o LLM 100% na GPU.
+
+modelo_do_jarvis() {
+    pasta=$(systemctl --user show jarvis-claps.service -p WorkingDirectory --value 2>/dev/null)
+    [ -f "$pasta/config.toml" ] || return 1
+    python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["servidor"]["modelo"])' \
+        "$pasta/config.toml" 2>/dev/null
+}
+
 if systemctl --user is-active --quiet jarvis-claps.service; then
-    systemctl --user stop jarvis-claps.service &&
-        notify-send -i audio-input-microphone-muted "Jarvis" "Escuta pausada"
+    systemctl --user stop jarvis-claps.service || exit 1
+    aviso="Escuta pausada"
+    if modelo=$(modelo_do_jarvis) && [ -n "$modelo" ] && command -v ollama >/dev/null 2>&1 &&
+        ollama stop "$modelo" >/dev/null 2>&1; then
+        aviso="Escuta pausada; memória liberada"
+    fi
+    notify-send -i audio-input-microphone-muted "Jarvis" "$aviso"
 else
     systemctl --user start jarvis-claps.service &&
         notify-send -i audio-input-microphone "Jarvis" "Escuta retomada"
