@@ -167,6 +167,12 @@ confirmar = true
 ativo = true
 max_skills = 2
 
+[mcp_voz]
+# Servidor HTTP local (127.0.0.1) para avisos de voz vindos do mcp_voz.py (Claude Code).
+# Nunca fala por cima de uma sessão ativa: enfileira e fala ao encerrar. (8765 = tela.py)
+ativo = true
+porta = 8766
+
 [interrupcao]
 # Enquanto o Jarvis fala ou o LLM pensa: duas palmas param e voltam a ouvir (com bipe);
 # com o fone conectado, falar por voz_min_s também para e já grava o novo pedido. "Para",

@@ -64,6 +64,7 @@ import voz_fish  # noqa: E402
 import llm_nuvem  # noqa: E402
 import memoria_fatos  # noqa: E402
 import skills  # noqa: E402
+import mcp_voz  # noqa: E402
 
 # Ignora HTTP_PROXY/HTTPS_PROXY do ambiente: as requisições vão direto ao localhost.
 _HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -1605,67 +1606,80 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
     det = DetectorPalmas(cfg)
     espera = float(cfg["palmas"]["espera_apos_ativar_s"])
     em_sessao = bool(cfg.get("sessao", {}).get("ativo", False))
+    sessao_ativa = threading.Event()
+    avisos = mcp_voz.iniciar_servidor(cfg, voz, sessao_ativa.is_set)
+    if avisos is not None and verboso:
+        print(f"  MCP voz: ouvindo avisos em 127.0.0.1:{avisos.porta}")
     print(f"Escutando… bata duas palmas (limiar {det.limiar:.2f}). Ctrl+C para sair.")
-    while True:
-        try:
-            # O mesmo Microfone serve para escutar as palmas, tocar o bipe e gravar a
-            # fala; só é fechado antes das requisições HTTP (que levam segundos e
-            # encheriam o pipe). `espera` (>= transitório de abertura) é descartado.
-            with Microfone(cfg) as mic:
-                if mic.sem_fone:
-                    print(f"  🎙  microfone: {'interno (sem fone)' if mic.alvo else 'padrão'}")
-                mic.descartar(espera)
-                det.reiniciar()
-                proximo_medidor = 0.0
-                proxima_checagem = mic.tempo + 3.0
-                trocou = False
-                while True:
-                    t = mic.tempo
-                    # Fone conectado/desconectado: reabre no microfone certo.
-                    if mic.sem_fone and t >= proxima_checagem:
-                        proxima_checagem = t + 3.0
-                        if mic.escolher_alvo() != mic.alvo:
-                            trocou = True
+    try:
+        while True:
+            try:
+                # O mesmo Microfone serve para escutar as palmas, tocar o bipe e gravar a
+                # fala; só é fechado antes das requisições HTTP (que levam segundos e
+                # encheriam o pipe). `espera` (>= transitório de abertura) é descartado.
+                with Microfone(cfg) as mic:
+                    if mic.sem_fone:
+                        print(f"  🎙  microfone: {'interno (sem fone)' if mic.alvo else 'padrão'}")
+                    mic.descartar(espera)
+                    det.reiniciar()
+                    proximo_medidor = 0.0
+                    proxima_checagem = mic.tempo + 3.0
+                    trocou = False
+                    while True:
+                        t = mic.tempo
+                        # Fone conectado/desconectado: reabre no microfone certo.
+                        if mic.sem_fone and t >= proxima_checagem:
+                            proxima_checagem = t + 3.0
+                            if mic.escolher_alvo() != mic.alvo:
+                                trocou = True
+                                break
+                        pico, _ = medir(mic.ler_bloco())
+                        if verboso and t >= proximo_medidor:
+                            barra = "#" * int(min(pico, 1.0) * 40)
+                            print(f"\r  pico {pico:4.2f} |{barra:<40}|", end="", flush=True)
+                            proximo_medidor = t + 0.2
+                        if det.processar(pico, t):
                             break
-                    pico, _ = medir(mic.ler_bloco())
-                    if verboso and t >= proximo_medidor:
-                        barra = "#" * int(min(pico, 1.0) * 40)
-                        print(f"\r  pico {pico:4.2f} |{barra:<40}|", end="", flush=True)
-                        proximo_medidor = t + 0.2
-                    if det.processar(pico, t):
-                        break
-                if trocou:
-                    continue  # reabre o Microfone com o novo alvo
-                if verboso:
-                    print()
-                print("👏👏 Ativado!")
-                if not em_sessao:  # modo antigo: duas palmas = uma pergunta
-                    posicionar_apos_bipe(cfg, mic)
-                    print("🎙  Fale agora (para sozinho após o silêncio)...")
-                    wav = gravar_fala(cfg, mic, verboso)
-        except (RuntimeError, OSError) as e:
-            print(f"\n  Falha no microfone: {e}. Tentando de novo em 3 s (Ctrl+C para sair)...")
-            time.sleep(3)
-            continue
-        if em_sessao:
-            # O microfone de escuta já foi fechado; a sessão abre o seu e o mantém até o fim.
-            try:
-                executar_sessao(cfg, voz, tela, verboso, salvar_audio)
+                    if trocou:
+                        continue  # reabre o Microfone com o novo alvo
+                    if verboso:
+                        print()
+                    print("👏👏 Ativado!")
+                    if not em_sessao:  # modo antigo: duas palmas = uma pergunta
+                        posicionar_apos_bipe(cfg, mic)
+                        print("🎙  Fale agora (para sozinho após o silêncio)...")
+                        wav = gravar_fala(cfg, mic, verboso)
             except (RuntimeError, OSError) as e:
-                print(f"  Erro na sessão: {e}")
-            print("Escutando… bata duas palmas (Ctrl+C para sair)")
-            continue
-        if salvar_audio and wav is not None:
+                print(f"\n  Falha no microfone: {e}. Tentando de novo em 3 s (Ctrl+C para sair)...")
+                time.sleep(3)
+                continue
+            if em_sessao:
+                # O microfone de escuta já foi fechado; a sessão abre o seu e o mantém até o fim.
+                sessao_ativa.set()
+                try:
+                    executar_sessao(cfg, voz, tela, verboso, salvar_audio)
+                except (RuntimeError, OSError) as e:
+                    print(f"  Erro na sessão: {e}")
+                finally:
+                    sessao_ativa.clear()
+                    if avisos is not None:
+                        avisos.drenar_fila()
+                print("Escutando… bata duas palmas (Ctrl+C para sair)")
+                continue
+            if salvar_audio and wav is not None:
+                try:
+                    caminho = salvar_wav_debug(wav)
+                    print(f"  💾 áudio salvo: {caminho.relative_to(PASTA)}")
+                except OSError as e:
+                    print(f"  ⚠ não consegui salvar o áudio: {e}")
             try:
-                caminho = salvar_wav_debug(wav)
-                print(f"  💾 áudio salvo: {caminho.relative_to(PASTA)}")
-            except OSError as e:
-                print(f"  ⚠ não consegui salvar o áudio: {e}")
-        try:
-            responder(cfg, wav, voz)
-        except (RuntimeError, OSError) as e:
-            print(f"  Erro: {e}")
-        print("Escutando… (Ctrl+C para sair)")
+                responder(cfg, wav, voz)
+            except (RuntimeError, OSError) as e:
+                print(f"  Erro: {e}")
+            print("Escutando… (Ctrl+C para sair)")
+    finally:
+        if avisos is not None:
+            avisos.parar()
 
 
 def _maiores_picos(picos: list[tuple[float, float]], n: int, separacao: float) -> list[float]:
