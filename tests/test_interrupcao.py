@@ -134,7 +134,7 @@ def rodar(cfg, falas, voz, conversar_s=0.0):
         return {"text": restantes.pop(0) if restantes else "tchau", "language": "pt",
                 "confidence": 1.0}
 
-    def conversar(_c, texto, _m=None, ferramentas=None):
+    def conversar(_c, texto, _m=None, ferramentas=None, **_kw):
         ao_llm.append(texto)
         time.sleep(conversar_s)
         return "Resposta longa do modelo."

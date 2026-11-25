@@ -26,13 +26,13 @@ from __future__ import annotations
 import argparse
 import http.server
 import json
+import os
 import queue
 import sys
 import threading
 import tomllib
 import urllib.error
 import urllib.request
-from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
@@ -48,6 +48,9 @@ if str(PASTA) not in sys.path:
 
 _HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
+# Uma voz por vez: o worker de avisos e a sessão do claps só chamam voz.falar com ela.
+TRAVA_FALA = threading.Lock()
+
 
 # ---------------------------------------------------------------------------
 # Servidor HTTP local (roda dentro do jarvis-claps, apenas em 127.0.0.1)
@@ -61,8 +64,9 @@ class ServidorAvisos:
         self._voz = voz
         self._em_sessao = em_sessao
         self._lock = threading.Lock()
-        self._adiados: deque[str] = deque(maxlen=MAX_FILA)
-        self._fila_fala: queue.Queue[str | None] = queue.Queue(maxsize=MAX_FILA)
+        self._adiados: list[str] = []
+        self._n_urgentes = 0
+        self._fila_fala: queue.Queue[tuple[str, bool] | None] = queue.Queue(maxsize=MAX_FILA)
         self._parando = threading.Event()
         self._worker = threading.Thread(target=self._loop_fala, name="mcp-voz", daemon=True)
         self._worker.start()
@@ -97,20 +101,39 @@ class ServidorAvisos:
                 if self.path != "/falar":
                     self._responder(404, {"erro": "rota desconhecida"})
                     return
-                tam = int(self.headers.get("Content-Length") or 0)
+                try:
+                    tam = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    self._responder(400, {"erro": "corpo inválido"})
+                    return
                 if tam <= 0 or tam > 4096:
                     self._responder(400, {"erro": "corpo inválido"})
                     return
+                bruto = self.rfile.read(tam)
+                # Páginas abertas no navegador alcançam o 127.0.0.1: todo POST delas leva
+                # Origin, e application/json de outra origem exige um preflight que
+                # este servidor não atende.
+                if self.headers.get("Origin") is not None:
+                    self._responder(403, {"erro": "requisição de navegador recusada"})
+                    return
+                tipo = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                if tipo != "application/json":
+                    self._responder(415, {"erro": "use Content-Type: application/json"})
+                    return
                 try:
-                    dados = json.loads(self.rfile.read(tam).decode("utf-8"))
+                    dados = json.loads(bruto.decode("utf-8"))
                 except ValueError:
+                    self._responder(400, {"erro": "JSON inválido"})
+                    return
+                if not isinstance(dados, dict):
                     self._responder(400, {"erro": "JSON inválido"})
                     return
                 texto = str(dados.get("texto") or "").strip()[:MAX_TEXTO]
                 if not texto:
                     self._responder(400, {"erro": "texto vazio"})
                     return
-                status = dono.receber(texto)
+                prioridade = "urgente" if dados.get("prioridade") == "urgente" else "normal"
+                status = dono.receber(texto, prioridade)
                 self._responder(200, status)
 
         self._http = http.server.ThreadingHTTPServer((HOST, int(porta)), Handler)
@@ -123,28 +146,56 @@ class ServidorAvisos:
     def _loop_fala(self) -> None:
         while not self._parando.is_set():
             try:
-                texto = self._fila_fala.get(timeout=0.2)
+                item = self._fila_fala.get(timeout=0.2)
             except queue.Empty:
                 continue
-            if texto is None:
+            if item is None:
                 break
-            if self._voz is not None:
-                try:
-                    print("  🔔 aviso externo por voz")  # só categoria, nunca o texto
-                    self._voz.falar(texto)
-                except Exception as e:
-                    print(f"  ⚠ aviso por voz falhou: {e}")
+            texto, urgente = item
+            with TRAVA_FALA:
+                # Conferido já com a trava: a sessão pode ter aberto com o aviso na fila.
+                if not self._adiar_se_em_sessao(texto, urgente) and self._voz is not None:
+                    try:
+                        print("  🔔 aviso externo por voz")  # só categoria, nunca o texto
+                        self._voz.falar(texto)
+                    except Exception as e:
+                        print(f"  ⚠ aviso por voz falhou: {e}")
             self._fila_fala.task_done()
 
-    def receber(self, texto: str) -> dict:
-        """Enfileira se houver sessão ativa; caso contrário, fala imediatamente."""
-        if self._em_sessao():
-            with self._lock:
+    def _adiar_se_em_sessao(self, texto: str, urgente: bool = False) -> int:
+        """Com sessão ativa, guarda o aviso e devolve o tamanho da fila (-1 se descartado por
+        fila cheia de urgentes); sem sessão, devolve 0. Sob a mesma trava de drenar_fila."""
+        with self._lock:
+            if not self._em_sessao():
+                return 0
+            if urgente:
+                if len(self._adiados) >= MAX_FILA:
+                    if self._n_urgentes < len(self._adiados):
+                        self._adiados.pop(self._n_urgentes)  # descarta o normal mais antigo
+                    else:
+                        self._adiados.pop(0)
+                        self._n_urgentes -= 1
+                self._adiados.insert(self._n_urgentes, texto)  # urgentes em ordem de chegada
+                self._n_urgentes += 1
+            else:
+                if len(self._adiados) >= MAX_FILA:
+                    if self._n_urgentes < len(self._adiados):
+                        self._adiados.pop(self._n_urgentes)  # descarta o normal mais antigo
+                    else:
+                        return -1  # fila cheia de urgentes: preserva os urgentes e sinaliza cheia
                 self._adiados.append(texto)
-                tam = len(self._adiados)
+            return len(self._adiados)
+
+    def receber(self, texto: str, prioridade: str = "normal") -> dict:
+        """Enfileira se houver sessão ativa; caso contrário, fala imediatamente."""
+        urgente = prioridade == "urgente"
+        tam = self._adiar_se_em_sessao(texto, urgente)
+        if tam < 0:
+            return {"status": "fila_cheia", "fila": MAX_FILA}
+        if tam:
             return {"status": "enfileirado", "fila": tam}
         try:
-            self._fila_fala.put_nowait(texto)
+            self._fila_fala.put_nowait((texto, urgente))
             return {"status": "falando", "fila": self._fila_fala.qsize()}
         except queue.Full:
             return {"status": "fila_cheia", "fila": MAX_FILA}
@@ -152,12 +203,14 @@ class ServidorAvisos:
     def drenar_fila(self) -> int:
         """Move avisos adiados durante a sessão para a fila de fala. Retorna quantos moveu."""
         with self._lock:
-            pendentes = list(self._adiados)
+            n_urg = self._n_urgentes
+            pendentes = [(txt, i < n_urg) for i, txt in enumerate(self._adiados)]
             self._adiados.clear()
+            self._n_urgentes = 0
         movidos = 0
-        for texto in pendentes:
+        for item in pendentes:
             try:
-                self._fila_fala.put_nowait(texto)
+                self._fila_fala.put_nowait(item)
                 movidos += 1
             except queue.Full:
                 break
@@ -275,6 +328,7 @@ FERRAMENTAS_MCP = [
                     "type": "string",
                     "enum": ["normal", "urgente"],
                     "default": "normal",
+                    "description": "urgente: com sessão de voz aberta, é o primeiro aviso falado quando ela terminar.",
                 },
             },
             "required": ["texto"],
@@ -290,9 +344,17 @@ FERRAMENTAS_MCP = [
 
 def tratar_mensagem(msg: dict, falador: FaladorMCP) -> dict | None:
     """Processa uma mensagem JSON-RPC 2.0 do MCP. Retorna resposta ou None (notificação)."""
+    if not isinstance(msg, dict):
+        return {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32600, "message": "requisição inválida"},
+        }
     req_id = msg.get("id")
     metodo = msg.get("method")
-    params = msg.get("params") or {}
+    params = msg.get("params")
+    if not isinstance(params, dict):
+        params = {}
 
     if metodo == "notifications/initialized" or (req_id is None and str(metodo).startswith("notifications/")):
         return None
@@ -312,7 +374,9 @@ def tratar_mensagem(msg: dict, falador: FaladorMCP) -> dict | None:
         return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": FERRAMENTAS_MCP}}
     if metodo == "tools/call":
         nome = params.get("name")
-        args = params.get("arguments") or {}
+        args = params.get("arguments")
+        if not isinstance(args, dict):
+            args = {}
         try:
             if nome == "falar":
                 res = falador.falar(str(args.get("texto") or ""),
@@ -349,9 +413,22 @@ def tratar_mensagem(msg: dict, falador: FaladorMCP) -> dict | None:
     }
 
 
+def _canal_protocolo():
+    """Separa o canal do JSON-RPC de qualquer outra saída.
+
+    Duplica o fd 1 (o stdout que o cliente MCP lê) só para o protocolo e aponta o fd 1 e
+    o sys.stdout para o stderr: print() e subprocessos (pw-play) passam a escrever no
+    stderr e não corrompem as respostas."""
+    sys.stdout.flush()
+    fd = os.dup(1)
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    return os.fdopen(fd, "w", encoding="utf-8", buffering=1)
+
+
 def rodar_mcp(falador: FaladorMCP, entrada=None, saida=None) -> None:
     inp = entrada or sys.stdin
-    out = saida or sys.stdout
+    out = saida if saida is not None else _canal_protocolo()
     for linha in inp:
         linha = linha.strip()
         if not linha:

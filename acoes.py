@@ -251,7 +251,7 @@ _DIVISOR = re.compile(r"(?:\s*[,;]\s*(?:e\s+)?|\s+e\s+)(?:(?:depois|tambem|ai|en
                       r"(?=" + _PREFIXO_PARTE + _ACAO + ")")
 MAX_PARTES = 4
 _SO_MULETA = frozenset({"jarvis", "ta", "tah", "beleza", "ok", "ei", "entao", "bom", "certo",
-                        "pode", "por", "favor", "e", "ai", "agora"})
+                        "pode", "por", "favor", "e", "ai", "agora", "fala"})
 
 
 def dividir_pedidos(texto: str) -> list[str]:

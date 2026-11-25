@@ -98,6 +98,12 @@ class TestRoteadorSkills(unittest.TestCase):
         )
         self.assertEqual(recebidas, [None, ["estado_do_pc"]])
 
+    def test_sem_ferramentas_ainda_classifica(self):
+        r_notas = skills.rotear(self.cfg, "o que eu anotei sobre o piper", None)
+        self.assertIn("notas", r_notas.skills)
+        self.assertEqual(r_notas.ferramentas, [])
+        self.assertEqual(skills.rotear(self.cfg, "como ta a bateria", None).instrucao, "")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,6 +23,18 @@ from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
+# Palavras que não identificam assunto (já normalizadas). Usadas pela busca da memória
+# (memoria_fatos) e pelo RAG (rag_fts, que acrescenta as suas).
+STOPWORDS = frozenset({
+    "o", "a", "os", "as", "um", "uma", "uns", "umas", "de", "do", "da", "dos", "das",
+    "em", "no", "na", "nos", "nas", "por", "para", "pra", "com", "sem", "sobre",
+    "que", "qual", "quais", "como", "onde", "quando", "quem", "porque",
+    "eu", "voce", "vc", "me", "meu", "minha", "meus", "minhas", "seu", "sua",
+    "e", "ou", "mas", "se", "nao", "sim", "esta", "ta", "estao", "tem", "tinha",
+    "foi", "ser", "sao", "era", "jarvis",
+})
+
+
 def normalizar(texto: str) -> str:
     """'Abrir o VS Code!' -> 'abrir o vs code'."""
     s = unicodedata.normalize("NFKD", texto.lower())

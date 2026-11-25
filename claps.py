@@ -26,6 +26,7 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
 import statistics
 import subprocess
 import sys
@@ -989,7 +990,8 @@ def transcrever_servidor(cfg: dict, wav: bytes) -> dict:
 
 
 def conversar(cfg: dict, texto: str, mensagens: list[dict] | None = None,
-              ferramentas: list[dict] | None = None, so_local: bool = False) -> "str | dict":
+              ferramentas: list[dict] | None = None, so_local: bool = False,
+              motivos: frozenset[str] = frozenset()) -> "str | dict":
     """Sem `mensagens`, envia system_prompt + texto; o modo sessão passa o histórico pronto.
 
     Com `ferramentas` (formato OpenAI), devolve {"content": ..., "tool_calls": [...]}: o
@@ -1013,7 +1015,7 @@ def conversar(cfg: dict, texto: str, mensagens: list[dict] | None = None,
     if ferramentas:
         payload["tools"] = ferramentas
     msg = None
-    if not so_local and _NUVEM is not None and _NUVEM.deve_usar(mensagens, ferramentas):
+    if not so_local and _NUVEM is not None and _NUVEM.deve_usar(mensagens, ferramentas, motivos):
         try:
             msg, _ULTIMO_LLM = _NUVEM.pedir(payload), "nuvem"
         except llm_nuvem.SemNuvem:
@@ -1066,7 +1068,8 @@ def responder(cfg: dict, wav: bytes | None, voz: "Voz | None" = None) -> None:
     print(f"\nJarvis ({time.monotonic() - t0:.1f}s):\n{resposta.strip()}\n")
     if voz is not None:
         try:
-            voz.falar(resposta)  # bloqueia até o fim: o microfone só reabre depois
+            with mcp_voz.TRAVA_FALA:
+                voz.falar(resposta)  # bloqueia até o fim: o microfone só reabre depois
         except Exception as e:
             print(f"  ⚠ Voz falhou: {e}. Seguindo só com texto.")
 
@@ -1085,6 +1088,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     aviso_fim = s.get("aviso_encerramento", "Encerrando a sessão, senhor.")
     filtro = FiltroTranscricao(cfg)
     ultima_fala = [""]  # para o "pode repetir?"
+    ultima_privada = [False]
     comandos = carregar_comandos(cfg)
     pesquisa = bool(cfg.get("pesquisa", {}).get("ativo", False))
     tools = ferramentas.definicoes(cfg) if ferramentas.ativas(cfg) else None
@@ -1093,15 +1097,19 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         cfg["servidor"].get("system_prompt", "")
     fatos = memoria_fatos.carregar(cfg, PASTA)
     try:
-        indice_rag = rag_fts.carregar(cfg, PASTA)
-    except OSError as e:
+        indice_rag = rag_fts.carregar(cfg, PASTA, indexar=False)  # a thread de main() indexa
+    except (OSError, sqlite3.Error) as e:
         print(f"  ⚠ RAG ignorado: {e}")
         indice_rag = None
     max_trechos_rag = int(cfg.get("rag", {}).get("max_trechos", 3))
     max_chars_rag = int(cfg.get("rag", {}).get("max_chars", 1200))
+    min_cobertura_rag = float(cfg.get("rag", {}).get("min_cobertura", 0.5))
     max_fatos_prompt = int(cfg.get("memoria", {}).get("max_no_prompt", 30))
     confirmar_memoria = bool(cfg.get("memoria", {}).get("confirmar", True))
-    pendente_memoria: list[tuple[str, str] | None] = [None]
+    confirmacao = memoria_fatos.Confirmacao()
+    turnos_agenda = int(cfg.get("llm_nuvem", {}).get("turnos_agenda", 2))
+    turno_n = [0]            # turnos processados nesta sessão
+    agenda_no_turno = [-99]  # último turno que pôs a agenda no histórico
 
     def _prompt_atual() -> str:
         bloco = fatos.bloco_prompt(max_fatos_prompt) if fatos is not None else ""
@@ -1141,30 +1149,32 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         if tela is not None:
             tela.estado("ouvindo")
 
-    def dizer(texto: str, interrompivel: bool = True) -> None:
+    def dizer(texto: str, interrompivel: bool = True, privado: bool = False) -> None:
         if texto != NAO_ENTENDI:  # "repete" depois do "não entendi" repete a resposta de antes
             ultima_fala[0] = texto
-        print(f"\nJarvis: {texto}\n")
+            ultima_privada[0] = privado
+        print(f"\nJarvis: {'(resposta com fatos da memória; fora do log)' if privado else texto}\n")
         if tela is not None:
             tela.mensagem("jarvis", texto)
             tela.estado("falando")
         if voz is not None:
-            vigia = novo_interruptor() if interrompivel and interromper else None
-            if vigia is not None:
-                mic.vigiar(vigia, pre_fala_s)
-            try:
-                voz.falar(texto, ao_nivel=nivel_voz,  # bloqueia; a escuta só vigia
-                          parar=mic.interrompido if vigia is not None else None)
-            except Exception as e:
-                print(f"  ⚠ Voz falhou: {e}. Seguindo só com texto.")
-            if vigia is not None:
-                motivo = mic.parar_vigia()
-                if verboso:
-                    print(f"  (vigia: RMS máx {vigia.rms_max:.3f}, limiar "
-                          f"{vigia.limiar:.3f}, voz {'sim' if vigia.voz else 'não'})")
-                if motivo:
-                    interrupcao[0] = motivo
-                    avisar_interrupcao(motivo, "falando")
+            with mcp_voz.TRAVA_FALA:  # espera um aviso em curso, antes de armar a vigia
+                vigia = novo_interruptor() if interrompivel and interromper else None
+                if vigia is not None:
+                    mic.vigiar(vigia, pre_fala_s)
+                try:
+                    voz.falar(texto, ao_nivel=nivel_voz,  # bloqueia; a escuta só vigia
+                              parar=mic.interrompido if vigia is not None else None)
+                except Exception as e:
+                    print(f"  ⚠ Voz falhou: {e}. Seguindo só com texto.")
+                if vigia is not None:
+                    motivo = mic.parar_vigia()
+                    if verboso:
+                        print(f"  (vigia: RMS máx {vigia.rms_max:.3f}, limiar "
+                              f"{vigia.limiar:.3f}, voz {'sim' if vigia.voz else 'não'})")
+                    if motivo:
+                        interrupcao[0] = motivo
+                        avisar_interrupcao(motivo, "falando")
         fim_fala[0] = time.monotonic()
 
     def pensar(funcao: Callable[[], str]) -> str | None:
@@ -1217,13 +1227,25 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         dizer(fala)
         memoria.registrar("O que eu tenho hoje?",
                           fala + " " + routinely.lista_completa(dados, aulas, agora.date()))
+        agenda_no_turno[0] = turno_n[0]
         routinely.marcar_resumo(agora.date())
+
+    def acao_memoria(acao: str, conteudo: str) -> tuple[str, str, bool]:
+        """Pedido de memória já reconhecido; mesmo retorno de acao_local."""
+        categoria, fala, mudou = memoria_fatos.despachar(acao, conteudo, fatos, confirmacao,
+                                                         confirmar_memoria)
+        if mudou:
+            memoria.system = _prompt_atual()
+        return categoria, fala, False
 
     def acao_local(parte: str) -> tuple[str, str, bool | str] | None:
         """Executa uma parte da fala sem o LLM, se for ação local, e devolve (categoria
         para o log, resposta falada, guardar na memória: True guarda a resposta, um texto
         guarda esse texto no lugar dela); senão None. Mesma ordem de
         antes: comando, pesquisa, conta, hora (se não for agenda), agenda."""
+        pedido_mem = memoria_fatos.intencao(parte) if fatos is not None else None
+        if pedido_mem is not None and pedido_mem[0] != "listar":
+            return acao_memoria(*pedido_mem)  # antes de tudo: o resto da frase é o fato
         cmd = achar_comando(comandos, parte)  # comandos fixos ANTES do LLM
         if cmd is not None:
             try:
@@ -1247,34 +1269,8 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         resultado_conta = acoes.conta(parte)
         if resultado_conta is not None:
             return "conta", resultado_conta, True
-        if fatos is not None:
-            pedido_mem = memoria_fatos.intencao(parte)
-            if pedido_mem is not None:
-                acao_m, conteudo_m = pedido_mem
-                if acao_m == "listar":
-                    return "memoria listar", memoria_fatos.resumir_fatos(fatos.listar()), False
-                if acao_m == "guardar":
-                    if confirmar_memoria:
-                        pendente_memoria[0] = ("guardar", conteudo_m)
-                        return ("memoria pendente",
-                                f"Guardo isto na memória, senhor: {conteudo_m}? Pode confirmar?",
-                                False)
-                    fatos.adicionar(conteudo_m)
-                    memoria.system = _prompt_atual()
-                    return "memoria guardar", "Guardado na memória, senhor.", False
-                if acao_m == "esquecer":
-                    achados = fatos.buscar(conteudo_m)
-                    if not achados:
-                        return ("memoria esquecer",
-                                "Não encontrei nada sobre isso na memória, senhor.", False)
-                    alvo = achados[0]
-                    if confirmar_memoria:
-                        pendente_memoria[0] = ("esquecer", alvo.id)
-                        return ("memoria pendente",
-                                f"Apago isto da memória, senhor: {alvo.texto}?", False)
-                    fatos.remover(alvo.id)
-                    memoria.system = _prompt_atual()
-                    return "memoria esquecer", "Apagado da memória, senhor.", False
+        if pedido_mem is not None:  # "listar": depois de comando, pesquisa e conta
+            return acao_memoria(*pedido_mem)
         pergunta_agenda = agenda.intencao(parte)
         fuso = cfg["servidor"].get("fuso") or "America/Manaus"
         if pergunta_agenda is None and agenda.pergunta_hora(parte):
@@ -1371,7 +1367,10 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 if verboso:
                     print(f"  (ignorado: {recusa}; STT {medidas['stt_s']:.2f}s)")
                 continue  # transcrição recusada não renova a inatividade
-            print(f"  Você: {texto}")
+            if fatos is not None and memoria_fatos.intencao(texto) is not None:
+                print("  Você: (pedido de memória; fora do log)")
+            else:
+                print(f"  Você: {texto}")
             if tela is not None:
                 tela.mensagem("voce", texto)
             if filtro.incerta(r):
@@ -1388,26 +1387,22 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 break
             if eh_parar(texto):
                 print("  turno: parar")  # "para", "chega", "espera": só volta a ouvir
+                if confirmacao.cancelar():
+                    print("  turno: memoria pendente descartada")
                 ultimo = time.monotonic()
                 continue
             if eh_repetir(texto):
                 print("  turno: repetir")
                 ultimo = time.monotonic()
-                dizer(ultima_fala[0] or "Ainda não disse nada, senhor.")
+                dizer(ultima_fala[0] or "Ainda não disse nada, senhor.", privado=ultima_privada[0])
                 continue
-            if pendente_memoria[0] is not None and fatos is not None:
-                acao_p, dado_p = pendente_memoria[0]
-                pendente_memoria[0] = None
-                decisao = memoria_fatos.resposta_confirmacao(texto)
-                if decisao is True:
-                    if acao_p == "guardar":
-                        fatos.adicionar(dado_p)
-                        fala_m = "Guardado na memória, senhor."
-                    else:
-                        fatos.remover(dado_p)
-                        fala_m = "Apagado da memória, senhor."
-                    memoria.system = _prompt_atual()
-                    print(f"  turno: memoria {acao_p} confirmada")
+            if fatos is not None:
+                resolvido = confirmacao.resolver(texto, fatos)
+                if resolvido is not None:
+                    categoria_m, fala_m, mudou = resolvido
+                    if mudou:
+                        memoria.system = _prompt_atual()
+                    print(f"  turno: {categoria_m}")  # categoria, nunca o fato
                     medidas["sem_llm"] = "memoria"
                     medidas["t_resposta"] = time.monotonic()
                     dizer(fala_m)
@@ -1415,37 +1410,34 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                         mostrar_turno(medidas, voz)
                     ultimo = time.monotonic()
                     continue
-                if decisao is False:
-                    fala_m = ("Tudo bem, não guardei, senhor." if acao_p == "guardar"
-                              else "Tudo bem, mantive na memória, senhor.")
-                    print(f"  turno: memoria {acao_p} cancelada")
-                    medidas["sem_llm"] = "memoria"
-                    medidas["t_resposta"] = time.monotonic()
-                    dizer(fala_m)
-                    if verboso:
-                        mostrar_turno(medidas, voz)
-                    ultimo = time.monotonic()
-                    continue
+            turno_n[0] += 1
             # Uma fala pode ter vários pedidos ("pesquisa X e abre o GitHub"): cada parte vai
             # ao despacho local; as que não forem ações locais seguem juntas para o LLM.
-            partes = [p for parte in acoes.dividir_pedidos(texto)
-                      for p in expandir_abrir(comandos, parte)]
+            if fatos is not None and memoria_fatos.ocupa_fala_inteira(texto):
+                partes = [texto]
+            else:
+                partes = [p for parte in acoes.dividir_pedidos(texto)
+                          for p in expandir_abrir(comandos, parte)]
             if len(partes) > 1:
                 print(f"  ({len(partes)} pedidos na mesma fala)")
             respostas: list[str] = []
             resto: list[str] = []
             categorias: list[str] = []
+            privada = False
             for parte in partes:
                 feito = acao_local(parte)
                 if feito is None:
                     resto.append(parte)
                     continue
                 categoria, resposta, guardar = feito
+                privada = privada or categoria in ("memoria pendente", "memoria listar")
                 print(f"  turno: {categoria}")  # categoria, nunca o texto
                 categorias.append(categoria.split()[0])
                 if guardar:  # o LLM vê a resposta (ou o texto dado) nos próximos turnos
                     memoria.registrar(parte, guardar if isinstance(guardar, str) else resposta)
                 respostas.append(resposta)
+            if "agenda" in categorias:
+                agenda_no_turno[0] = turno_n[0]
             if resto:
                 print("  turno: LLM")
                 if tela is not None:
@@ -1453,27 +1445,28 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 pergunta = texto if not respostas else " e ".join(resto)
                 t0 = time.monotonic()
                 msgs = memoria.mensagens(pergunta, com_data(cfg, pergunta))
-                if tools:
-                    rota = skills.rotear(cfg, pergunta, tools)
-                    extra_turno = rota.instrucao
-                    if indice_rag is not None and "notas" in rota.skills:
-                        trechos_rag = indice_rag.buscar(pergunta, limite=max_trechos_rag)
-                        bloco_rag = rag_fts.formatar_contexto(trechos_rag, max_chars=max_chars_rag)
-                        if bloco_rag:
-                            extra_turno = f"{extra_turno}\n\n{bloco_rag}".strip()
-                            if verboso:
-                                print(f"  (RAG FTS5: {len(trechos_rag)} trecho(s))")
-                    msgs_envio = skills.aplicar_instrucao(msgs, extra_turno)
-                    if verboso:
-                        print(f"  (skills: {', '.join(rota.skills)}; "
-                              f"{len(rota.ferramentas)}/{len(tools)} tools)")
-                    if rota.ferramentas:
-                        resposta = pensar(lambda: conversar(cfg, pergunta, msgs_envio,
-                                                            ferramentas=rota.ferramentas))
-                    else:
-                        resposta = pensar(lambda: conversar(cfg, pergunta, msgs_envio))
-                else:
-                    resposta = pensar(lambda: conversar(cfg, pergunta, msgs))
+                rota = skills.rotear(cfg, pergunta, tools)
+                extra_turno = rota.instrucao
+                motivos: set[str] = set()
+                if turno_n[0] - agenda_no_turno[0] <= turnos_agenda:
+                    motivos.add("agenda")
+                if indice_rag is not None and "notas" in rota.skills:
+                    trechos_rag = indice_rag.buscar(pergunta, limite=max_trechos_rag,
+                                                    min_cobertura=min_cobertura_rag)
+                    bloco_rag = rag_fts.formatar_contexto(trechos_rag, max_chars=max_chars_rag)
+                    if bloco_rag:
+                        extra_turno = f"{extra_turno}\n\n{bloco_rag}".strip()
+                        motivos.add("rag")
+                        if verboso:
+                            print(f"  (RAG FTS5: {len(trechos_rag)} trecho(s))")
+                msgs_envio = skills.aplicar_instrucao(msgs, extra_turno)
+                if verboso:
+                    print(f"  (skills: {', '.join(rota.skills)}; "
+                          f"{len(rota.ferramentas)}/{len(tools or [])} tools)")
+                ferr = rota.ferramentas or None
+                motivos_f = frozenset(motivos)
+                resposta = pensar(lambda: conversar(cfg, pergunta, msgs_envio,
+                                                    ferramentas=ferr, motivos=motivos_f))
                 if resposta is None:  # interrompido pensando: nada na memória nem na fala
                     ultimo = time.monotonic()
                     continue
@@ -1499,7 +1492,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             else:
                 medidas["sem_llm"] = "+".join(categorias)
             medidas["t_resposta"] = time.monotonic()
-            dizer(" ".join(respostas))
+            dizer(" ".join(respostas), privado=privada)
             if verboso:
                 mostrar_turno(medidas, voz)
             ultimo = time.monotonic()
@@ -1627,6 +1620,13 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
     if avisos is not None and verboso:
         print(f"  MCP voz: ouvindo avisos em 127.0.0.1:{avisos.porta}")
     print(f"Escutando… bata duas palmas (limiar {det.limiar:.2f}). Ctrl+C para sair.")
+
+    def liberar_avisos() -> None:
+        if sessao_ativa.is_set():
+            sessao_ativa.clear()
+            if avisos is not None:
+                avisos.drenar_fila()
+
     try:
         while True:
             try:
@@ -1661,25 +1661,31 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
                     if verboso:
                         print()
                     print("👏👏 Ativado!")
+                    # Nos dois modos: avisos novos esperam o fim do atendimento.
+                    sessao_ativa.set()
                     if not em_sessao:  # modo antigo: duas palmas = uma pergunta
+                        if mcp_voz.TRAVA_FALA.locked():
+                            with mcp_voz.TRAVA_FALA:  # aviso em curso: não gravar por cima
+                                pass
+                            mic.fechar()  # o áudio acumulado no pipe tem o aviso
+                            mic.abrir()
+                            mic.descartar(espera)
                         posicionar_apos_bipe(cfg, mic)
                         print("🎙  Fale agora (para sozinho após o silêncio)...")
                         wav = gravar_fala(cfg, mic, verboso)
             except (RuntimeError, OSError) as e:
+                liberar_avisos()
                 print(f"\n  Falha no microfone: {e}. Tentando de novo em 3 s (Ctrl+C para sair)...")
                 time.sleep(3)
                 continue
             if em_sessao:
                 # O microfone de escuta já foi fechado; a sessão abre o seu e o mantém até o fim.
-                sessao_ativa.set()
                 try:
                     executar_sessao(cfg, voz, tela, verboso, salvar_audio)
                 except (RuntimeError, OSError) as e:
                     print(f"  Erro na sessão: {e}")
                 finally:
-                    sessao_ativa.clear()
-                    if avisos is not None:
-                        avisos.drenar_fila()
+                    liberar_avisos()
                 print("Escutando… bata duas palmas (Ctrl+C para sair)")
                 continue
             if salvar_audio and wav is not None:
@@ -1692,6 +1698,8 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
                 responder(cfg, wav, voz)
             except (RuntimeError, OSError) as e:
                 print(f"  Erro: {e}")
+            finally:
+                liberar_avisos()
             print("Escutando… (Ctrl+C para sair)")
     finally:
         if avisos is not None:
@@ -1903,6 +1911,8 @@ def main() -> None:
                 fuso_rt = cfg["servidor"].get("fuso") or "America/Manaus"
                 _ROUTINELY.iniciar(lambda: agora_no_fuso(fuso_rt).date())
                 print("  Routinely: ligado (atualiza em segundo plano)")
+            if rag_fts.iniciar_indexacao(cfg, PASTA) is not None:
+                print("  RAG: indexação em segundo plano")
             tela = None if args.sem_tela else iniciar_tela(cfg)
             try:
                 modo_escuta(cfg, args.verboso,

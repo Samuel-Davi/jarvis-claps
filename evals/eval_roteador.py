@@ -69,10 +69,17 @@ def rotear_fala(cfg: dict, comandos: dict, filtro: FiltroTranscricao,
         return ["repetir"]
 
     pesquisa_ativa = bool(cfg.get("pesquisa", {}).get("ativo", False))
+    memoria_ativa = bool(cfg.get("memoria", {}).get("ativo", False))
+    if memoria_ativa and memoria_fatos.ocupa_fala_inteira(texto):
+        return [f"memoria:{memoria_fatos.intencao(texto)[0]}"]
     partes = [p for parte in acoes.dividir_pedidos(texto)
               for p in expandir_abrir(comandos, parte)]
     rotas: list[str] = []
     for parte in partes:
+        pedido_mem = memoria_fatos.intencao(parte) if memoria_ativa else None
+        if pedido_mem is not None and pedido_mem[0] != "listar":
+            rotas.append(f"memoria:{pedido_mem[0]}")
+            continue
         cmd = achar_comando(comandos, parte)
         if cmd is not None:
             rotas.append(f"comando:{cmd.nome}")
@@ -83,11 +90,9 @@ def rotear_fala(cfg: dict, comandos: dict, filtro: FiltroTranscricao,
         if acoes.conta(parte) is not None:
             rotas.append("conta")
             continue
-        if cfg.get("memoria", {}).get("ativo", False):
-            pedido_mem = memoria_fatos.intencao(parte)
-            if pedido_mem is not None:
-                rotas.append(f"memoria:{pedido_mem[0]}")
-                continue
+        if pedido_mem is not None:
+            rotas.append(f"memoria:{pedido_mem[0]}")
+            continue
         intencao = agenda.intencao(parte)
         if intencao is None and agenda.pergunta_hora(parte):
             rotas.append("hora")

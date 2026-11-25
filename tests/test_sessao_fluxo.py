@@ -29,7 +29,8 @@ CFG = tomllib.loads((PASTA / "config.toml").read_text(encoding="utf-8"))
 
 
 def rodar_sessao(cfg: dict, falas: list[str], ritmo: float = 0.05,
-                 verboso: bool = False, resposta_llm=None) -> tuple[str, list, list]:
+                 verboso: bool = False, resposta_llm=None,
+                 registro_kw: list | None = None) -> tuple[str, list, list]:
     """Roda uma sessão; cada gravação aceita vira a próxima frase de `falas` (texto, ou
     dict com o resultado do STT, como {"text": ..., "logprob": -1.2}).
 
@@ -49,8 +50,10 @@ def rodar_sessao(cfg: dict, falas: list[str], ritmo: float = 0.05,
             return {"language": "pt", "confidence": 1.0, **fala}
         return {"text": fala, "language": "pt", "confidence": 1.0}
 
-    def conversar(_cfg, texto, _mensagens=None, ferramentas=None):
+    def conversar(_cfg, texto, _mensagens=None, ferramentas=None, **kw):
         ao_llm.append(texto)
+        if registro_kw is not None:
+            registro_kw.append(kw)
         if resposta_llm is not None:  # callable(ferramentas) -> resposta, para os testes de tools
             return resposta_llm(ferramentas)
         return "Resposta do modelo."
@@ -96,6 +99,20 @@ class TestFluxoSessao(unittest.TestCase):
         saida, executados, ao_llm = rodar_sessao(self.cfg, ["a", "tchau"])
         self.assertIn("turno: filtrado", saida)
         self.assertEqual((executados, ao_llm), ([], []))
+
+    def test_motivo_agenda_dura_turnos_agenda(self):
+        registro: list[dict] = []
+        _, _, ao_llm = rodar_sessao(
+            self.cfg,
+            ["quais são as aulas de hoje", "e a outra?", "conta uma piada",
+             "me explica DNS", "tchau"],
+            registro_kw=registro,
+        )
+        self.assertEqual(ao_llm, ["e a outra?", "conta uma piada", "me explica DNS"])
+        self.assertEqual(len(registro), 3)
+        self.assertIn("agenda", registro[0]["motivos"])
+        self.assertIn("agenda", registro[1]["motivos"])
+        self.assertNotIn("agenda", registro[2]["motivos"])
 
 
 

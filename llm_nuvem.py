@@ -9,12 +9,12 @@ Controle de saldo/cota e queda para o LLM local (qwen pelo OpenJarvis):
   `cota_nuvem.json`, fora do git, zera a cada dia). Sem cota, vai direto ao local.
 - Estratégia (`estrategia`):
   - "nuvem_primeiro" (padrão): usa a nuvem sempre que houver cota/saldo.
-  - "economico": usa o qwen local em turnos simples e reserva a nuvem para turnos longos,
-    com RAG de notas ou histórico de agenda (onde o 4B teve 3/6 no eval).
+  - "economico": reserva a nuvem para turnos com motivo `rag` ou `agenda` (passados pelo claps)
+    ou com a pergunta longa.
   - "so_local": nunca chama a nuvem.
 - Erros HTTP:
-  - 402 (sem saldo/crédito): pausa por `pausa_saldo_s` (padrão 6 h);
-  - 429 (limite de uso): pausa por `pausa_cota_s` (padrão 10 min);
+  - 402 (sem saldo/crédito): pausa por `pausa_saldo_s` (padrão 6 h) (não é o caso do Gemini, mas vale para outros provedores);
+  - 429: pausa até o reset diário (cota do dia), pelo `retryDelay` (cota por minuto) ou por `pausa_cota_s`;
   - rede, timeout, 503 e outros 5xx: pausa por `pausa_falha_s` (padrão 60 s);
   - 400/401/403/404 (chave/modelo/parâmetro errado): desliga até reiniciar.
 """
@@ -24,6 +24,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import stat
 import tempfile
 import threading
@@ -32,12 +33,42 @@ import urllib.error
 import urllib.request
 from collections import deque
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from routinely import ler_env
 
 URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+
+# Motivos (vindos do claps) que justificam a nuvem no modo "economico": RAG de notas e
+# continuação de agenda, onde o qwen 4B fez 3/6 no eval agenda_memoria.
+MOTIVOS_NUVEM = frozenset({"rag", "agenda"})
+
+FUSO_COTA = ZoneInfo("America/Los_Angeles")  # a cota grátis do Gemini zera à meia-noite do Pacífico
+_RE_RETRY = re.compile(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"')
+
+
+def hoje_pacifico() -> date:
+    return datetime.now(FUSO_COTA).date()
+
+
+def segundos_ate_reset(agora: datetime | None = None) -> float:
+    """Segundos até a meia-noite do Pacífico (+1 min de folga)."""
+    agora = agora or datetime.now(FUSO_COTA)
+    amanha = (agora.astimezone(FUSO_COTA) + timedelta(days=1)).date()
+    meia_noite = datetime(amanha.year, amanha.month, amanha.day, tzinfo=FUSO_COTA)
+    return max(60.0, (meia_noite - agora).total_seconds() + 60)
+
+
+def pausa_429(corpo: str, padrao: float, agora: datetime | None = None) -> tuple[float, str]:
+    """(segundos de pausa, motivo) para um 429, lendo o corpo da resposta do Google."""
+    if "PerDay" in corpo:  # quotaId "...PerDayPerProjectPerModel..."
+        return segundos_ate_reset(agora), "cota diária esgotada (429)"
+    m = _RE_RETRY.search(corpo)
+    if m:
+        return min(padrao, float(m.group(1)) + 1), "limite por minuto (429)"
+    return padrao, "limite de uso (429)"
 
 
 class SemNuvem(Exception):
@@ -50,7 +81,7 @@ class ControladorCota:
     def __init__(self, max_por_minuto: int = 15, max_por_dia: int = 500,
                  arquivo: Path | None = None,
                  relogio: Callable[[], float] = time.monotonic,
-                 hoje: Callable[[], date] = date.today):
+                 hoje: Callable[[], date] = hoje_pacifico):
         self.max_por_minuto = max(0, int(max_por_minuto))
         self.max_por_dia = max(0, int(max_por_dia))
         self.arquivo = Path(arquivo) if arquivo is not None else None
@@ -68,7 +99,7 @@ class ControladorCota:
         try:
             dados = json.loads(self.arquivo.read_text(encoding="utf-8"))
             if dados.get("dia") == self._dia:
-                self._usados_dia = max(0, int(dados.get("usados", 0)))
+                self._usados_dia = max(self._usados_dia, int(dados.get("usados", 0)))
         except (OSError, ValueError, TypeError):
             pass
 
@@ -107,6 +138,9 @@ class ControladorCota:
     def registrar(self) -> None:
         with self._lock:
             self._atualizar_travado()
+            # Relê antes de somar: serviço e eval usam o mesmo arquivo. Sem trava entre
+            # processos: dois registros no mesmo instante podem contar como um.
+            self._carregar()
             self._recentes.append(self._relogio())
             self._usados_dia += 1
             self._salvar_travado()
@@ -126,9 +160,9 @@ class ControladorCota:
 class Gemini:
     def __init__(self, cfg: dict, chave: str,
                  abrir: Callable = urllib.request.urlopen,
-                 relogio: Callable[[], float] = time.monotonic,
+                 relogio: Callable[[], float] = time.time,
                  arquivo_cota: Path | None = None,
-                 hoje: Callable[[], date] = date.today):
+                 hoje: Callable[[], date] = hoje_pacifico):
         self.cfg, self._chave = cfg, chave
         self._abrir, self._relogio = abrir, relogio
         self.modelo = cfg.get("modelo", "gemini-3.5-flash-lite")
@@ -150,25 +184,17 @@ class Gemini:
                 and self._relogio() >= self._pausado_ate
                 and self.cota.tem_cota())
 
-    def deve_usar(self, mensagens: list[dict], ferramentas: list[dict] | None = None) -> bool:
-        """Decide se este turno deve ir para a nuvem conforme `estrategia` e cota/saldo."""
+    def deve_usar(self, mensagens: list[dict], ferramentas: list[dict] | None = None,
+                  motivos: frozenset[str] = frozenset()) -> bool:
+        """Decide se este turno vai à nuvem conforme `estrategia`, cota/saldo e `motivos`."""
         if self.estrategia == "so_local" or not self.disponivel():
             return False
         if self.estrategia != "economico":
             return True
-        # Modo econômico: reserva a nuvem para turnos onde o 4B sofre mais.
-        sys_txt = " ".join(m.get("content", "") for m in mensagens if m.get("role") == "system")
-        if "Trechos encontrados nas notas" in sys_txt:
-            return True  # RAG FTS5
-        if any("Agenda completa de " in (m.get("content") or "") for m in mensagens):
-            return True  # continuação de agenda (qwen 4B fez 3/6 no eval)
-        trocas = sum(1 for m in mensagens if m.get("role") == "assistant")
-        if trocas >= 3:
-            return True  # conversa longa
-        ultima = mensagens[-1].get("content", "") if mensagens else ""
-        if len(ultima) >= self.limiar_chars:
+        if set(motivos) & MOTIVOS_NUVEM:
             return True
-        return False
+        ultima = (mensagens[-1].get("content") or "") if mensagens else ""
+        return len(ultima) >= self.limiar_chars  # pergunta longa
 
     def _pausar(self, segundos: float, motivo: str) -> None:
         self._pausado_ate = self._relogio() + segundos
@@ -194,7 +220,12 @@ class Gemini:
             if e.code == 402:
                 self._pausar(float(self.cfg.get("pausa_saldo_s", 21600)), "sem saldo/crédito (402)")
             elif e.code == 429:
-                self._pausar(float(self.cfg.get("pausa_cota_s", 600)), "limite de uso (429)")
+                try:
+                    corpo = e.read().decode("utf-8", "replace")[:4000]
+                except Exception:
+                    corpo = ""
+                segundos, motivo = pausa_429(corpo, float(self.cfg.get("pausa_cota_s", 600)))
+                self._pausar(segundos, motivo)
             elif e.code in (400, 401, 403, 404):
                 self.desligado = True
                 print(f"  ⚠ Gemini: HTTP {e.code} (confira GEMINI_API_KEY, modelo e "
@@ -217,6 +248,14 @@ def chave(pasta: Path) -> str:
     return valor
 
 
+def arquivo_cota(c: dict, pasta: Path) -> Path | None:
+    """Arquivo da contagem diária de [llm_nuvem] (o mesmo para o serviço e os evals)."""
+    arq = c.get("arquivo_cota", "cota_nuvem.json")
+    if not arq:
+        return None
+    return Path(arq) if Path(arq).is_absolute() else pasta / arq
+
+
 def cliente(cfg: dict, pasta: Path) -> Gemini | None:
     """Gemini se [llm_nuvem] ativo e houver chave; senão None (fica só o LLM local)."""
     c = cfg.get("llm_nuvem", {})
@@ -226,6 +265,4 @@ def cliente(cfg: dict, pasta: Path) -> Gemini | None:
     if not k:
         print("  ⚠ [llm_nuvem] ativo, mas falta GEMINI_API_KEY no .env; usando o LLM local")
         return None
-    arq = c.get("arquivo_cota", "cota_nuvem.json")
-    caminho_cota = (Path(arq) if Path(arq).is_absolute() else pasta / arq) if arq else None
-    return Gemini(c, k, arquivo_cota=caminho_cota)
+    return Gemini(c, k, arquivo_cota=arquivo_cota(c, pasta))

@@ -55,6 +55,7 @@ modelo = "gemini-3.5-flash-lite"   # grátis: 15 por minuto, 500 por dia
 estrategia = "nuvem_primeiro"      # "nuvem_primeiro" | "economico" (4B simples, nuvem RAG/agenda/longo) | "so_local"
 max_por_minuto = 15                # controle local de cota por minuto (0 = sem limite)
 max_por_dia = 500                  # controle local de cota diária em cota_nuvem.json (0 = sem limite)
+turnos_agenda = 2                  # "economico": por quantos turnos após falar da agenda a nuvem responde
 reasoning_effort = "minimal"
 timeout_s = 4              # acima disso o pedido vai ao modelo local (bom: máx 1,7 s)
 pausa_falha_s = 60         # rede, timeout, 503/5xx: fica no local por este tempo
@@ -186,6 +187,9 @@ banco = "rag.db"
 pastas = ["docs", "README.md"]
 max_trechos = 3
 max_chars = 1200
+reindexar_min = 10            # reindexa as pastas em segundo plano a cada N minutos
+min_cobertura = 0.5           # fração mínima dos termos da pergunta que o trecho precisa ter
+ignorar = []                  # padrões fnmatch (nome ou caminho relativo), ex.: ["*senha*", "diario/*"]
 
 [interrupcao]
 # Enquanto o Jarvis fala ou o LLM pensa: duas palmas param e voltam a ouvir (com bipe);

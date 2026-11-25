@@ -163,10 +163,11 @@ def rotear(cfg: dict, texto: str, todas_ferramentas: list[dict] | None) -> RotaS
     """Seleciona até `max_skills` skills compatíveis com `texto` e filtra `todas_ferramentas`.
 
     - Se `[skills] ativo = false`, devolve todas as ferramentas sem filtrar.
+    - Sem ferramentas, classifica igual e devolve `ferramentas=[]`.
     - Se nenhuma skill pontuar, devolve `skills=("conversa",)` e `ferramentas=[]` (0 tools).
     """
     lista = list(todas_ferramentas or [])
-    if not lista or not ativo(cfg):
+    if not ativo(cfg):
         return RotaSkill(skills=("todas",) if lista else ("conversa",),
                          ferramentas=lista, instrucao="")
 
@@ -194,7 +195,8 @@ def rotear(cfg: dict, texto: str, todas_ferramentas: list[dict] | None) -> RotaS
         t for t in lista
         if (t.get("function") or {}).get("name") in nomes_permitidos
     ]
-    instrucoes = [sk.instrucao for sk in escolhidas if sk.instrucao]
+    # A instrução fala das ferramentas da skill: sem elas no envio, não faz sentido.
+    instrucoes = [sk.instrucao for sk in escolhidas if sk.instrucao] if filtradas else []
     return RotaSkill(
         skills=tuple(sk.nome for sk in escolhidas),
         ferramentas=filtradas,

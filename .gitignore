@@ -17,3 +17,5 @@ memoria.jsonl
 rag.db
 rag.db-*
 cota_nuvem.json
+docs/revisoes/
+.playwright-mcp/

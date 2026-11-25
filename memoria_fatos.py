@@ -22,7 +22,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
-from sessao import normalizar
+from sessao import STOPWORDS, normalizar
 
 MAX_TEXTO = 300
 
@@ -115,8 +115,13 @@ class RepositorioFatos:
             return fato
 
     def buscar(self, consulta: str) -> list[Fato]:
-        """Busca por sobreposição de tokens (sem acentos), mais relevantes primeiro."""
-        termos = {t for t in normalizar(consulta).split() if len(t) >= 2}
+        """Busca por sobreposição de tokens (sem acentos), mais relevantes primeiro.
+
+        Ignora stopwords e só devolve fatos que tenham mais da metade dos termos: o
+        resultado serve para apagar, então na dúvida não casa.
+        """
+        termos = {t for t in normalizar(consulta).split()
+                  if len(t) >= 2 and t not in STOPWORDS}
         if not termos:
             return []
         with self._lock:
@@ -124,7 +129,7 @@ class RepositorioFatos:
             for idx, fato in enumerate(self._fatos):
                 palavras = set(normalizar(fato.texto).split())
                 pontos = len(termos & palavras)
-                if pontos > 0:
+                if 2 * pontos > len(termos):
                     pontuados.append((pontos, idx, fato))
             pontuados.sort(key=lambda item: (item[0], item[1]), reverse=True)
             return [f for _, _, f in pontuados]
@@ -232,6 +237,8 @@ _NAO = frozenset({
     "para", "nada", "nem pensar",
 })
 
+_NEGACOES_CONF = frozenset({"nao", "nunca", "nem", "cancela", "cancelar"})
+
 _EXTRAS_CONF = (" jarvis ", " senhor ", " por favor ", " ai ", " ei ")
 
 
@@ -262,6 +269,13 @@ def intencao(texto: str) -> tuple[str, str] | None:
     return None
 
 
+def ocupa_fala_inteira(texto: str) -> bool:
+    """Guardar/esquecer leva a fala toda: o " e ..." faz parte do fato, não é outro pedido.
+    ("listar" não: "o que você lembra e que horas são" continua sendo dois pedidos.)"""
+    pedido = intencao(texto)
+    return pedido is not None and pedido[0] != "listar"
+
+
 def _extrair_pos_marcador(original: str, marcador: str, fallback: str) -> str:
     m = re.search(rf"\b{marcador}\s+(.+)$", original, re.IGNORECASE)
     return _limpar_conteudo(m.group(1) if m else fallback)
@@ -283,6 +297,9 @@ def resposta_confirmacao(texto: str) -> bool | None:
     if not limpo:
         return None
     palavras = limpo.split()
+    # "sim não guarda" (o STT costuma tirar as vírgulas): com negação, nunca confirma.
+    if palavras[0] in ("sim", "pode") and _NEGACOES_CONF & set(palavras):
+        return False
     if limpo in _SIM or (palavras[0] == "sim" and len(palavras) <= 6 and "mas" not in palavras):
         return True
     if palavras[0] == "pode" and len(palavras) <= 6 and bool(set(palavras[1:]) & _VERBOS_CONF):
@@ -303,3 +320,62 @@ def resumir_fatos(fatos: list[Fato], max_fala: int = 5) -> str:
         return (f"Tenho {len(fatos)} fatos na memória, senhor. "
                 f"Os últimos são: {lista}.")
     return f"Eu lembro disto, senhor: {lista}."
+
+
+class Confirmacao:
+    """Pedido de guardar/apagar à espera do "sim" do senhor (um por vez, só na sessão)."""
+
+    def __init__(self) -> None:
+        self.pendente: tuple[str, str] | None = None
+
+    def pedir(self, acao: str, dado: str) -> None:
+        self.pendente = (acao, dado)
+
+    def cancelar(self) -> bool:
+        """Descarta a pendência; True se havia uma."""
+        tinha = self.pendente is not None
+        self.pendente = None
+        return tinha
+
+    def resolver(self, texto: str, fatos: RepositorioFatos) -> tuple[str, str, bool] | None:
+        """Com pendência, interpreta `texto` -> (categoria do log, fala, mudou a memória?).
+        None se não havia pendência ou o senhor mudou de assunto (ela é descartada)."""
+        if self.pendente is None:
+            return None
+        acao, dado = self.pendente
+        self.pendente = None
+        decisao = resposta_confirmacao(texto)
+        if decisao is True:
+            if acao == "guardar":
+                fatos.adicionar(dado)
+                return f"memoria {acao} confirmada", "Guardado na memória, senhor.", True
+            fatos.remover(dado)
+            return f"memoria {acao} confirmada", "Apagado da memória, senhor.", True
+        if decisao is False:
+            fala = ("Tudo bem, não guardei, senhor." if acao == "guardar"
+                    else "Tudo bem, mantive na memória, senhor.")
+            return f"memoria {acao} cancelada", fala, False
+        return None
+
+
+def despachar(acao: str, conteudo: str, fatos: RepositorioFatos, confirmacao: Confirmacao,
+              confirmar: bool) -> tuple[str, str, bool]:
+    """Pedido de memória já reconhecido -> (categoria do log, fala, mudou a memória?)."""
+    if acao == "listar":
+        return "memoria listar", resumir_fatos(fatos.listar()), False
+    if acao == "guardar":
+        if confirmar:
+            confirmacao.pedir("guardar", conteudo)
+            return ("memoria pendente",
+                    f"Guardo isto na memória, senhor: {conteudo}? Pode confirmar?", False)
+        fatos.adicionar(conteudo)
+        return "memoria guardar", "Guardado na memória, senhor.", True
+    achados = fatos.buscar(conteudo)  # "esquecer"
+    if not achados:
+        return "memoria esquecer", "Não encontrei nada sobre isso na memória, senhor.", False
+    alvo = achados[0]
+    if confirmar:
+        confirmacao.pedir("esquecer", alvo.id)
+        return "memoria pendente", f"Apago isto da memória, senhor: {alvo.texto}?", False
+    fatos.remover(alvo.id)
+    return "memoria esquecer", "Apagado da memória, senhor.", True

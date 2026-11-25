@@ -4,11 +4,13 @@ import io
 import json
 import sys
 import tempfile
+import time
 import unittest
 import urllib.error
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 PASTA = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PASTA))
@@ -37,6 +39,10 @@ def resposta(msg):
 
 def erro_http(codigo):
     return urllib.error.HTTPError(llm_nuvem.URL, codigo, "x", {}, io.BytesIO(b"{}"))
+
+
+def erro_http_corpo(codigo, corpo: bytes):
+    return urllib.error.HTTPError(llm_nuvem.URL, codigo, "x", {}, io.BytesIO(corpo))
 
 
 class Relogio:
@@ -105,6 +111,57 @@ class TestGemini(unittest.TestCase):
                                   llm_nuvem.Gemini)
         with mock.patch.object(llm_nuvem, "chave", return_value=""), mock.patch("builtins.print"):
             self.assertIsNone(llm_nuvem.cliente({"llm_nuvem": {"ativo": True}}, PASTA))
+
+    def test_pausa_429(self):
+        agora = datetime(2026, 11, 24, 23, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
+        self.assertEqual(
+            llm_nuvem.pausa_429(
+                '... "quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier" ...',
+                600, agora=agora,
+            ),
+            (3660.0, "cota diária esgotada (429)"),
+        )
+        self.assertEqual(
+            llm_nuvem.pausa_429('{"retryDelay": "37s"}', 600),
+            (38.0, "limite por minuto (429)"),
+        )
+        self.assertEqual(
+            llm_nuvem.pausa_429('{"retryDelay": "900s"}', 600),
+            (600, "limite por minuto (429)"),
+        )
+        self.assertEqual(
+            llm_nuvem.pausa_429("", 600),
+            (600, "limite de uso (429)"),
+        )
+
+    def test_429_com_retry_delay_pausa_tempo_certo(self):
+        rel = Relogio()
+        err = erro_http_corpo(429, b'{"error": {"details": [{"retryDelay": "37s"}]}}')
+        g = gemini(mock.Mock(side_effect=err), rel)
+        with mock.patch("builtins.print"), self.assertRaises(llm_nuvem.SemNuvem):
+            g.pedir({"messages": []})
+        self.assertFalse(g.disponivel())
+        rel.t += 37
+        self.assertFalse(g.disponivel())
+        rel.t += 2
+        self.assertTrue(g.disponivel())
+
+    def test_pausa_diaria_usa_wall_clock_e_recupera_apos_salto(self):
+        self.assertIs(llm_nuvem.Gemini(CFG_N, "k")._relogio, time.time)
+        rel = Relogio()
+        err = erro_http_corpo(
+            429, b'{"error": {"details": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel"}]}}'
+        )
+        meio_dia = datetime(2026, 11, 24, 12, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
+        pausa_real = llm_nuvem.segundos_ate_reset(meio_dia)  # 12h + 1 min = 43260 s
+        g = gemini(mock.Mock(side_effect=err), rel)
+        with mock.patch("builtins.print"), \
+                mock.patch.object(llm_nuvem, "segundos_ate_reset", return_value=pausa_real), \
+                self.assertRaises(llm_nuvem.SemNuvem):
+            g.pedir({"messages": []})
+        self.assertFalse(g.disponivel())
+        rel.t += 13 * 3600  # salto de 13 h (ex.: notebook suspenso)
+        self.assertTrue(g.disponivel())
 
 
 class TestConversar(unittest.TestCase):
@@ -198,23 +255,31 @@ class TestConversar(unittest.TestCase):
         self.assertEqual(r_curto, "local")
         abrir.assert_not_called()
 
-        # Turno com RAG no system -> vai para a nuvem
-        msgs_rag = [
-            {"role": "system", "content": "Base.\nTrechos encontrados nas notas e projetos"},
-            {"role": "user", "content": "como funciona?"},
-        ]
-        r_rag, _ = self.rodar(g, mensagens=msgs_rag)
+        # Motivo explícito "rag" -> vai para a nuvem
+        r_rag, _ = self.rodar(g, mensagens=[{"role": "user", "content": "como funciona?"}],
+                              motivos=frozenset({"rag"}))
         self.assertEqual(r_rag, "nuvem")
         self.assertEqual(abrir.call_count, 1)
 
-        # Turno com agenda completa na memória -> vai para a nuvem
-        msgs_ag = [
-            {"role": "assistant", "content": "(Agenda completa de hoje, e não há mais nada nela: ...)"},
-            {"role": "user", "content": "qual o outro?"},
-        ]
-        r_ag, _ = self.rodar(g, mensagens=msgs_ag)
+        # Motivo explícito "agenda" -> vai para a nuvem
+        r_ag, _ = self.rodar(g, mensagens=[{"role": "user", "content": "qual o outro?"}],
+                             motivos=frozenset({"agenda"}))
         self.assertEqual(r_ag, "nuvem")
         self.assertEqual(abrir.call_count, 2)
+
+        # String mágica no system SEM motivo explícito -> fica no local
+        msgs_magica = [
+            {"role": "system", "content": "Base.\nTrechos encontrados nas notas e projetos"},
+            {"role": "user", "content": "como funciona?"},
+        ]
+        r_sem_motivo, _ = self.rodar(g, mensagens=msgs_magica)
+        self.assertEqual(r_sem_motivo, "local")
+        self.assertEqual(abrir.call_count, 2)
+
+        # Pergunta longa -> vai para a nuvem
+        r_longa, _ = self.rodar(g, mensagens=[{"role": "user", "content": "x" * 200}])
+        self.assertEqual(r_longa, "nuvem")
+        self.assertEqual(abrir.call_count, 3)
 
 
 if __name__ == "__main__":

@@ -1,10 +1,12 @@
 """Testes do RAG local com SQLite FTS5 (rag_fts.py + integração com skills/sessão)."""
 
 import copy
+import sqlite3
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PASTA = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PASTA))
@@ -82,6 +84,129 @@ class TestIndiceRAG(unittest.TestCase):
         self.assertIn("notas", rota.skills)
         # Pergunta sobre notas não deve disparar ferramentas de ação por engano
         self.assertEqual(rota.ferramentas, [])
+
+    def test_carregar_sem_indexar_nao_varre_pastas(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            notas = base / "notas"
+            notas.mkdir()
+            (notas / "a.md").write_text("# Nota\nconteudo", encoding="utf-8")
+            cfg = {"rag": {"ativo": True, "banco": str(base / "rag.db"), "pastas": [str(notas)]}}
+            with mock.patch.object(rag_fts.IndiceRAG, "indexar") as m_idx:
+                rag_fts.carregar(cfg, base, indexar=False)
+                self.assertEqual(m_idx.call_count, 0)
+                rag_fts.carregar(cfg, base)
+                self.assertEqual(m_idx.call_count, 1)
+
+    def test_indexacao_em_segundo_plano(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            notas = base / "notas"
+            notas.mkdir()
+            (notas / "a.md").write_text("# Piper\nvoz local rapida", encoding="utf-8")
+            cfg = {"rag": {"ativo": True, "banco": str(base / "rag.db"), "pastas": [str(notas)]}}
+            with mock.patch("builtins.print"):
+                t = rag_fts.iniciar_indexacao(cfg, base, espera=lambda s: True)
+                self.assertIsNotNone(t)
+                t.join(5)
+                self.assertFalse(t.is_alive())
+            indice = rag_fts.carregar(cfg, base, indexar=False)
+            self.assertIsNotNone(indice)
+            achados = indice.buscar("piper")
+            self.assertEqual(len(achados), 1)
+
+    def test_wal_ligado(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            banco = Path(tmp) / "x.db"
+            rag_fts.IndiceRAG(banco)
+            con = sqlite3.connect(banco)
+            try:
+                modo = con.execute("PRAGMA journal_mode").fetchone()[0]
+            finally:
+                con.close()
+            self.assertEqual(modo, "wal")
+
+    def test_cobertura_minima(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            notas = base / "notas"
+            notas.mkdir()
+            (notas / "piper.md").write_text("# Piper\nvoz local do piper rapida\n", encoding="utf-8")
+            (notas / "outra.md").write_text("# Outra\nvoz de outra coisa\n", encoding="utf-8")
+            idx = rag_fts.IndiceRAG(base / "rag.db")
+            idx.indexar([notas])
+
+            so_piper = idx.buscar("piper voz rapida")
+            self.assertEqual([t.arquivo for t in so_piper], ["piper.md"])
+
+            ambas = idx.buscar("piper voz rapida", min_cobertura=0.0)
+            self.assertEqual({t.arquivo for t in ambas}, {"piper.md", "outra.md"})
+
+    def test_ignorar_padrao(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            notas = base / "notas"
+            (notas / "diario").mkdir(parents=True)
+            (notas / "senhas.md").write_text("# Senhas\nsegredo um\n", encoding="utf-8")
+            (notas / "diario" / "hoje.md").write_text("# Hoje\nsegredo dois\n", encoding="utf-8")
+            (notas / "ok.md").write_text("# Ok\nsegredo publico\n", encoding="utf-8")
+            idx = rag_fts.IndiceRAG(base / "rag.db")
+
+            idx.indexar([notas], ignorar=("*senha*", "diario/*"))
+            self.assertEqual([t.arquivo for t in idx.buscar("segredo", limite=5)], ["ok.md"])
+
+            idx.indexar([notas], ignorar=())
+            self.assertEqual(
+                {t.arquivo for t in idx.buscar("segredo", limite=5)},
+                {"senhas.md", "hoje.md", "ok.md"},
+            )
+
+            idx.indexar([notas], ignorar=("*senha*", "diario/*"))
+            self.assertEqual([t.arquivo for t in idx.buscar("segredo", limite=5)], ["ok.md"])
+
+    def test_consulta_so_com_stopwords_nao_retorna_ruido(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            notas = base / "notas"
+            notas.mkdir()
+            (notas / "a.md").write_text("# Notas\nEu anotei que isso funciona bem.\n", encoding="utf-8")
+            idx = rag_fts.IndiceRAG(base / "rag.db")
+            idx.indexar([notas])
+            self.assertEqual(rag_fts._termos("O que eu anotei?"), [])
+            self.assertEqual(idx.buscar("O que eu anotei?"), [])
+
+    def test_busca_and_encontra_trecho_com_ambos_entre_muito_ruido(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            notas = base / "notas"
+            notas.mkdir()
+            # 30 trechos só com termo A, 80 só com termo B (passam de limite*10 = 30 no OR)
+            for i in range(30):
+                (notas / f"so_a_{i:02d}.md").write_text("# Xilofone\nxilofone\n", encoding="utf-8")
+            for i in range(80):
+                (notas / f"so_b_{i:02d}.md").write_text("# Partitura\npartitura\n", encoding="utf-8")
+            # 1 trecho maior contendo ambos os termos
+            encher = "texto generico de preenchimento " * 15
+            (notas / "alvo.md").write_text(
+                f"# Guia\n{encher}xilofone e partitura completa.\n", encoding="utf-8"
+            )
+            idx = rag_fts.IndiceRAG(base / "rag.db")
+            idx.indexar([notas])
+            achados = idx.buscar("xilofone partitura", limite=3, min_cobertura=1.0)
+            self.assertEqual([t.arquivo for t in achados], ["alvo.md"])
+
+    def test_ignorar_como_string_no_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            notas = base / "notas"
+            notas.mkdir()
+            (notas / "senhas.md").write_text("# Senhas\nsegredo um\n", encoding="utf-8")
+            (notas / "ok.md").write_text("# Ok\nsegredo publico\n", encoding="utf-8")
+            padroes = rag_fts.padroes_ignorar({"rag": {"ignorar": "*senha*"}})
+            self.assertEqual(padroes, ("*senha*",))
+            idx = rag_fts.IndiceRAG(base / "rag.db")
+            idx.indexar([notas], ignorar=padroes)
+            self.assertEqual([t.arquivo for t in idx.buscar("segredo", limite=5)], ["ok.md"])
 
 
 if __name__ == "__main__":

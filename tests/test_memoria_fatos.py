@@ -103,6 +103,38 @@ class TestIntencaoEConfirmacao(unittest.TestCase):
         self.assertIsNone(memoria_fatos.resposta_confirmacao("Que horas são?"))
         self.assertIsNone(memoria_fatos.resposta_confirmacao("Sim, mas que horas são?"))
 
+    def test_confirmacao_e_despachar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = memoria_fatos.RepositorioFatos(Path(tmp) / "m.jsonl")
+            conf = memoria_fatos.Confirmacao()
+
+            cat, fala, mudou = memoria_fatos.despachar("guardar", "gosto de chá", repo, conf, True)
+            self.assertEqual((cat, mudou), ("memoria pendente", False))
+            self.assertIn("gosto de chá", fala)
+            self.assertEqual(conf.pendente, ("guardar", "gosto de chá"))
+
+            res = conf.resolver("sim", repo)
+            self.assertEqual(res, ("memoria guardar confirmada", "Guardado na memória, senhor.", True))
+            self.assertEqual([f.texto for f in repo.listar()], ["gosto de chá"])
+            self.assertIsNone(conf.pendente)
+
+            # "não" não grava
+            memoria_fatos.despachar("guardar", "fato recusado", repo, conf, True)
+            res_nao = conf.resolver("não", repo)
+            self.assertEqual(res_nao, ("memoria guardar cancelada", "Tudo bem, não guardei, senhor.", False))
+            self.assertEqual([f.texto for f in repo.listar()], ["gosto de chá"])
+
+            # outro assunto devolve None e limpa a pendência
+            memoria_fatos.despachar("guardar", "outro fato", repo, conf, True)
+            self.assertIsNone(conf.resolver("que horas são?", repo))
+            self.assertIsNone(conf.pendente)
+            self.assertEqual([f.texto for f in repo.listar()], ["gosto de chá"])
+
+            # esquecer sem achados
+            cat_e, fala_e, mudou_e = memoria_fatos.despachar("esquecer", "astronomia", repo, conf, True)
+            self.assertEqual((cat_e, mudou_e), ("memoria esquecer", False))
+            self.assertIn("Não encontrei", fala_e)
+
 
 class TestMemoriaNaSessao(unittest.TestCase):
     def setUp(self):
@@ -132,9 +164,10 @@ class TestMemoriaNaSessao(unittest.TestCase):
                 ],
             )
             self.assertEqual(ao_llm, [])
-            self.assertIn("Guardo isto na memória, senhor: eu prefiro café sem açúcar?", saida)
+            self.assertIn("turno: memoria pendente", saida)
+            self.assertIn("(resposta com fatos da memória; fora do log)", saida)
             self.assertIn("Guardado na memória, senhor.", saida)
-            self.assertIn("eu prefiro café sem açúcar", saida)
+            self.assertNotIn("eu prefiro café sem açúcar", saida)
             self.assertIn("turno: memoria guardar confirmada", saida)
             # Persiste no disco e entra no bloco do prompt
             repo = memoria_fatos.RepositorioFatos(Path(tmp) / "memoria.jsonl")
@@ -167,9 +200,41 @@ class TestMemoriaNaSessao(unittest.TestCase):
                 cfg,
                 ["Esquece sobre editor favorito", "Sim", "tchau"],
             )
-            self.assertIn("Apago isto da memória, senhor: Meu editor favorito é VS Code?", saida3)
+            self.assertIn("turno: memoria pendente", saida3)
+            self.assertNotIn("Meu editor favorito é VS Code", saida3)
             self.assertIn("Apagado da memória, senhor.", saida3)
             self.assertEqual(memoria_fatos.RepositorioFatos(Path(tmp) / "memoria.jsonl").listar(), [])
+
+    def test_parar_cancela_pendencia_de_memoria(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = self._cfg_temp(tmp)
+            cfg["pesquisa"]["cmd"] = ["true"]
+            saida, _, _ = rodar_sessao(
+                cfg,
+                ["anota que eu gosto de chá verde", "para", "sim", "tchau"],
+            )
+            self.assertEqual(memoria_fatos.RepositorioFatos(Path(tmp) / "memoria.jsonl").listar(), [])
+            self.assertIn("turno: memoria pendente descartada", saida)
+
+    def test_log_nao_vaza_conteudo_dos_fatos(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = self._cfg_temp(tmp)
+            cfg["pesquisa"]["cmd"] = ["true"]
+            saida, _, _ = rodar_sessao(
+                cfg,
+                [
+                    "anota que minha cor favorita é azul-petróleo",
+                    "repete",
+                    "sim",
+                    "o que você lembra sobre mim",
+                    "tchau",
+                ],
+                verboso=True,
+            )
+            self.assertNotIn("azul-petróleo", saida)
+            self.assertIn("turno: memoria guardar confirmada", saida)
+            repo = memoria_fatos.RepositorioFatos(Path(tmp) / "memoria.jsonl")
+            self.assertEqual(len(repo.listar()), 1)
 
 
 if __name__ == "__main__":

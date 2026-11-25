@@ -351,7 +351,8 @@ def criar_chamador(args: argparse.Namespace, cfg: dict):
         chave = llm_nuvem.chave(PASTA)
         if not chave:
             raise SystemExit("Erro: GEMINI_API_KEY não encontrada no ambiente nem no .env.")
-        cli = llm_nuvem.Gemini(cfg_n, chave)
+        cli = llm_nuvem.Gemini(cfg_n, chave,
+                               arquivo_cota=llm_nuvem.arquivo_cota(cfg_n, PASTA))
         return cli.modelo, lambda msgs, tools: _chamar_gemini(cli, msgs, tools)
     if args.backend == "claude":
         modelo = args.modelo or "haiku"

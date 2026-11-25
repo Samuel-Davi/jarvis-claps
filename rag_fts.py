@@ -17,11 +17,15 @@ Uso pela linha de comando:
 from __future__ import annotations
 
 import argparse
+import fnmatch
+import math
 import os
 import re
 import sqlite3
 import sys
+import threading
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,7 +33,7 @@ PASTA = Path(__file__).resolve().parent
 if str(PASTA) not in sys.path:
     sys.path.insert(0, str(PASTA))
 
-from sessao import normalizar  # noqa: E402
+from sessao import STOPWORDS, normalizar  # noqa: E402
 
 EXTENSOES_PADRAO = (".md", ".txt")
 PASTAS_IGNORADAS = frozenset({
@@ -42,16 +46,11 @@ ARQUIVOS_PROIBIDOS = frozenset({
 MAX_TAMANHO_ARQUIVO = 512 * 1024  # 512 KB por nota
 MAX_TRECHO_CHARS = 700
 
-_STOPWORDS = frozenset({
-    "o", "a", "os", "as", "um", "uma", "uns", "umas", "de", "do", "da", "dos", "das",
-    "em", "no", "na", "nos", "nas", "por", "para", "pra", "com", "sem", "sobre",
-    "que", "qual", "quais", "como", "onde", "quando", "quem", "por", "porque",
-    "eu", "voce", "vc", "me", "meu", "minha", "meus", "minhas", "seu", "sua",
-    "e", "ou", "mas", "se", "nao", "sim", "esta", "ta", "estao", "tem", "tinha",
-    "foi", "ser", "sao", "era", "fala", "fale", "diz", "diga", "jarvis", "olha",
-    "ve", "veja", "busca", "buscar", "procura", "procurar", "nota", "notas",
-    "anotei", "anotacao", "anotacoes", "documento", "documentos", "arquivo", "arquivos",
-})
+_STOPWORDS = STOPWORDS | {  # mais as muletas de quem pede uma busca nas notas
+    "fala", "fale", "diz", "diga", "olha", "ve", "veja", "busca", "buscar", "procura",
+    "procurar", "nota", "notas", "anotei", "anotacao", "anotacoes", "documento",
+    "documentos", "arquivo", "arquivos",
+}
 
 
 @dataclass(frozen=True)
@@ -107,8 +106,27 @@ def fatiar_markdown(texto: str, titulo_padrao: str,
     return blocos
 
 
+def padroes_ignorar(cfg: dict) -> tuple[str, ...]:
+    bruto = cfg.get("rag", {}).get("ignorar", [])
+    if isinstance(bruto, str):
+        bruto = [bruto]
+    return tuple(str(p).lower() for p in bruto if str(p).strip())
+
+
+def _ignorado(p: Path, origem: Path, padroes: tuple[str, ...]) -> bool:
+    if not padroes:
+        return False
+    nome = p.name.lower()
+    try:
+        rel = p.relative_to(origem).as_posix().lower()
+    except ValueError:
+        rel = nome
+    return any(fnmatch.fnmatch(nome, pd) or fnmatch.fnmatch(rel, pd) for pd in padroes)
+
+
 def _coletar_arquivos(origens: list[Path],
-                      extensoes: tuple[str, ...] = EXTENSOES_PADRAO) -> list[Path]:
+                      extensoes: tuple[str, ...] = EXTENSOES_PADRAO,
+                      ignorar: tuple[str, ...] = ()) -> list[Path]:
     achados: list[Path] = []
     vistos: set[Path] = set()
     for origem in origens:
@@ -125,6 +143,8 @@ def _coletar_arquivos(origens: list[Path],
         for p in candidatos:
             if p.name.lower() in ARQUIVOS_PROIBIDOS:
                 continue
+            if _ignorado(p, origem, ignorar):
+                continue
             if p.suffix.lower() not in extensoes:
                 continue
             try:
@@ -138,15 +158,21 @@ def _coletar_arquivos(origens: list[Path],
     return achados
 
 
+def _termos(consulta: str) -> list[str]:
+    """Termos relevantes da consulta (sem stopwords), na ordem, sem repetição, até 12."""
+    termos = [t for t in normalizar(consulta).split() if len(t) >= 2 and t not in _STOPWORDS]
+    return list(dict.fromkeys(termos))[:12]
+
+
 def _query_fts(consulta: str) -> str:
     """Converte frase livre em consulta FTS5 segura (OR entre termos relevantes)."""
-    termos = [t for t in normalizar(consulta).split() if len(t) >= 2 and t not in _STOPWORDS]
-    if not termos:
-        termos = [t for t in normalizar(consulta).split() if len(t) >= 2]
-    if not termos:
-        return ""
-    unicos = list(dict.fromkeys(termos))[:12]
-    return " OR ".join(f'"{t}"' for t in unicos)
+    termos = _termos(consulta)
+    return " OR ".join(f'"{t}"' for t in termos) if termos else ""
+
+
+def _palavras(texto: str) -> set[str]:
+    # Mesmo corte do tokenizer unicode61: "_" e pontuação separam palavras.
+    return set(re.findall(r"[^\W_]+", normalizar(texto)))
 
 
 class IndiceRAG:
@@ -163,6 +189,11 @@ class IndiceRAG:
         return con
 
     def _init_schema(self) -> None:
+        con = self._conectar()
+        try:
+            con.execute("PRAGMA journal_mode=WAL")
+        finally:
+            con.close()
         with self._conectar() as con:
             con.executescript("""
                 CREATE TABLE IF NOT EXISTS arquivos (
@@ -197,9 +228,10 @@ class IndiceRAG:
             pass
 
     def indexar(self, origens: list[Path],
-                extensoes: tuple[str, ...] = EXTENSOES_PADRAO) -> dict[str, int]:
+                extensoes: tuple[str, ...] = EXTENSOES_PADRAO,
+                ignorar: tuple[str, ...] = ()) -> dict[str, int]:
         """Indexa incrementalmente: só relê arquivos novos ou modificados e limpa removidos."""
-        arquivos = _coletar_arquivos(origens, extensoes)
+        arquivos = _coletar_arquivos(origens, extensoes, ignorar)
         ativos = {str(p): p for p in arquivos}
         stats = {"indexados": 0, "inalterados": 0, "removidos": 0, "trechos": 0}
 
@@ -240,32 +272,50 @@ class IndiceRAG:
             stats["trechos"] = con.execute("SELECT COUNT(*) FROM trechos").fetchone()[0]
         return stats
 
-    def buscar(self, consulta: str, limite: int = 3) -> list[Trecho]:
-        """Busca BM25 no FTS5 (título peso 2x, corpo peso 1x)."""
-        q = _query_fts(consulta)
-        if not q or limite <= 0:
+    def buscar(self, consulta: str, limite: int = 3,
+               min_cobertura: float = 0.5) -> list[Trecho]:
+        """Busca BM25 no FTS5 (título peso 2x, corpo 1x). Tenta primeiro AND entre os termos;
+        para completar até `limite` (ou se vazia), cai no OR filtrando por `min_cobertura`."""
+        termos = _termos(consulta)
+        if not termos or limite <= 0:
             return []
+        minimo = max(1, math.ceil(len(termos) * max(0.0, min(1.0, min_cobertura))))
+        sql = """
+            SELECT t.id, t.caminho, t.titulo, t.texto,
+                   bm25(trechos_fts, 2.0, 1.0) AS score
+            FROM trechos_fts
+            JOIN trechos t ON t.id = trechos_fts.rowid
+            WHERE trechos_fts MATCH ?
+            ORDER BY score
+            LIMIT ?
+        """
+        rows: list[sqlite3.Row] = []
+        vistos: set[int] = set()
         with self._conectar() as con:
             try:
-                rows = con.execute(
-                    """
-                    SELECT t.caminho, t.titulo, t.texto,
-                           bm25(trechos_fts, 2.0, 1.0) AS score
-                    FROM trechos_fts
-                    JOIN trechos t ON t.id = trechos_fts.rowid
-                    WHERE trechos_fts MATCH ?
-                    ORDER BY score
-                    LIMIT ?
-                    """,
-                    (q, int(limite)),
-                ).fetchall()
+                if len(termos) > 1:
+                    q_and = " AND ".join(f'"{t}"' for t in termos)
+                    for r in con.execute(sql, (q_and, int(limite))).fetchall():
+                        rows.append(r)
+                        vistos.add(r["id"])
+                if len(rows) < limite and (not rows or minimo < len(termos)):
+                    q_or = " OR ".join(f'"{t}"' for t in termos)
+                    for r in con.execute(sql, (q_or, int(limite) * 10)).fetchall():
+                        if r["id"] not in vistos:
+                            rows.append(r)
+                            vistos.add(r["id"])
             except sqlite3.OperationalError:
                 return []
-        return [
-            Trecho(arquivo=Path(r["caminho"]).name, titulo=r["titulo"],
-                   texto=r["texto"], score=float(r["score"]))
-            for r in rows
-        ]
+        achados: list[Trecho] = []
+        alvo = set(termos)
+        for r in rows:
+            if len(alvo & _palavras(f"{r['titulo']} {r['texto']}")) < minimo:
+                continue
+            achados.append(Trecho(arquivo=Path(r["caminho"]).name, titulo=r["titulo"],
+                                  texto=r["texto"], score=float(r["score"])))
+            if len(achados) == limite:
+                break
+        return achados
 
     def total_trechos(self) -> int:
         with self._conectar() as con:
@@ -281,8 +331,8 @@ def resolver_pastas(cfg: dict, pasta_base: Path) -> list[Path]:
     return resultado
 
 
-def carregar(cfg: dict, pasta_base: Path) -> IndiceRAG | None:
-    """Abre e atualiza incrementalmente o índice se [rag] ativo = true; senão None."""
+def carregar(cfg: dict, pasta_base: Path, indexar: bool = True) -> IndiceRAG | None:
+    """Abre o índice se [rag] ativo = true (senão None); com `indexar`, atualiza antes."""
     r = cfg.get("rag", {})
     if not r.get("ativo", False):
         return None
@@ -290,9 +340,43 @@ def carregar(cfg: dict, pasta_base: Path) -> IndiceRAG | None:
     caminho = banco if banco.is_absolute() else pasta_base / banco
     indice = IndiceRAG(caminho)
     origens = resolver_pastas(cfg, pasta_base)
-    if origens:
-        indice.indexar(origens)
+    if indexar and origens:
+        indice.indexar(origens, ignorar=padroes_ignorar(cfg))
     return indice
+
+
+def iniciar_indexacao(cfg: dict, pasta_base: Path,
+                      espera: Callable[[float], bool] | None = None) -> threading.Thread | None:
+    """Indexa em segundo plano: uma vez ao iniciar e depois a cada [rag] reindexar_min.
+    `espera(segundos)` devolve True para parar (o padrão nunca para; a thread é daemon)."""
+    r = cfg.get("rag", {})
+    if not r.get("ativo", False):
+        return None
+    origens = resolver_pastas(cfg, pasta_base)
+    if not origens:
+        return None
+    intervalo = max(1.0, float(r.get("reindexar_min", 10))) * 60
+    esperar = espera or threading.Event().wait
+
+    def rodar() -> None:
+        try:
+            indice = carregar(cfg, pasta_base, indexar=False)
+        except (OSError, sqlite3.Error) as e:
+            print(f"  ⚠ RAG: não abriu o índice: {e}")
+            return
+        while True:
+            try:
+                st = indice.indexar(origens, ignorar=padroes_ignorar(cfg))
+                if st["indexados"] or st["removidos"]:
+                    print(f"  RAG: {st['indexados']} indexado(s), {st['removidos']} removido(s)")
+            except (OSError, sqlite3.Error) as e:
+                print(f"  ⚠ RAG: indexação falhou: {e}")
+            if esperar(intervalo):
+                return
+
+    t = threading.Thread(target=rodar, name="rag-indexar", daemon=True)
+    t.start()
+    return t
 
 
 def formatar_contexto(trechos: list[Trecho], max_chars: int = 1200) -> str:
@@ -330,7 +414,7 @@ def main(argv: list[str] | None = None) -> int:
     indice = IndiceRAG(caminho)
 
     if args.indexar or not args.buscar:
-        stats = indice.indexar(resolver_pastas(cfg, PASTA))
+        stats = indice.indexar(resolver_pastas(cfg, PASTA), ignorar=padroes_ignorar(cfg))
         print(f"RAG FTS5 ({caminho.name}): {stats['indexados']} indexados, "
               f"{stats['inalterados']} inalterados, {stats['removidos']} removidos "
               f"({stats['trechos']} trechos no total)")
