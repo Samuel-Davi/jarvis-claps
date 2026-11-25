@@ -208,6 +208,71 @@ class TestIndiceRAG(unittest.TestCase):
             idx.indexar([notas], ignorar=padroes)
             self.assertEqual([t.arquivo for t in idx.buscar("segredo", limite=5)], ["ok.md"])
 
+    def test_eh_continuacao(self):
+        ctx = ("Trechos encontrados: Resumo do que o Jarvis já faz hoje. "
+               "Fase 1 do roadmap lista wake-word, mídia e clima.")
+        for sim in ("Quais são esses itens?", "Quais são esses sete itens?",
+                    "Me explica melhor isso", "Pode detalhar?", "E o resto?",
+                    "me fala dessa fase", "o que tem nesse roadmap?",
+                    "Me explica melhor esse roadmap da fase 1"):
+            self.assertTrue(rag_fts.eh_continuacao(sim, ctx), sim)
+        for nao in ("como está o tempo hoje?", "onde está meu celular",
+                    "qual o primeiro presidente do brasil", "quais são as notícias de hoje",
+                    "fala mais de futebol", "esse jogo de hoje foi bom?",
+                    "me fala desse jogo de hoje", "esse filme é bom?",
+                    "Me conta uma piada", ""):
+            self.assertFalse(rag_fts.eh_continuacao(nao, ctx), nao)
+
+    def test_rag_continua_so_em_acompanhamento_sem_forcar_nuvem(self):
+        import claps
+        from test_sessao_fluxo import rodar_sessao
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            notas = base / "notas"
+            notas.mkdir()
+            (notas / "roadmap.md").write_text(
+                "# Fase 1\nOs itens da fase 1 sao wake-word, midia e clima.\n",
+                encoding="utf-8",
+            )
+            banco = base / "rag.db"
+            rag_fts.IndiceRAG(banco).indexar([notas])
+            cfg = copy.deepcopy(CFG)
+            cfg["rag"].update({"ativo": True, "banco": str(banco), "pastas": [str(notas)],
+                               "turnos_continuacao": 2})
+            registro: list[dict] = []
+            extras: list[str] = []
+            aplicar_real = skills.aplicar_instrucao
+
+            def capturar_extra(msgs, extra):
+                extras.append(extra)
+                return aplicar_real(msgs, extra)
+
+            with mock.patch.object(claps.skills, "aplicar_instrucao", capturar_extra):
+                rodar_sessao(
+                    cfg,
+                    [
+                        "O que tem na fase 1 do roadmap?",
+                        "Quais são esses itens?",
+                        "Me conta uma piada",
+                        "Me explica isso melhor",
+                        "tchau",
+                    ],
+                    registro_kw=registro,
+                )
+            self.assertEqual(len(registro), 4)
+            # 1) Busca inicial: injeta notas e marca motivo "rag"
+            self.assertIn("rag", registro[0]["motivos"])
+            self.assertIn("roadmap.md", extras[0])
+            # 2) Acompanhamento: injeta notas, mas NÃO força nuvem (sem "rag" em motivos)
+            self.assertNotIn("rag", registro[1]["motivos"])
+            self.assertIn("roadmap.md", extras[1])
+            # 3) Turno sem relação: sem notas, sem "rag" e limpa o contexto anterior
+            self.assertNotIn("rag", registro[2]["motivos"])
+            self.assertEqual(extras[2], "")
+            # 4) Após mudar de assunto, anáfora não vaza notas antigas
+            self.assertNotIn("rag", registro[3]["motivos"])
+            self.assertEqual(extras[3], "")
+
 
 if __name__ == "__main__":
     unittest.main()

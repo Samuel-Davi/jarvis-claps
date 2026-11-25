@@ -300,6 +300,10 @@ def saudacao(cfg: dict, agora: datetime | None = None) -> str:
 
 FRASES_ENCERRAR_PADRAO = ("encerrar", "encerrar sessão", "pode encerrar", "pode parar", "tchau",
                           "até logo", "até mais", "valeu jarvis", "obrigado jarvis")
+PALAVRAS_DESPERTAR_PADRAO = ("jarvis", "jarves", "djarvis")
+FRASES_DESARMAR_PADRAO = ("volta para palmas", "volta pra palmas", "voltar para palmas",
+                          "voltar pra palmas", "modo palmas", "modo espera")
+_PREFIXOS_DESPERTAR = frozenset({"ei", "ok", "oi"})
 
 
 _PARAR = frozenset({"para", "pare", "chega", "silencio", "espera", "pera", "perai",
@@ -365,6 +369,49 @@ def eh_encerramento(cfg: dict, texto: str) -> bool:
             antes = set(toks[:i])
             depois = toks[i + len(frase):]
             if _so_extras(depois, _EXTRAS + _AGRADECIMENTOS) and not antes & (_NEGACOES | _PERGUNTAS):
+                return True
+    return False
+
+
+def eh_despertar(cfg: dict, texto: str) -> str | None:
+    """Se `texto` começa pela palavra de despertar (após 'ei'/'ok'/'oi' opcionais),
+    devolve o resto do pedido ("" se só chamou), preservando acentos/pontuação; senão None.
+
+    Não usa `tokens()`, de propósito: artigos como "o" ("o jarvis é legal") não são
+    ignorados, então a fala sobre o Jarvis não dispara o despertar.
+    """
+    d = cfg.get("despertar", {})
+    palavras = {normalizar(p) for p in d.get("palavras", PALAVRAS_DESPERTAR_PADRAO) if normalizar(p)}
+    if not palavras:
+        return None
+    itens = [(normalizar(m.group(0)), m.end()) for m in re.finditer(r"[^\W_]+", texto)]
+    i = 0
+    while i < len(itens) and itens[i][0] in _PREFIXOS_DESPERTAR:
+        if i + 1 < len(itens) and f"{itens[i][0]} {itens[i + 1][0]}" in palavras:
+            return texto[itens[i + 1][1]:].lstrip(" \t,.:;!?-—").strip()
+        i += 1
+    if i >= len(itens):
+        return None
+    if itens[i][0] in palavras:
+        return texto[itens[i][1]:].lstrip(" \t,.:;!?-—").strip()
+    if i + 1 < len(itens) and f"{itens[i][0]} {itens[i + 1][0]}" in palavras:
+        return texto[itens[i + 1][1]:].lstrip(" \t,.:;!?-—").strip()
+    return None
+
+
+def eh_desarmar(cfg: dict, texto: str) -> bool:
+    """Frase de [despertar] frases_desarmar com apenas extras nas pontas (sem negação/pergunta)."""
+    if texto.rstrip().endswith("?"):
+        return False
+    toks = tokens(texto)
+    for f in cfg.get("despertar", {}).get("frases_desarmar", FRASES_DESARMAR_PADRAO):
+        frase = tokens(f)
+        for i in _posicoes(toks, frase) if frase else []:
+            antes = toks[:i]
+            depois = toks[i + len(frase):]
+            if (not _NEGACOES & set(antes)
+                    and _so_extras(antes)
+                    and _so_extras(depois, _EXTRAS + _AGRADECIMENTOS)):
                 return True
     return False
 

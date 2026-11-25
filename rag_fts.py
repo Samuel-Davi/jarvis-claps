@@ -379,6 +379,68 @@ def iniciar_indexacao(cfg: dict, pasta_base: Path,
     return t
 
 
+_ANAFORA_DIRETA = frozenset({
+    "isso", "disso", "nisso", "isto", "aquilo",
+    "eles", "elas", "deles", "delas", "nele", "nela", "neles", "nelas",
+    "detalha", "detalhe", "detalhar",
+})
+_DETERMINANTES = frozenset({
+    "esse", "essa", "esses", "essas",
+    "desse", "dessa", "desses", "dessas",
+    "nesse", "nessa", "nesses", "nessas",
+    "aquele", "aquela", "aqueles", "aquelas",
+    "daquele", "daquela", "daqueles", "daquelas",
+    "naquele", "naquela", "naqueles", "naquelas",
+})
+_FRASES_CONTINUACAO = (
+    "mais sobre isso", "fala mais disso", "explica melhor", "como assim", "e o resto",
+)
+_SUBSTANTIVOS_GENERICOS = frozenset({
+    "item", "itens", "ponto", "pontos", "parte", "partes", "coisa", "coisas",
+    "lista", "assunto", "tema", "topico", "topicos", "passo", "passos",
+    "bloco", "blocos", "ideia", "ideias", "detalhe", "detalhes",
+})
+# Palavras genéricas comuns em qualquer nota (ex.: "hoje", "bom") que não provam mesmo assunto.
+_PALAVRAS_COMUNS_CONT = frozenset({
+    "hoje", "ontem", "amanha", "agora", "depois", "antes", "ainda", "sempre",
+    "nunca", "aqui", "ali", "bom", "boa", "bem", "mal", "ruim", "melhor", "pior",
+    "muito", "muita", "pouco", "mais", "menos", "tudo", "nada", "todo", "toda",
+    "todos", "todas", "pode", "vai", "faz", "fazer", "ter", "dar", "ver", "dia",
+    "vez", "tempo", "forma", "jeito", "modo", "uso", "usar", "usando",
+})
+MAX_PALAVRAS_CONTINUACAO = 5
+
+
+def eh_continuacao(texto: str, contexto_anterior: str = "") -> bool:
+    """True se `texto` parece acompanhamento anafórico do turno anterior.
+
+    Exige pista anafórica (pronome/frase) e que a fala seja curta (até 5 palavras,
+    sem substantivo novo fora do contexto) ou compartilhe termo relevante com
+    `contexto_anterior`.
+    """
+    norm = normalizar(texto)
+    if not norm:
+        return False
+    lista = norm.split()
+    palavras = set(lista)
+    tem_direta = bool(palavras & _ANAFORA_DIRETA) or any(f in norm for f in _FRASES_CONTINUACAO)
+    tem_det = bool(palavras & _DETERMINANTES)
+    if not tem_direta and not tem_det:
+        return False
+    ignorar = _STOPWORDS | _PALAVRAS_COMUNS_CONT
+    termos_ctx = _palavras(contexto_anterior) - ignorar if contexto_anterior else set()
+    termos_fala = {t for t in _termos(texto)
+                   if t not in _ANAFORA_DIRETA and t not in _DETERMINANTES
+                   and t not in _PALAVRAS_COMUNS_CONT}
+    if termos_ctx and (termos_fala & termos_ctx):
+        return True
+    if len(lista) > MAX_PALAVRAS_CONTINUACAO:
+        return False
+    if tem_direta:
+        return True
+    return bool(termos_fala & _SUBSTANTIVOS_GENERICOS)
+
+
 def formatar_contexto(trechos: list[Trecho], max_chars: int = 1200) -> str:
     """Monta um bloco compacto de trechos recuperados para injetar só neste turno."""
     if not trechos:

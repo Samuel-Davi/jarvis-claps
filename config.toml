@@ -18,6 +18,21 @@ intervalo_max_s = 1.0      # tempo máximo entre a 1ª e a 2ª palma
 espera_apos_ativar_s = 2.0 # ignora palmas por este tempo ao (re)abrir o microfone; deve ser
                            # >= descartar_abertura_s para cobrir o transitório de abertura
 
+[despertar]
+# Acordar por voz após a 1ª sessão aberta por palmas (RMS + Silero VAD + Whisper já carregado).
+# Fala recusada não entra no log; se o STT cair para a CPU, o despertar por voz desliga sozinho.
+ativo = true
+apos_palmas = true             # true = só arma depois da 1ª sessão por palmas (zera ao reiniciar)
+palavras = ["jarvis", "jarves", "jarviz", "javis", "djarvis"]
+silencio_rms = 0.022           # um pouco mais sensível que [gravacao] para "Jarvis" em voz normal
+silencio_s = 0.8               # espera menos silêncio que a sessão para acordar mais rápido
+min_logprob = -1.3             # palavra única costuma ter logprob menor que frase longa (-0,8)
+max_fala_s = 6.0               # fala mais longa (TV/conversa contínua) é descartada sem STT
+min_fala_s = 0.12              # som muito curto (clique/tosse) é ignorado sem STT
+intervalo_min_s = 0.5          # espera mínima entre duas tentativas de despertar
+frases_desarmar = ["volta para palmas", "volta pra palmas", "voltar para palmas",
+                   "voltar pra palmas", "modo palmas", "modo espera"]
+
 [gravacao]
 # RMS medido sem o DC offset do microfone e suavizado (mediana móvel).
 silencio_rms = 0.032       # RMS suavizado abaixo disso = silêncio (ajuste com --calibrar)
@@ -135,9 +150,10 @@ frases_encerrar = ["encerrar", "encerrar sessão", "pode encerrar", "pode parar"
 # O LLM escolhe uma ação desta lista fechada quando a fala não casou com nenhum comando,
 # pesquisa, conta, hora ou agenda: abrir_programa (só os [comandos.*]), pesquisar_na_internet
 # ([pesquisa]), estado_do_pc (bateria, memória, processador, disco, GPU; só leitura) e volume
-# (wpctl, 0 a 100). O código valida e executa (ferramentas.py); com "não"/"nunca"/"nem" na
-# fala nada roda. Medido com o qwen3.5:4b: 29/30 frases certas, ~0,9 s.
+# (wpctl, 0 a volume_max). O código valida e executa (ferramentas.py); com "não"/"nunca"/"nem" na
+# fala nada que altera o PC roda. Medido com o qwen3.5:4b: 29/30 frases certas, ~0,9 s.
 ativo = true
+volume_max = 140             # amplificação máxima permitida (100 a 150%)
 system_prompt = """
 Você é o Jarvis, assistente por voz do senhor. Responda em português, direto ao ponto, em uma frase curta; use duas só se for indispensável. Trate o usuário por "senhor", sem dizer o nome dele. Não cumprimente, não repita a pergunta, não ofereça mais ajuda e não use listas nem markdown.
 Você tem ferramentas. Quando o senhor pedir para abrir algo, pesquisar, saber de fatos atuais (notícias, jogos, preços, cotações), ver bateria, memória, processador, disco ou placa de vídeo, ou mudar o volume, chame a ferramenta certa em vez de responder. Nunca invente números do computador: eles só vêm da ferramenta estado_do_pc.
@@ -185,8 +201,9 @@ porta = 8766
 ativo = true
 banco = "rag.db"
 pastas = ["docs", "README.md"]
-max_trechos = 3
-max_chars = 1200
+max_trechos = 4
+max_chars = 1600
+turnos_continuacao = 2        # reaproveita o último contexto RAG em perguntas de acompanhamento
 reindexar_min = 10            # reindexa as pastas em segundo plano a cada N minutos
 min_cobertura = 0.5           # fração mínima dos termos da pergunta que o trecho precisa ter
 ignorar = []                  # padrões fnmatch (nome ou caminho relativo), ex.: ["*senha*", "diario/*"]

@@ -89,7 +89,12 @@ class TestIntencaoEConfirmacao(unittest.TestCase):
         )
         self.assertEqual(memoria_fatos.intencao("Beleza, então, você tem algo salvo na memória?"),
                          ("listar", ""))
+        self.assertEqual(memoria_fatos.intencao("O que você tem na sua memória?"), ("listar", ""))
+        self.assertEqual(memoria_fatos.intencao("O que está na sua memória?"), ("listar", ""))
         self.assertEqual(memoria_fatos.intencao("O que você lembra sobre mim?"), ("listar", ""))
+        # Memória RAM / hardware não dispara listagem de fatos
+        self.assertIsNone(memoria_fatos.intencao("O que tem na sua memória RAM?"))
+        self.assertIsNone(memoria_fatos.intencao("O que está na memória do computador?"))
         # Negação e agenda não disparam memória
         self.assertIsNone(memoria_fatos.intencao("Não anota que eu gosto de chuva"))
         self.assertIsNone(memoria_fatos.intencao("Me lembre as aulas de amanhã"))

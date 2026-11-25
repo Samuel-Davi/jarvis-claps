@@ -26,8 +26,17 @@ MAX_CHAMADAS = 3  # tool_calls executadas por resposta
 NOMES = ("abrir_programa", "pesquisar_na_internet", "estado_do_pc", "volume")
 _NEGACOES = frozenset({"nao", "nunca", "nem"})
 _ITENS_PC = ("bateria", "memoria", "processador", "disco", "gpu", "tudo")
-_ACOES_VOLUME = ("aumentar", "diminuir", "mudo", "tirar_mudo", "definir")
+_ACOES_VOLUME = ("aumentar", "diminuir", "mudo", "tirar_mudo", "definir", "consultar")
 PASSO_VOLUME = 10  # % por "aumenta"/"diminui"
+MAX_VOLUME = 140   # amplificação máxima permitida (%), configurável em [ferramentas] volume_max
+
+
+def _volume_max(cfg: dict) -> int:
+    bruto = cfg.get("ferramentas", {}).get("volume_max", MAX_VOLUME)
+    try:
+        return max(100, min(150, int(bruto)))
+    except (TypeError, ValueError):
+        return MAX_VOLUME
 
 
 def ativas(cfg: dict) -> bool:
@@ -68,12 +77,15 @@ def definicoes(cfg: dict) -> list[dict]:
         "description": "Diz bateria, memória RAM, processador, disco ou GPU do computador.",
         "parameters": {"type": "object", "properties": {
             "item": {"type": "string", "enum": list(_ITENS_PC)}}, "required": ["item"]}}})
+    vol_max = _volume_max(cfg)
     tools.append({"type": "function", "function": {
         "name": "volume",
-        "description": "Muda o volume do som do computador.",
+        "description": (f"Consulta ou muda o volume do som do computador (0 a {vol_max}%). "
+                        "Use acao='consultar' para saber o volume atual; 'definir' com nivel "
+                        "para um valor exato (ex.: 'diminui para 20%' -> acao='definir', nivel=20)."),
         "parameters": {"type": "object", "properties": {
             "acao": {"type": "string", "enum": list(_ACOES_VOLUME)},
-            "nivel": {"type": "integer", "description": "0 a 100, só com definir"}},
+            "nivel": {"type": "integer", "description": f"0 a {vol_max}, só com definir"}},
             "required": ["acao"]}}})
     return tools
 
@@ -110,11 +122,13 @@ def executar(cfg: dict, chamadas: list[dict], fala: str,
         if nome not in NOMES:
             feitas.append(("desconhecida", "Não sei fazer isso ainda, senhor."))
             continue
-        if negado and nome != "estado_do_pc":
-            feitas.append((nome, "Certo, senhor."))
-            continue
         try:
             args = _argumentos(chamada)
+            somente_leitura = (nome == "estado_do_pc"
+                               or (nome == "volume" and args.get("acao") == "consultar"))
+            if negado and not somente_leitura:
+                feitas.append((nome, "Certo, senhor."))
+                continue
             feitas.append((nome, _FUNCOES[nome](cfg, args, executar_cmd)))
         except ValueError as e:
             print(f"  ⚠ ferramenta {nome}: {e}")  # o erro, nunca os argumentos
@@ -234,33 +248,44 @@ def _wpctl(*args: str) -> str:
                           check=True).stdout
 
 
-def volume_atual() -> int:
-    m = re.search(r"Volume:\s*([\d.]+)", _wpctl("get-volume", ALVO_SOM))
+def _ler_volume() -> tuple[int, bool]:
+    saida = _wpctl("get-volume", ALVO_SOM)
+    m = re.search(r"Volume:\s*([\d.]+)", saida)
     if not m:
         raise RuntimeError("volume ilegível")
-    return round(float(m.group(1)) * 100)
+    return round(float(m.group(1)) * 100), "[MUTED]" in saida
 
 
-def _volume(_cfg: dict, args: dict, _executar_cmd=None) -> str:
+def volume_atual() -> int:
+    return _ler_volume()[0]
+
+
+def _volume(cfg: dict, args: dict, _executar_cmd=None) -> str:
     acao = args.get("acao")
     if acao not in _ACOES_VOLUME:
         raise ValueError("ação de volume fora da lista")
+    if acao == "consultar":
+        atual, mudo = _ler_volume()
+        return f"O volume está em {atual} por cento{', no mudo' if mudo else ''}, senhor."
     if acao == "mudo":
         _wpctl("set-mute", ALVO_SOM, "1")
         return "Som desligado, senhor."
     if acao == "tirar_mudo":
         _wpctl("set-mute", ALVO_SOM, "0")
         return "Som ligado, senhor."
+    vol_max = _volume_max(cfg)
     if acao == "definir":
         nivel = args.get("nivel")
         if isinstance(nivel, bool) or not isinstance(nivel, (int, float)):
             raise ValueError("nível ausente")
-        alvo = int(nivel)
+        pedido = int(nivel)
     else:
-        alvo = volume_atual() + (PASSO_VOLUME if acao == "aumentar" else -PASSO_VOLUME)
-    alvo = max(0, min(100, alvo))
+        pedido = volume_atual() + (PASSO_VOLUME if acao == "aumentar" else -PASSO_VOLUME)
+    alvo = max(0, min(vol_max, pedido))
     _wpctl("set-mute", ALVO_SOM, "0")
     _wpctl("set-volume", ALVO_SOM, f"{alvo / 100:.2f}")
+    if pedido > vol_max:
+        return f"O limite máximo é {vol_max} por cento. Volume em {alvo} por cento, senhor."
     return f"Volume em {alvo} por cento, senhor."
 
 

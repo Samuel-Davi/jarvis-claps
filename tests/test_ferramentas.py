@@ -100,18 +100,30 @@ class TestVolume(unittest.TestCase):
     def tearDown(self):
         self.p.stop()
 
-    def test_aumentar_limita_em_100(self):
+    def test_aumentar_amplifica_ate_140(self):
         r = ferramentas.executar(CFG, [chamada("volume", acao="aumentar")], "aumenta")
-        self.assertEqual(r[0][1], "Volume em 100 por cento, senhor.")
-        self.assertIn(("set-volume", ferramentas.ALVO_SOM, "1.00"), self.chamadas)
+        self.assertEqual(r[0][1], "Volume em 105 por cento, senhor.")
+        self.assertIn(("set-volume", ferramentas.ALVO_SOM, "1.05"), self.chamadas)
 
-    def test_definir_e_mudo(self):
-        ferramentas.executar(CFG, [chamada("volume", acao="definir", nivel=300)], "x")
-        self.assertIn(("set-volume", ferramentas.ALVO_SOM, "1.00"), self.chamadas)
+    def test_definir_limite_mudo_e_consultar(self):
+        r = ferramentas.executar(CFG, [chamada("volume", acao="definir", nivel=300)], "x")
+        self.assertIn(("set-volume", ferramentas.ALVO_SOM, "1.40"), self.chamadas)
+        self.assertIn("limite máximo é 140", r[0][1])
+        r = ferramentas.executar(CFG, [chamada("volume", acao="consultar")], "quanto está o volume?")
+        self.assertEqual(r[0][1], "O volume está em 95 por cento, senhor.")
+        # Leitura de volume roda mesmo com negação na frase ("não sei quanto está o volume")
+        r = ferramentas.executar(CFG, [chamada("volume", acao="consultar")],
+                                 "não sei quanto está o volume agora")
+        self.assertEqual(r[0][1], "O volume está em 95 por cento, senhor.")
         r = ferramentas.executar(CFG, [chamada("volume", acao="mudo")], "silencia")
         self.assertEqual(r[0][1], "Som desligado, senhor.")
         r = ferramentas.executar(CFG, [chamada("volume", acao="definir")], "x")
         self.assertEqual(r[0][1], "Não entendi o pedido, senhor.")
+
+    def test_consultar_volume_no_mudo(self):
+        with mock.patch.object(ferramentas, "_wpctl", lambda *a: "Volume: 0.40 [MUTED]\n"):
+            r = ferramentas.executar(CFG, [chamada("volume", acao="consultar")], "volume?")
+        self.assertEqual(r[0][1], "O volume está em 40 por cento, no mudo, senhor.")
 
 
 class TestEstadoDoPc(unittest.TestCase):

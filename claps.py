@@ -53,8 +53,8 @@ CONFIG_PADRAO = PASTA / "config.toml"
 if str(PASTA) not in sys.path:
     sys.path.insert(0, str(PASTA))
 from sessao import (FiltroTranscricao, Memoria, achar_comando, agora_no_fuso,  # noqa: E402
-                    carregar_comandos, com_data, eh_encerramento, eh_parar, eh_repetir,
-                    executar_comando,
+                    carregar_comandos, com_data, eh_desarmar, eh_despertar, eh_encerramento,
+                    eh_parar, eh_repetir, executar_comando,
                     encurtar_resposta, expandir_abrir,
                     prefixo_data, saudacao)
 import agenda  # noqa: E402
@@ -799,6 +799,119 @@ def posicionar_apos_bipe(cfg: dict, mic: Microfone) -> None:
 PALMAS = object()  # sentinela de gravar_fala: duas palmas durante a espera pela fala
 
 
+class CapturaFala:
+    """Captura incremental de fala por RMS suavizado (mediana móvel) e fim por silêncio.
+
+    Reutilizada por `gravar_fala` (dentro da sessão) e por `modo_escuta` (despertar por voz).
+    Com `max_fala_s` e `descartar_longa=True`, falas contínuas acima do limite (ex.: TV ou
+    conversa longa) são descartadas sem transcrever e a captura aguarda o silêncio voltar.
+    """
+
+    def __init__(self, cfg: dict, taxa: int, amostras_bloco: int, *,
+                 silencio_rms: float | None = None,
+                 silencio_s: float | None = None,
+                 max_fala_s: float | None = None,
+                 descartar_longa: bool = False):
+        g = cfg["gravacao"]
+        self.taxa = int(taxa)
+        self.amostras_bloco = int(amostras_bloco)
+        self.bloco_s = self.amostras_bloco / self.taxa
+        self.lim = float(g["silencio_rms"] if silencio_rms is None else silencio_rms)
+        self.n_suav = int(g["suavizacao_blocos"])
+        self.n_inicio = int(g["inicio_fala_blocos"])
+        self.silencio_s = float(g["silencio_s"] if silencio_s is None else silencio_s)
+        self.manter_silencio_s = float(g["manter_silencio_s"])
+        self.max_fala_s = float(max_fala_s) if max_fala_s is not None else None
+        self.descartar_longa = bool(descartar_longa)
+        self.reiniciar()
+
+    def reiniciar(self) -> None:
+        # Blocos recentes guardados antes de confirmar a fala, para não cortar o começo.
+        self._pre: deque[tuple[np.ndarray, float, float]] = deque(
+            maxlen=self.n_suav + self.n_inicio + 5)
+        self._mm = MedianaMovel(self.n_suav)
+        self.blocos: list[np.ndarray] = []
+        self.rms_brutos: list[float] = []
+        self.suaves: list[float] = []
+        self.blocos_com_som = 0  # blocos até o último bloco suavizado acima do limiar
+        self._acima_seguidos = 0
+        self.falando = False
+        self._aguardando_silencio = False
+        self.inicio_fala = 0.0
+        self.ultimo_som = 0.0
+        self.suave = 0.0
+        self.fala_s = 0.0
+        self.n_enviados = 0
+        self.motivo = "silêncio"
+
+    def _montar_wav(self, t: float, motivo: str) -> bytes:
+        self.motivo = motivo
+        self.fala_s = max(0.0, self.ultimo_som - self.inicio_fala)
+        manter = self.blocos_com_som + math.ceil(self.manter_silencio_s / self.bloco_s)
+        enviado = self.blocos[:manter]
+        self.n_enviados = len(enviado)
+        audio = np.concatenate(enviado)
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(self.taxa)
+            w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
+        return buf.getvalue()
+
+    def finalizar(self, t: float, motivo: str = "silêncio") -> bytes | None:
+        """Encerra a captura atual; devolve WAV se houve fala, ou None."""
+        if not self.falando:
+            return None
+        return self._montar_wav(t, motivo)
+
+    def processar(self, bloco: np.ndarray, t: float, *,
+                  rms: float | None = None) -> bytes | None:
+        """Processa um bloco em `t` (s). Retorna WAV quando a fala termina."""
+        if rms is None:
+            _, rms = medir(bloco)
+        suave = self._mm.adicionar(rms)
+        self.suave = suave
+
+        if self._aguardando_silencio:
+            if suave >= self.lim:
+                self.ultimo_som = t
+            elif t - self.ultimo_som >= self.silencio_s:
+                self.reiniciar()
+            return None
+
+        if not self.falando:
+            self._pre.append((bloco, rms, suave))
+            self._acima_seguidos = self._acima_seguidos + 1 if suave >= self.lim else 0
+            if self._acima_seguidos >= self.n_inicio:
+                self.falando = True
+                for b, r, s in self._pre:
+                    self.blocos.append(b)
+                    self.rms_brutos.append(r)
+                    self.suaves.append(s)
+                self.blocos_com_som = len(self.blocos)
+                self.ultimo_som = self.inicio_fala = t
+            return None
+
+        self.blocos.append(bloco)
+        self.rms_brutos.append(rms)
+        self.suaves.append(suave)
+        if suave >= self.lim:
+            self.ultimo_som = t
+            self.blocos_com_som = len(self.blocos)
+            if self.max_fala_s is not None and t - self.inicio_fala >= self.max_fala_s:
+                if self.descartar_longa:
+                    ultimo = t
+                    self.reiniciar()
+                    self._aguardando_silencio = True
+                    self.ultimo_som = ultimo
+                    return None
+                return self._montar_wav(t, "limite máximo")
+        elif t - self.ultimo_som >= self.silencio_s:
+            return self._montar_wav(t, "silêncio")
+        return None
+
+
 def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False,
                 espera_fala_s: float | None = None,
                 detector: "DetectorPalmas | None" = None,
@@ -814,100 +927,56 @@ def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False,
     silencio_s (espera do silêncio), fala_s, t_parou (time.monotonic() do fim da fala) e motivo.
     """
     g = cfg["gravacao"]
-    lim = float(g["silencio_rms"])
     espera = float(g["espera_fala_s"] if espera_fala_s is None else espera_fala_s)
-    n_suav = int(g["suavizacao_blocos"])
-    n_inicio = int(g["inicio_fala_blocos"])
-    bloco_s = mic.amostras_bloco / mic.taxa
-    # Blocos recentes guardados antes de confirmar a fala, para não cortar o começo.
-    pre: deque[tuple[np.ndarray, float, float]] = deque(maxlen=n_suav + n_inicio + 5)
-    mm = MedianaMovel(n_suav)
-
-    blocos: list[np.ndarray] = []
-    rms_brutos: list[float] = []
-    suaves: list[float] = []
-    blocos_com_som = 0  # quantos blocos havia até o último bloco suavizado acima do limiar
-    acima_seguidos = 0
-    falando = False
+    cap = CapturaFala(cfg, mic.taxa, mic.amostras_bloco)
     inicio = mic.tempo
-    ultimo_som = inicio
-    inicio_fala = inicio
     proximo_medidor = 0.0
-    motivo = "silêncio"
+    wav: bytes | None = None
 
     while True:
         bloco = mic.ler_bloco()
         t = mic.tempo
         pico, rms = medir(bloco)
-        suave = mm.adicionar(rms)
+        if not cap.falando and detector is not None and detector.processar(pico, t):
+            return PALMAS
+        wav = cap.processar(bloco, t, rms=rms)
         if ao_nivel is not None:
-            ao_nivel(suave)
-
-        if not falando:
-            if detector is not None and detector.processar(pico, t):
-                return PALMAS
-            pre.append((bloco, rms, suave))
-            acima_seguidos = acima_seguidos + 1 if suave >= lim else 0
-            if acima_seguidos >= n_inicio:
-                falando = True
-                for b, r, s in pre:
-                    blocos.append(b)
-                    rms_brutos.append(r)
-                    suaves.append(s)
-                blocos_com_som = len(blocos)
-                ultimo_som = inicio_fala = t
-            elif t - inicio >= espera:
-                if verboso:
-                    print(f"\r  nenhuma fala acima de {lim:.3f} em {espera:.0f} s"
-                          f" (último RMS suavizado {suave:.3f})" + " " * 10)
-                return None
-        else:
-            blocos.append(bloco)
-            rms_brutos.append(rms)
-            suaves.append(suave)
-            if suave >= lim:
-                ultimo_som = t
-                blocos_com_som = len(blocos)
-            elif t - ultimo_som >= g["silencio_s"]:
-                break
+            ao_nivel(cap.suave)
+        if wav is not None:
+            break
+        if not cap.falando and t - inicio >= espera:
+            if verboso:
+                print(f"\r  nenhuma fala acima de {cap.lim:.3f} em {espera:.0f} s"
+                      f" (último RMS suavizado {cap.suave:.3f})" + " " * 10)
+            return None
 
         if verboso and t >= proximo_medidor:
-            print(f"\r  {t - inicio:4.1f}s  rms suav {suave:.3f}  limiar {lim:.3f}  "
-                  f"{'FALANDO' if falando else 'esperando'}   ", end="", flush=True)
+            print(f"\r  {t - inicio:4.1f}s  rms suav {cap.suave:.3f}  limiar {cap.lim:.3f}  "
+                  f"{'FALANDO' if cap.falando else 'esperando'}   ", end="", flush=True)
             proximo_medidor = t + 0.1
         if t - inicio >= g["max_gravacao_s"]:
-            motivo = "limite máximo"
+            wav = cap.finalizar(t, "limite máximo")
             break
 
-    if not falando:
+    if wav is None:
         # Limite atingido antes de a fala começar (na sessão, a espera pode passar de
         # max_gravacao_s): mesmo resultado de "ninguém falou".
         if verboso:
-            print(f"\r  nenhuma fala acima de {lim:.3f} até o limite de gravação" + " " * 10)
+            print(f"\r  nenhuma fala acima de {cap.lim:.3f} até o limite de gravação" + " " * 10)
         return None
 
     if medidas is not None:
         # O stream é lido em tempo real, então "agora - silêncio" é quando a fala acabou.
-        medidas.update(silencio_s=t - ultimo_som, fala_s=ultimo_som - inicio_fala,
-                       t_parou=time.monotonic() - (t - ultimo_som), motivo=motivo)
+        medidas.update(silencio_s=t - cap.ultimo_som, fala_s=cap.fala_s,
+                       t_parou=time.monotonic() - (t - cap.ultimo_som), motivo=cap.motivo)
 
-    # Corta o silêncio final, mantendo só `manter_silencio_s` depois do último som.
-    manter = blocos_com_som + math.ceil(float(g["manter_silencio_s"]) / bloco_s)
-    enviado = blocos[:manter]
     if verboso:
         print()
-        _resumo_gravacao(suaves, rms_brutos, lim, bloco_s, len(enviado), motivo)
-    elif motivo == "limite máximo":
+        _resumo_gravacao(cap.suaves, cap.rms_brutos, cap.lim, cap.bloco_s,
+                         cap.n_enviados, cap.motivo)
+    elif cap.motivo == "limite máximo":
         print("  (limite máximo de gravação atingido)")
-
-    audio = np.concatenate(enviado)
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(mic.taxa)
-        w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
-    return buf.getvalue()
+    return wav
 
 
 def salvar_wav_debug(wav: bytes) -> Path:
@@ -1075,13 +1144,18 @@ def responder(cfg: dict, wav: bytes | None, voz: "Voz | None" = None) -> None:
 
 
 def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
-                    verboso: bool = False, salvar_audio: bool = False) -> None:
-    """Sessão aberta por duas palmas: cumprimenta e conversa sem palmas até encerrar.
+                    verboso: bool = False, salvar_audio: bool = False,
+                    pedido_inicial: str | None = None) -> bool:
+    """Sessão aberta por duas palmas ou despertar por voz: conversa até encerrar.
 
     Encerra com uma frase de [sessao] frases_encerrar, duas palmas enquanto ouve,
     ou `inatividade_s` sem fala aceita. O microfone fica aberto a sessão inteira
     (EscutaContinua); o que ele capta durante STT, LLM, fala do Jarvis e `eco_s`
     depois dela é descartado.
+
+    Com `pedido_inicial` não vazio (ex.: "Jarvis, que horas são?"), pula saudação
+    e resumo do dia e processa esse texto como 1º turno. Devolve True se o senhor
+    pediu para desarmar o despertar por voz (voltar ao modo só palmas).
     """
     s = cfg["sessao"]
     inatividade = float(s.get("inatividade_s", 20))
@@ -1101,15 +1175,17 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     except (OSError, sqlite3.Error) as e:
         print(f"  ⚠ RAG ignorado: {e}")
         indice_rag = None
-    max_trechos_rag = int(cfg.get("rag", {}).get("max_trechos", 3))
-    max_chars_rag = int(cfg.get("rag", {}).get("max_chars", 1200))
+    max_trechos_rag = int(cfg.get("rag", {}).get("max_trechos", 4))
+    max_chars_rag = int(cfg.get("rag", {}).get("max_chars", 1600))
     min_cobertura_rag = float(cfg.get("rag", {}).get("min_cobertura", 0.5))
+    turnos_rag = int(cfg.get("rag", {}).get("turnos_continuacao", 2))
     max_fatos_prompt = int(cfg.get("memoria", {}).get("max_no_prompt", 30))
     confirmar_memoria = bool(cfg.get("memoria", {}).get("confirmar", True))
     confirmacao = memoria_fatos.Confirmacao()
     turnos_agenda = int(cfg.get("llm_nuvem", {}).get("turnos_agenda", 2))
     turno_n = [0]            # turnos processados nesta sessão
     agenda_no_turno = [-99]  # último turno que pôs a agenda no histórico
+    ultimo_rag: list = ["", -99]  # [bloco_rag, turno_n] para perguntas de acompanhamento
 
     def _prompt_atual() -> str:
         bloco = fatos.bloco_prompt(max_fatos_prompt) if fatos is not None else ""
@@ -1303,23 +1379,179 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         if cfg.get("tela", {}).get("abrir_janela", True):
             tela.abrir_janela()
     print("🟢 Sessão aberta: encerre com 'encerrar', duas palmas ou silêncio.")
-    motivo = "interrompida"
+    motivo = ["interrompida"]
+    desarmou = [False]
+    ultimo = [time.monotonic()]
     cpu_ini: float | None = None  # CPU do Chrome medida a partir da 1ª escuta (sem a abertura)
     t_janela = 0.0
     g = cfg["gravacao"]
     eco = float(s.get("eco_s", 0.4))
+
+    def processar_texto(texto: str, medidas: dict) -> bool:
+        """Processa um turno já transcrito e filtrado. Retorna True para encerrar a sessão."""
+        if fatos is not None and memoria_fatos.intencao(texto) is not None:
+            print("  Você: (pedido de memória; fora do log)")
+        else:
+            print(f"  Você: {texto}")
+        if tela is not None:
+            tela.mensagem("voce", texto)
+        if eh_encerramento(cfg, texto):
+            print("  turno: encerra")
+            motivo[0] = "pedido"
+            dizer(s.get("despedida", "Até logo, senhor."), interrompivel=False)
+            return True
+        if eh_desarmar(cfg, texto):
+            print("  turno: desarmar")
+            desarmou[0] = True
+            medidas["sem_llm"] = "desarmar"
+            medidas["t_resposta"] = time.monotonic()
+            dizer("Certo, senhor, só palmas.")
+            if verboso:
+                mostrar_turno(medidas, voz)
+            ultimo[0] = time.monotonic()
+            return False
+        if eh_parar(texto):
+            print("  turno: parar")  # "para", "chega", "espera": só volta a ouvir
+            if confirmacao.cancelar():
+                print("  turno: memoria pendente descartada")
+            ultimo[0] = time.monotonic()
+            return False
+        if eh_repetir(texto):
+            print("  turno: repetir")
+            ultimo[0] = time.monotonic()
+            dizer(ultima_fala[0] or "Ainda não disse nada, senhor.", privado=ultima_privada[0])
+            return False
+        if fatos is not None:
+            resolvido = confirmacao.resolver(texto, fatos)
+            if resolvido is not None:
+                categoria_m, fala_m, mudou = resolvido
+                if mudou:
+                    memoria.system = _prompt_atual()
+                print(f"  turno: {categoria_m}")  # categoria, nunca o fato
+                medidas["sem_llm"] = "memoria"
+                medidas["t_resposta"] = time.monotonic()
+                dizer(fala_m)
+                if verboso:
+                    mostrar_turno(medidas, voz)
+                ultimo[0] = time.monotonic()
+                return False
+        turno_n[0] += 1
+        # Uma fala pode ter vários pedidos ("pesquisa X e abre o GitHub"): cada parte vai
+        # ao despacho local; as que não forem ações locais seguem juntas para o LLM.
+        if fatos is not None and memoria_fatos.ocupa_fala_inteira(texto):
+            partes = [texto]
+        else:
+            partes = [p for parte in acoes.dividir_pedidos(texto)
+                      for p in expandir_abrir(comandos, parte)]
+        if len(partes) > 1:
+            print(f"  ({len(partes)} pedidos na mesma fala)")
+        respostas: list[str] = []
+        resto: list[str] = []
+        categorias: list[str] = []
+        privada = False
+        for parte in partes:
+            feito = acao_local(parte)
+            if feito is None:
+                resto.append(parte)
+                continue
+            categoria, resposta, guardar = feito
+            privada = privada or categoria in ("memoria pendente", "memoria listar")
+            print(f"  turno: {categoria}")  # categoria, nunca o texto
+            categorias.append(categoria.split()[0])
+            if guardar:  # o LLM vê a resposta (ou o texto dado) nos próximos turnos
+                memoria.registrar(parte, guardar if isinstance(guardar, str) else resposta)
+            respostas.append(resposta)
+        if "agenda" in categorias:
+            agenda_no_turno[0] = turno_n[0]
+        if resto:
+            print("  turno: LLM")
+            if tela is not None:
+                tela.estado("pensando")
+            pergunta = texto if not respostas else " e ".join(resto)
+            t0 = time.monotonic()
+            msgs = memoria.mensagens(pergunta, com_data(cfg, pergunta))
+            rota = skills.rotear(cfg, pergunta, tools)
+            extra_turno = rota.instrucao
+            motivos: set[str] = set()
+            if turno_n[0] - agenda_no_turno[0] <= turnos_agenda:
+                motivos.add("agenda")
+            bloco_rag = ""
+            if indice_rag is not None and "notas" in rota.skills:
+                trechos_rag = indice_rag.buscar(pergunta, limite=max_trechos_rag,
+                                                min_cobertura=min_cobertura_rag)
+                bloco_rag = rag_fts.formatar_contexto(trechos_rag, max_chars=max_chars_rag)
+                if bloco_rag:
+                    extra_turno = f"{extra_turno}\n\n{bloco_rag}".strip()
+                    motivos.add("rag")
+                    ultimo_rag[:] = [bloco_rag, turno_n[0]]
+                    if verboso:
+                        print(f"  (RAG FTS5: {len(trechos_rag)} trecho(s))")
+            if not bloco_rag and indice_rag is not None:
+                if (not rota.ferramentas and ultimo_rag[0]
+                        and turno_n[0] - ultimo_rag[1] <= turnos_rag
+                        and rag_fts.eh_continuacao(pergunta, ultimo_rag[0])):
+                    extra_turno = f"{extra_turno}\n\n{ultimo_rag[0]}".strip()
+                    if verboso:
+                        print("  (RAG FTS5: continuação do turno anterior)")
+                elif ultimo_rag[0]:
+                    # Assunto mudou (ex.: "me conta uma piada"): descarta notas para não vazar depois.
+                    ultimo_rag[:] = ["", -99]
+            msgs_envio = skills.aplicar_instrucao(msgs, extra_turno)
+            if verboso:
+                print(f"  (skills: {', '.join(rota.skills)}; "
+                      f"{len(rota.ferramentas)}/{len(tools or [])} tools)")
+            ferr = rota.ferramentas or None
+            motivos_f = frozenset(motivos)
+            resposta = pensar(lambda: conversar(cfg, pergunta, msgs_envio,
+                                                ferramentas=ferr, motivos=motivos_f))
+            if resposta is None:  # interrompido pensando: nada na memória nem na fala
+                ultimo[0] = time.monotonic()
+                return False
+            medidas["llm_s"] = time.monotonic() - t0
+            if verboso:
+                print(f"  (chat {_ULTIMO_LLM} {time.monotonic() - t0:.1f}s; "
+                      f"{len(memoria.trocas)} trocas na memória)")
+            chamadas = resposta.get("tool_calls", []) if isinstance(resposta, dict) else []
+            if chamadas:
+                # O modelo escolheu; o código valida e executa (lista fechada). Fora da
+                # memória, como os comandos: o histórico com "Abrindo..." ensinava o
+                # modelo a responder em texto em vez de chamar a ferramenta.
+                for nome, fala in ferramentas.executar(cfg, chamadas, pergunta,
+                                                       executar_comando):
+                    print(f"  turno: ferramenta {nome}")  # o nome, nunca os argumentos
+                    respostas.append(fala)
+            else:
+                texto_llm = resposta.get("content", "") if isinstance(resposta, dict) else resposta
+                texto_llm = encurtar_resposta(texto_llm,
+                                              int(cfg["servidor"].get("max_frases", 2)))
+                memoria.registrar(pergunta, texto_llm)
+                respostas.append(texto_llm or "Desculpe, senhor, não tenho resposta para isso.")
+        else:
+            medidas["sem_llm"] = "+".join(categorias)
+        medidas["t_resposta"] = time.monotonic()
+        dizer(" ".join(respostas), privado=privada)
+        if verboso:
+            mostrar_turno(medidas, voz)
+        ultimo[0] = time.monotonic()
+        return False
+
     # Aberto já mudo: o transitório de abertura do pw-record cai durante a saudação.
     mic = EscutaContinua(Microfone(cfg), float(s.get("fila_max_s", 2.0)))
     fim_transitorio = time.monotonic() + float(g["descartar_abertura_s"])
     try:
-        dizer(saudacao(cfg), interrompivel=False)  # o transitório de abertura cai aqui
-        resumo_do_dia()
-        ultimo = time.monotonic()
-        while True:
+        encerrar = False
+        if pedido_inicial:
+            ultimo[0] = time.monotonic()
+            encerrar = processar_texto(pedido_inicial, {"sem_llm": "despertar"})
+        else:
+            dizer(saudacao(cfg), interrompivel=False)  # o transitório de abertura cai aqui
+            resumo_do_dia()
+            ultimo[0] = time.monotonic()
+        while not encerrar:
             if verboso and tela is not None and cpu_ini is None:
                 cpu_ini, t_janela = tela.cpu_janela_s(), time.monotonic()
-            if inatividade - (time.monotonic() - ultimo) <= 0:
-                motivo = f"{inatividade:.0f} s sem fala"
+            if inatividade - (time.monotonic() - ultimo[0]) <= 0:
+                motivo[0] = f"{inatividade:.0f} s sem fala"
                 dizer(aviso_fim, interrompivel=False)
                 break
             # Volta a ouvir: depois do eco da fala, do bipe (tocado com a escuta muda,
@@ -1335,7 +1567,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                                      time.monotonic() + float(g["descartar_apos_bipe_s"]))
                 mic.ouvir(aceitar_em)
             interrupcao[0] = None
-            restante = max(0.5, inatividade - (time.monotonic() - ultimo))
+            restante = max(0.5, inatividade - (time.monotonic() - ultimo[0]))
             if tela is not None:
                 tela.estado("ouvindo", f"encerra em {restante:.0f} s sem fala")
             medidas: dict = {"ouvir_s": max(aceitar_em, time.monotonic()) - fim_fala[0]}
@@ -1345,7 +1577,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                               ao_nivel=nivel_mic, medidas=medidas)
             mic.silenciar()  # STT, LLM e a resposta falada não entram na próxima gravação
             if wav is PALMAS:
-                motivo = "duas palmas"
+                motivo[0] = "duas palmas"
                 dizer(aviso_fim, interrompivel=False)
                 break
             if wav is None:
@@ -1367,142 +1599,27 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 if verboso:
                     print(f"  (ignorado: {recusa}; STT {medidas['stt_s']:.2f}s)")
                 continue  # transcrição recusada não renova a inatividade
-            if fatos is not None and memoria_fatos.intencao(texto) is not None:
-                print("  Você: (pedido de memória; fora do log)")
-            else:
-                print(f"  Você: {texto}")
-            if tela is not None:
-                tela.mensagem("voce", texto)
             if filtro.incerta(r):
+                if fatos is not None and memoria_fatos.intencao(texto) is not None:
+                    print("  Você: (pedido de memória; fora do log)")
+                else:
+                    print(f"  Você: {texto}")
+                if tela is not None:
+                    tela.mensagem("voce", texto)
                 print("  turno: incerto")  # categoria; o valor só no -v
                 if verboso:
                     print(f"  (logprob {r['logprob']:.2f} < {filtro.min_logprob:.2f})")
-                ultimo = time.monotonic()
+                ultimo[0] = time.monotonic()
                 dizer(NAO_ENTENDI)
                 continue
-            if eh_encerramento(cfg, texto):
-                print("  turno: encerra")
-                motivo = "pedido"
-                dizer(s.get("despedida", "Até logo, senhor."), interrompivel=False)
-                break
-            if eh_parar(texto):
-                print("  turno: parar")  # "para", "chega", "espera": só volta a ouvir
-                if confirmacao.cancelar():
-                    print("  turno: memoria pendente descartada")
-                ultimo = time.monotonic()
-                continue
-            if eh_repetir(texto):
-                print("  turno: repetir")
-                ultimo = time.monotonic()
-                dizer(ultima_fala[0] or "Ainda não disse nada, senhor.", privado=ultima_privada[0])
-                continue
-            if fatos is not None:
-                resolvido = confirmacao.resolver(texto, fatos)
-                if resolvido is not None:
-                    categoria_m, fala_m, mudou = resolvido
-                    if mudou:
-                        memoria.system = _prompt_atual()
-                    print(f"  turno: {categoria_m}")  # categoria, nunca o fato
-                    medidas["sem_llm"] = "memoria"
-                    medidas["t_resposta"] = time.monotonic()
-                    dizer(fala_m)
-                    if verboso:
-                        mostrar_turno(medidas, voz)
-                    ultimo = time.monotonic()
-                    continue
-            turno_n[0] += 1
-            # Uma fala pode ter vários pedidos ("pesquisa X e abre o GitHub"): cada parte vai
-            # ao despacho local; as que não forem ações locais seguem juntas para o LLM.
-            if fatos is not None and memoria_fatos.ocupa_fala_inteira(texto):
-                partes = [texto]
-            else:
-                partes = [p for parte in acoes.dividir_pedidos(texto)
-                          for p in expandir_abrir(comandos, parte)]
-            if len(partes) > 1:
-                print(f"  ({len(partes)} pedidos na mesma fala)")
-            respostas: list[str] = []
-            resto: list[str] = []
-            categorias: list[str] = []
-            privada = False
-            for parte in partes:
-                feito = acao_local(parte)
-                if feito is None:
-                    resto.append(parte)
-                    continue
-                categoria, resposta, guardar = feito
-                privada = privada or categoria in ("memoria pendente", "memoria listar")
-                print(f"  turno: {categoria}")  # categoria, nunca o texto
-                categorias.append(categoria.split()[0])
-                if guardar:  # o LLM vê a resposta (ou o texto dado) nos próximos turnos
-                    memoria.registrar(parte, guardar if isinstance(guardar, str) else resposta)
-                respostas.append(resposta)
-            if "agenda" in categorias:
-                agenda_no_turno[0] = turno_n[0]
-            if resto:
-                print("  turno: LLM")
-                if tela is not None:
-                    tela.estado("pensando")
-                pergunta = texto if not respostas else " e ".join(resto)
-                t0 = time.monotonic()
-                msgs = memoria.mensagens(pergunta, com_data(cfg, pergunta))
-                rota = skills.rotear(cfg, pergunta, tools)
-                extra_turno = rota.instrucao
-                motivos: set[str] = set()
-                if turno_n[0] - agenda_no_turno[0] <= turnos_agenda:
-                    motivos.add("agenda")
-                if indice_rag is not None and "notas" in rota.skills:
-                    trechos_rag = indice_rag.buscar(pergunta, limite=max_trechos_rag,
-                                                    min_cobertura=min_cobertura_rag)
-                    bloco_rag = rag_fts.formatar_contexto(trechos_rag, max_chars=max_chars_rag)
-                    if bloco_rag:
-                        extra_turno = f"{extra_turno}\n\n{bloco_rag}".strip()
-                        motivos.add("rag")
-                        if verboso:
-                            print(f"  (RAG FTS5: {len(trechos_rag)} trecho(s))")
-                msgs_envio = skills.aplicar_instrucao(msgs, extra_turno)
-                if verboso:
-                    print(f"  (skills: {', '.join(rota.skills)}; "
-                          f"{len(rota.ferramentas)}/{len(tools or [])} tools)")
-                ferr = rota.ferramentas or None
-                motivos_f = frozenset(motivos)
-                resposta = pensar(lambda: conversar(cfg, pergunta, msgs_envio,
-                                                    ferramentas=ferr, motivos=motivos_f))
-                if resposta is None:  # interrompido pensando: nada na memória nem na fala
-                    ultimo = time.monotonic()
-                    continue
-                medidas["llm_s"] = time.monotonic() - t0
-                if verboso:
-                    print(f"  (chat {_ULTIMO_LLM} {time.monotonic() - t0:.1f}s; "
-                          f"{len(memoria.trocas)} trocas na memória)")
-                chamadas = resposta.get("tool_calls", []) if isinstance(resposta, dict) else []
-                if chamadas:
-                    # O modelo escolheu; o código valida e executa (lista fechada). Fora da
-                    # memória, como os comandos: o histórico com "Abrindo..." ensinava o
-                    # modelo a responder em texto em vez de chamar a ferramenta.
-                    for nome, fala in ferramentas.executar(cfg, chamadas, pergunta,
-                                                           executar_comando):
-                        print(f"  turno: ferramenta {nome}")  # o nome, nunca os argumentos
-                        respostas.append(fala)
-                else:
-                    texto_llm = resposta.get("content", "") if isinstance(resposta, dict) else resposta
-                    texto_llm = encurtar_resposta(texto_llm,
-                                                  int(cfg["servidor"].get("max_frases", 2)))
-                    memoria.registrar(pergunta, texto_llm)
-                    respostas.append(texto_llm or "Desculpe, senhor, não tenho resposta para isso.")
-            else:
-                medidas["sem_llm"] = "+".join(categorias)
-            medidas["t_resposta"] = time.monotonic()
-            dizer(" ".join(respostas), privado=privada)
-            if verboso:
-                mostrar_turno(medidas, voz)
-            ultimo = time.monotonic()
+            encerrar = processar_texto(texto, medidas)
     finally:
         mic.fechar()
         if verboso and mic.perdidos_fila:
             print(f"  ({mic.perdidos_fila} blocos de áudio perdidos por fila cheia)")
-        print(f"🔴 Sessão encerrada ({motivo}).")
+        print(f"🔴 Sessão encerrada ({motivo[0]}).")
         if tela is not None:
-            tela.estado("encerrada", motivo)
+            tela.estado("encerrada", motivo[0])
             if cpu_ini is not None:
                 cpu_fim, dur = tela.cpu_janela_s(), time.monotonic() - t_janela
                 if cpu_fim is not None and dur > 1:
@@ -1510,6 +1627,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                           f"núcleo em média durante {dur:.0f} s)")
             time.sleep(1.5)  # deixa a página apagar suavemente antes de a janela fechar
             tela.fechar_janela()
+    return desarmou[0]
 
 
 def carregar_stt(cfg: dict, verboso: bool) -> None:
@@ -1610,16 +1728,47 @@ def iniciar_tela(cfg: dict) -> "Tela | None":
     return tela
 
 
+def _stt_em_cpu() -> bool:
+    """True se o TranscritorLocal estiver rodando na CPU (ex.: caiu para a reserva)."""
+    atual = getattr(_TRANSCRITOR, "atual", None)
+    return bool(atual and len(atual) >= 2 and atual[1] == "cpu")
+
+
 def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
                 salvar_audio: bool = False, tela: "Tela | None" = None) -> None:
     det = DetectorPalmas(cfg)
     espera = float(cfg["palmas"]["espera_apos_ativar_s"])
     em_sessao = bool(cfg.get("sessao", {}).get("ativo", False))
+    d = cfg.get("despertar", {})
+    despertar_cfg = bool(d.get("ativo", False)) and em_sessao
+    apos_palmas = bool(d.get("apos_palmas", True))
+    min_fala_s = float(d.get("min_fala_s", 0.12))
+    max_fala_s = float(d.get("max_fala_s", 6.0))
+    intervalo_min_s = float(d.get("intervalo_min_s", 0.5))
+    limiar_despertar = float(d.get("silencio_rms", cfg["gravacao"]["silencio_rms"]))
+    silencio_despertar_s = float(d.get("silencio_s", 0.8))
+    eco_s = float(cfg.get("sessao", {}).get("eco_s", 0.4))
+    bipe_max_s = float(cfg["gravacao"]["bipe_max_s"])
+    cfg_filtro_desp = {**cfg, "filtro": {
+        **cfg.get("filtro", {}),
+        "min_logprob": float(d.get("min_logprob", -1.3)),
+    }}
+    filtro_despertar = FiltroTranscricao(cfg_filtro_desp)
+    armado = despertar_cfg and not apos_palmas
+    aviso_cpu_dado = False
+    if armado and _stt_em_cpu():
+        print("  ⚠ despertar por voz desligado: STT na CPU")
+        aviso_cpu_dado = True
+        armado = False
+
     sessao_ativa = threading.Event()
     avisos = mcp_voz.iniciar_servidor(cfg, voz, sessao_ativa.is_set)
     if avisos is not None and verboso:
         print(f"  MCP voz: ouvindo avisos em 127.0.0.1:{avisos.porta}")
-    print(f"Escutando… bata duas palmas (limiar {det.limiar:.2f}). Ctrl+C para sair.")
+    if armado:
+        print(f"Escutando… diga 'Jarvis' ou bata duas palmas (limiar {det.limiar:.2f}). Ctrl+C para sair.")
+    else:
+        print(f"Escutando… bata duas palmas (limiar {det.limiar:.2f}). Ctrl+C para sair.")
 
     def liberar_avisos() -> None:
         if sessao_ativa.is_set():
@@ -1629,38 +1778,117 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
 
     try:
         while True:
+            pedido_despertar: str | None = None
+            ativou_por_voz = False
             try:
                 # O mesmo Microfone serve para escutar as palmas, tocar o bipe e gravar a
                 # fala; só é fechado antes das requisições HTTP (que levam segundos e
                 # encheriam o pipe). `espera` (>= transitório de abertura) é descartado.
                 with Microfone(cfg) as mic:
-                    if mic.sem_fone:
+                    sem_fone = getattr(mic, "sem_fone", "")
+                    if sem_fone:
                         print(f"  🎙  microfone: {'interno (sem fone)' if mic.alvo else 'padrão'}")
                     mic.descartar(espera)
                     det.reiniciar()
+                    captura = CapturaFala(
+                        cfg, mic.taxa, mic.amostras_bloco,
+                        silencio_rms=limiar_despertar,
+                        silencio_s=silencio_despertar_s,
+                        max_fala_s=max_fala_s,
+                        descartar_longa=True,
+                    )
                     proximo_medidor = 0.0
                     proxima_checagem = mic.tempo + 3.0
+                    proxima_tentativa = 0.0
+                    pos_aviso_ate = 0.0
                     trocou = False
                     while True:
                         t = mic.tempo
                         # Fone conectado/desconectado: reabre no microfone certo.
-                        if mic.sem_fone and t >= proxima_checagem:
+                        if sem_fone and t >= proxima_checagem:
                             proxima_checagem = t + 3.0
                             if mic.escolher_alvo() != mic.alvo:
                                 trocou = True
                                 break
-                        pico, _ = medir(mic.ler_bloco())
+                        bloco = mic.ler_bloco()
+                        pico, rms = medir(bloco)
                         if verboso and t >= proximo_medidor:
                             barra = "#" * int(min(pico, 1.0) * 40)
                             print(f"\r  pico {pico:4.2f} |{barra:<40}|", end="", flush=True)
                             proximo_medidor = t + 0.2
                         if det.processar(pico, t):
                             break
+                        if armado:
+                            if _stt_em_cpu():
+                                if not aviso_cpu_dado:
+                                    print("  ⚠ despertar por voz desligado: STT na CPU")
+                                    aviso_cpu_dado = True
+                                armado = False
+                                captura.reiniciar()
+                                continue
+                            if mcp_voz.TRAVA_FALA.locked():
+                                captura.reiniciar()
+                                pos_aviso_ate = max(pos_aviso_ate, t + eco_s)
+                                continue
+                            if t < pos_aviso_ate or t < proxima_tentativa:
+                                continue
+                            wav_d = captura.processar(bloco, t, rms=rms)
+                            if wav_d is not None:
+                                # Inclui os blocos iniciais de confirmação na duração real da palavra.
+                                dur = captura.fala_s + captura.n_inicio * captura.bloco_s
+                                captura.reiniciar()
+                                if min_fala_s <= dur <= max_fala_s:
+                                    t0_stt = time.monotonic()
+                                    try:
+                                        r_d = transcrever(cfg, wav_d)
+                                    except (RuntimeError, OSError) as e:
+                                        if verboso:
+                                            print(f"\n  despertar: erro STT ({e})")
+                                        r_d = None
+                                    decorrido = time.monotonic() - t0_stt
+                                    if _stt_em_cpu():
+                                        if not aviso_cpu_dado:
+                                            print("  ⚠ despertar por voz desligado: STT na CPU")
+                                            aviso_cpu_dado = True
+                                        armado = False
+                                    resto_d = None
+                                    motivo_ign = "erro"
+                                    if r_d is not None:
+                                        if filtro_despertar.avaliar(r_d):
+                                            motivo_ign = "filtrado"
+                                        elif filtro_despertar.incerta(r_d):
+                                            motivo_ign = "incerto"
+                                        else:
+                                            resto_d = eh_despertar(
+                                                cfg, (r_d.get("text") or "").strip())
+                                            if resto_d is None:
+                                                motivo_ign = "sem palavra"
+                                    if resto_d is not None:
+                                        pedido_despertar = resto_d
+                                        ativou_por_voz = True
+                                        break
+                                    if verboso:
+                                        print(f"\n  despertar: ignorado ({motivo_ign})")
+                                    # Drena o atraso no pipe durante o STT (ou reabre se passou de bipe_max_s).
+                                    if decorrido > bipe_max_s:
+                                        mic.fechar()
+                                        mic.abrir()
+                                        mic.descartar(espera)
+                                        proxima_checagem = mic.tempo + 3.0
+                                        pos_aviso_ate = 0.0
+                                    elif decorrido > 0:
+                                        mic.descartar(decorrido)
+                                    det.reiniciar()
+                                    proxima_tentativa = mic.tempo + intervalo_min_s
+                                else:
+                                    if verboso:
+                                        print(f"\n  despertar: ignorado (curto {dur:.2f}s)")
+                                    proxima_tentativa = t + intervalo_min_s
                     if trocou:
                         continue  # reabre o Microfone com o novo alvo
                     if verboso:
                         print()
-                    print("👏👏 Ativado!")
+                    print("🎙  Despertado por voz!" if ativou_por_voz else "👏👏 Ativado!")
                     # Nos dois modos: avisos novos esperam o fim do atendimento.
                     sessao_ativa.set()
                     if not em_sessao:  # modo antigo: duas palmas = uma pergunta
@@ -1680,13 +1908,31 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
                 continue
             if em_sessao:
                 # O microfone de escuta já foi fechado; a sessão abre o seu e o mantém até o fim.
+                desarmou = False
                 try:
-                    executar_sessao(cfg, voz, tela, verboso, salvar_audio)
+                    desarmou = bool(executar_sessao(
+                        cfg, voz, tela, verboso, salvar_audio,
+                        pedido_inicial=pedido_despertar,
+                    ))
                 except (RuntimeError, OSError) as e:
                     print(f"  Erro na sessão: {e}")
+                else:
+                    if desarmou:
+                        armado = False
+                    elif despertar_cfg:
+                        if _stt_em_cpu():
+                            if not aviso_cpu_dado:
+                                print("  ⚠ despertar por voz desligado: STT na CPU")
+                                aviso_cpu_dado = True
+                            armado = False
+                        else:
+                            armado = True
                 finally:
                     liberar_avisos()
-                print("Escutando… bata duas palmas (Ctrl+C para sair)")
+                if armado:
+                    print("Escutando… diga 'Jarvis' ou bata duas palmas (Ctrl+C para sair)")
+                else:
+                    print("Escutando… bata duas palmas (Ctrl+C para sair)")
                 continue
             if salvar_audio and wav is not None:
                 try:

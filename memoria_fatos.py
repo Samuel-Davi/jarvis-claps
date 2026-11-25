@@ -214,9 +214,17 @@ _FRASES_LISTAR = (
     "o que voce lembra",
     "o que vc lembra",
     "o que tem na memoria",
+    "o que tem na sua memoria",
     "o que voce tem na memoria",
+    "o que voce tem na sua memoria",
+    "o que esta na memoria",
+    "o que esta na sua memoria",
+    "o que ha na memoria",
+    "o que ha na sua memoria",
     "algo salvo na memoria",
+    "algo salvo na sua memoria",
     "algo na memoria",
+    "algo na sua memoria",
     "quais fatos voce lembra",
     "lista sua memoria",
     "listar memoria",
@@ -242,6 +250,10 @@ _NEGACOES_CONF = frozenset({"nao", "nunca", "nem", "cancela", "cancelar"})
 _EXTRAS_CONF = (" jarvis ", " senhor ", " por favor ", " ai ", " ei ")
 
 
+_TERMOS_HARDWARE = frozenset({"ram", "gpu", "vram", "disco", "pc", "computador",
+                              "placa", "usada", "livre", "livres"})
+
+
 def _limpar_conteudo(bruto: str) -> str:
     return re.sub(r"\s+", " ", bruto).strip(" \t.,;:!?")
 
@@ -251,7 +263,8 @@ def intencao(texto: str) -> tuple[str, str] | None:
     norm = normalizar(texto)
     if not norm or _NEGACAO_INICIO.match(norm):
         return None
-    if any(f in norm for f in _FRASES_LISTAR):
+    palavras = set(norm.split())
+    if not (palavras & _TERMOS_HARDWARE) and any(f in norm for f in _FRASES_LISTAR):
         return ("listar", "")
     # Preserva capitalização/acentos do conteúdo original usando a posição do "que "/gatilho.
     m = _RE_GUARDAR.match(norm)
