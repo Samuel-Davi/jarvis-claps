@@ -281,6 +281,21 @@ nomes = ["spotify"]
 url = "https://open.spotify.com/search/{consulta}"
 resposta = "Pesquisando {consulta} no Spotify, senhor."
 
+[pesquisa.sites.hbomax]
+nomes = ["hbo max", "hbo", "h b o max", "h b o", "eitbioh max"]
+url = "https://www.hbomax.com/search/result?q={consulta}"
+resposta = "Pesquisando {consulta} na HBO Max, senhor."
+
+[pesquisa.sites.netflix]
+nomes = ["netflix", "net flix"]
+url = "https://www.netflix.com/search?q={consulta}"
+resposta = "Pesquisando {consulta} na Netflix, senhor."
+
+[pesquisa.sites.amazon]
+nomes = ["amazon"]
+url = "https://www.amazon.com.br/s?k={consulta}"
+resposta = "Pesquisando {consulta} na Amazon, senhor."
+
 # Contas ("quanto é 15% de 230", "calcula 12 vezes 7") são respondidas pelo código
 # (acoes.py), sem o LLM e sem eval. Frases que não forem conta seguem para o LLM.
 
