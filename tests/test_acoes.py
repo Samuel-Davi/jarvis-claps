@@ -87,9 +87,89 @@ class TestPesquisa(unittest.TestCase):
     def test_config_invalida(self):
         for p in ({"cmd": ["x"], "url": "http://exemplo.com/?q={consulta}"},
                   {"cmd": ["x"], "url": "https://exemplo.com/"},
+                  {"cmd": ["x"], "url": "https://{consulta}.exemplo.com/"},
                   {"cmd": [], "url": "https://exemplo.com/?q={consulta}"}):
             with self.assertRaises(ValueError):
                 acoes.comando_pesquisa({"pesquisa": p}, "x")
+
+    def test_separar_site_dois_lados(self):
+        casos = {
+            "lofi no YouTube": ("youtube", "lofi"),
+            "no YouTube lofi": ("youtube", "lofi"),
+            "No YouTube, lofi hip hop": ("youtube", "lofi hip hop"),
+            "Pão de Queijo na Wikipédia": ("wikipedia", "Pão de Queijo"),
+            "na wikipedia Manaus": ("wikipedia", "Manaus"),
+            "do Mercado Livre teclado mecânico": ("mercado_livre", "teclado mecânico"),
+            "da wikipedia Python": ("wikipedia", "Python"),
+            "openjarvis no GitHub": ("github", "openjarvis"),
+            "rock anos 80 no Spotify": ("spotify", "rock anos 80"),
+        }
+        for entrada, esperado in casos.items():
+            self.assertEqual(acoes.separar_site(CFG, entrada), esperado, entrada)
+
+    def test_separar_site_so_nome_ou_do_da_no_fim_cai_no_google(self):
+        for texto in ("no YouTube", "na Wikipédia", "youtube", "no mercado livre", "no spotify.",
+                      "o dono do github", "preço do mercado livre", "o que é o github",
+                      "tutorial do github pages", "lofi no youtube music"):
+            self.assertEqual(acoes.separar_site(CFG, texto), (None, texto), texto)
+        cmd = acoes.comando_pesquisa(CFG, "no YouTube")
+        self.assertTrue(cmd.argv[-1].startswith("https://www.google.com/search?q="))
+
+    def test_site_sem_resposta_usa_nomes_0_e_duplicado_gera_erro(self):
+        cfg = copy.deepcopy(CFG)
+        del cfg["pesquisa"]["sites"]["mercado_livre"]["resposta"]
+        cmd = acoes.comando_pesquisa(cfg, "teclado no Mercado Livre")
+        self.assertEqual(cmd.resposta, "Pesquisando teclado no mercado livre, senhor.")
+
+        cfg_dup = copy.deepcopy(CFG)
+        cfg_dup["pesquisa"]["sites"]["outro"] = {
+            "nomes": ["YouTube"],
+            "url": "https://exemplo.com/search?q={consulta}",
+        }
+        with self.assertRaisesRegex(ValueError, "dois sites"):
+            acoes.separar_site(cfg_dup, "lofi no youtube")
+
+    def test_sites_codificacao_e_resposta(self):
+        # Parâmetro de query: quote_plus
+        cmd_yt = acoes.comando_pesquisa(CFG, "lofi & chill no YouTube")
+        self.assertEqual(cmd_yt.argv[-1],
+                         "https://www.youtube.com/results?search_query=lofi+%26+chill")
+        self.assertEqual(cmd_yt.resposta, "Pesquisando lofi & chill no YouTube, senhor.")
+
+        cmd_gh = acoes.comando_pesquisa(CFG, "no GitHub pão & café")
+        self.assertEqual(cmd_gh.argv[-1],
+                         "https://github.com/search?q=p%C3%A3o+%26+caf%C3%A9")
+        self.assertEqual(cmd_gh.resposta, "Pesquisando pão & café no GitHub, senhor.")
+
+        cmd_wk = acoes.comando_pesquisa(CFG, "Manaus na Wikipédia")
+        self.assertEqual(cmd_wk.argv[-1],
+                         "https://pt.wikipedia.org/w/index.php?search=Manaus")
+        self.assertEqual(cmd_wk.resposta, "Pesquisando Manaus na Wikipédia, senhor.")
+
+        # Caminho de URL: quote (safe="")
+        cmd_sp = acoes.comando_pesquisa(CFG, "rock / jazz no Spotify")
+        self.assertEqual(cmd_sp.argv[-1],
+                         "https://open.spotify.com/search/rock%20%2F%20jazz")
+        self.assertEqual(cmd_sp.resposta, "Pesquisando rock / jazz no Spotify, senhor.")
+
+        cmd_ml = acoes.comando_pesquisa(CFG, "teclado mecânico no Mercado Livre")
+        self.assertEqual(cmd_ml.argv[-1],
+                         "https://lista.mercadolivre.com.br/teclado%20mec%C3%A2nico")
+        self.assertEqual(cmd_ml.resposta, "Pesquisando teclado mecânico no Mercado Livre, senhor.")
+
+    def test_site_cmd_proprio_e_url_invalida(self):
+        cfg = copy.deepcopy(CFG)
+        cfg["pesquisa"]["sites"]["youtube"]["cmd"] = ["true", "--yt"]
+        cmd = acoes.comando_pesquisa(cfg, "lofi no youtube")
+        self.assertEqual(cmd.argv[:-1], ("true", "--yt"))
+
+        for url_ruim in ("http://youtube.com/results?search_query={consulta}",
+                         "https://youtube.com/results",
+                         "https://{consulta}.youtube.com/"):
+            cfg_ruim = copy.deepcopy(CFG)
+            cfg_ruim["pesquisa"]["sites"]["youtube"]["url"] = url_ruim
+            with self.assertRaises(ValueError):
+                acoes.comando_pesquisa(cfg_ruim, "lofi no youtube")
 
 
 class TestAcoesNaSessao(unittest.TestCase):
@@ -108,6 +188,17 @@ class TestAcoesNaSessao(unittest.TestCase):
         categorias = [l.strip() for l in saida.splitlines() if l.strip().startswith("turno:")]
         self.assertEqual(categorias, ["turno: conta", "turno: pesquisa", "turno: LLM",
                                       "turno: encerra"])
+
+    def test_pesquisa_por_site_na_sessao(self):
+        saida, executados, ao_llm = rodar_sessao(
+            self.cfg, ["pesquisa lofi no YouTube", "busca no Spotify jazz instrumental", "tchau"])
+        self.assertEqual(ao_llm, [])
+        self.assertEqual([c.argv for c in executados], [
+            ("true", "https://www.youtube.com/results?search_query=lofi"),
+            ("true", "https://open.spotify.com/search/jazz%20instrumental"),
+        ])
+        self.assertIn("Jarvis: Pesquisando lofi no YouTube, senhor.", saida)
+        self.assertIn("Jarvis: Pesquisando jazz instrumental no Spotify, senhor.", saida)
 
     def test_pesquisa_desligada_vai_ao_llm(self):
         self.cfg["pesquisa"]["ativo"] = False

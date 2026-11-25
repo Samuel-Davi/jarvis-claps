@@ -1,0 +1,14 @@
+# Atalhos pessoais do jarvis-claps (copie para comandos.local.toml — fora do git).
+# Só tabelas [comandos.<nome>] são aceitas aqui; outras chaves geram erro ao iniciar.
+# Se o nome já existir no config.toml, a definição daqui tem prioridade.
+# "~" no início de um item de cmd vira a pasta pessoal. Sem shell.
+
+# [comandos.spotify]
+# frases = ["abrir o spotify", "abre o spotify"]
+# cmd = ["xdg-open", "https://open.spotify.com"]
+# resposta = "Abrindo o Spotify, senhor."
+
+# [comandos.notas]
+# frases = ["abrir minhas notas", "abre minhas notas"]
+# cmd = ["code", "~/Notas"]
+# resposta = "Abrindo suas notas, senhor."

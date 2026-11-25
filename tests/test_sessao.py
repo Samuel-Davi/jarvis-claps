@@ -3,8 +3,11 @@
 Rodar: .venv/bin/python -I -m unittest discover -s tests -v
 """
 
+import contextlib
+import io
 import os
 import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -12,6 +15,9 @@ from pathlib import Path
 PASTA = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PASTA))
 
+import claps  # noqa: E402
+import ferramentas  # noqa: E402
+import skills  # noqa: E402
 from sessao import achar_comando, carregar_comandos, eh_encerramento, tokens  # noqa: E402
 
 CFG = tomllib.loads((PASTA / "config.toml").read_text(encoding="utf-8"))
@@ -69,6 +75,79 @@ class TestComandos(unittest.TestCase):
     def test_frase_so_com_extras_e_recusada(self):
         with self.assertRaises(ValueError):
             carregar_comandos({"comandos": {"x": {"frases": ["jarvis por favor"], "cmd": ["true"]}}})
+
+
+class TestComandosLocais(unittest.TestCase):
+    BASE = (
+        '[servidor]\nporta = 8000\n\n'
+        '[comandos.terminal]\n'
+        'frases = ["abrir o terminal"]\n'
+        'cmd = ["ptyxis"]\n'
+        'resposta = "Abrindo o terminal, senhor."\n'
+    )
+
+    def _carregar(self, texto_local: str | None) -> tuple[dict, str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = Path(tmp)
+            cfg_path = pasta / "config.toml"
+            cfg_path.write_text(self.BASE, encoding="utf-8")
+            if texto_local is not None:
+                (pasta / "comandos.local.toml").write_text(texto_local, encoding="utf-8")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                cfg = claps.carregar_config(cfg_path)
+            return cfg, buf.getvalue()
+
+    def test_mescla_local_em_comandos_ferramentas_e_skills(self):
+        cfg, saida = self._carregar(
+            '[comandos.obsidian]\n'
+            'frases = ["abrir o obsidian"]\n'
+            'cmd = ["true", "~/Notas"]\n'
+            'resposta = "Abrindo o Obsidian, senhor."\n'
+        )
+        self.assertEqual(saida, "")
+        cmds = carregar_comandos(cfg)
+        self.assertEqual(achar_comando(cmds, "abre o obsidian").nome, "obsidian")
+        self.assertEqual(achar_comando(cmds, "abre o terminal").nome, "terminal")
+        tools = {t["function"]["name"]: t["function"] for t in ferramentas.definicoes(cfg)}
+        self.assertIn("obsidian", tools["abrir_programa"]["parameters"]["properties"]["programa"]["enum"])
+        apps = next(sk for sk in skills.catalogo(cfg) if sk.nome == "apps")
+        self.assertIn("obsidian", apps.termos)
+
+    def test_sobrescrita_prefere_local_e_loga_so_nome(self):
+        cfg, saida = self._carregar(
+            '[comandos.terminal]\n'
+            'frases = ["abrir o terminal secreto"]\n'
+            'cmd = ["true", "--secreto"]\n'
+            'resposta = "Abrindo terminal local, senhor."\n'
+        )
+        self.assertIn("terminal", saida)
+        self.assertNotIn("secreto", saida)
+        cmds = carregar_comandos(cfg)
+        self.assertEqual(achar_comando(cmds, "abrir o terminal secreto").argv, ("true", "--secreto"))
+        self.assertIsNone(achar_comando(cmds, "abrir o terminal"))
+
+    def test_chave_fora_de_comandos_da_erro_claro(self):
+        with self.assertRaisesRegex(ValueError, "comandos"):
+            self._carregar('[servidor]\nporta = 9999\n')
+
+    def test_toml_malformado_identifica_arquivo(self):
+        with self.assertRaisesRegex(ValueError, "comandos\\.local\\.toml"):
+            self._carregar('[comandos.x\nfrases = ["a"]\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            cfg_path.write_text("[servidor\nporta = 8000\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "config\\.toml"):
+                claps.carregar_config(cfg_path)
+
+    def test_frase_duplicada_entre_arquivos_continua_dando_erro(self):
+        cfg, _ = self._carregar(
+            '[comandos.outro]\n'
+            'frases = ["abrir o terminal"]\n'
+            'cmd = ["true"]\n'
+        )
+        with self.assertRaisesRegex(ValueError, "dois comandos"):
+            carregar_comandos(cfg)
 
 
 class TestEncurtarResposta(unittest.TestCase):

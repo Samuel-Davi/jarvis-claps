@@ -3,9 +3,10 @@
 - conta(): "quanto é 15% de 230" -> "O resultado é 34,5, senhor." A fala vira uma
   expressão só com números e operadores, avaliada por uma árvore AST restrita
   (nunca eval). Fora desse formato devolve None e a frase segue para o LLM.
-- consulta_pesquisa() / comando_pesquisa(): "pesquisa receita de bolo" abre o navegador
-  na busca. A fala entra no comando só codificada (quote_plus) dentro do parâmetro
-  da URL fixa de [pesquisa] url; programa e argumentos vêm do config.
+- consulta_pesquisa() / separar_site() / comando_pesquisa(): "pesquisa receita de bolo"
+  ou "pesquisa lofi no YouTube" abre o navegador na busca. A fala entra no comando só
+  codificada (quote_plus em query, quote no caminho) dentro da URL fixa de [pesquisa]
+  ou [pesquisa.sites.<nome>]; programa e argumentos vêm do config.
 """
 
 from __future__ import annotations
@@ -15,7 +16,8 @@ import math
 import operator
 import re
 import unicodedata
-from urllib.parse import quote_plus
+from functools import lru_cache
+from urllib.parse import quote, quote_plus, urlsplit
 
 from sessao import Comando
 
@@ -291,14 +293,94 @@ def dividir_pedidos(texto: str) -> list[str]:
     return juntas or [original]
 
 
-def comando_pesquisa(cfg: dict, consulta: str) -> Comando:
-    """Comando com o argv de [pesquisa] cmd + a URL com a consulta codificada."""
-    p = cfg.get("pesquisa", {})
-    argv, url = p.get("cmd", ["xdg-open"]), str(p.get("url", ""))
+@lru_cache(maxsize=8)
+def _regex_sites(aliases: tuple[str, ...]) -> tuple[re.Pattern[str], re.Pattern[str]]:
+    alternativas = "|".join(
+        r"\s+".join(re.escape(p) for p in alias.split())
+        for alias in aliases
+    )
+    return (
+        re.compile(rf"[\s,]+(?:no|na)\s+({alternativas})[\s,.!?;:]*$"),
+        re.compile(rf"^(?:no|na|do|da)\s+({alternativas})[\s,]+(.+)$"),
+    )
+
+
+def separar_site(cfg: dict, consulta: str) -> tuple[str | None, str]:
+    """'lofi no YouTube' ou 'no YouTube lofi' -> ('youtube', 'lofi').
+
+    Reconhece 'no/na <nome>' no fim ou 'no/na/do/da <nome>' no começo, sem acento e sem
+    diferenciar maiúsculas. Se não houver site ou se só restar vazio, devolve (None, consulta).
+    """
+    sites = cfg.get("pesquisa", {}).get("sites")
+    if not isinstance(sites, dict) or not sites:
+        return None, consulta
+    mapa: dict[str, str] = {}
+    for chave, dados in sites.items():
+        if not isinstance(dados, dict):
+            continue
+        nomes = dados.get("nomes")
+        if not isinstance(nomes, list):
+            continue
+        for nome in nomes:
+            if isinstance(nome, str):
+                norm = " ".join(_sem_acentos(nome).split())
+                if not norm:
+                    continue
+                if norm in mapa and mapa[norm] != chave:
+                    raise ValueError(
+                        f"nome de site {nome!r} usado em dois sites ({mapa[norm]} e {chave})"
+                    )
+                mapa[norm] = chave
+    if not mapa:
+        return None, consulta
+    original = consulta.strip()
+    if not original:
+        return None, consulta
+    base = _sem_acentos(original)
+    if len(base) != len(original.lower()):
+        base = original = original.lower()
+    fim_re, ini_re = _regex_sites(tuple(sorted(mapa, key=len, reverse=True)))
+    pontas = " \t,.!?;:\"'"
+    fim = fim_re.search(base)
+    if fim:
+        resto = original[:fim.start()].strip(pontas)
+        if resto:
+            return mapa[" ".join(fim.group(1).split())], resto
+    ini = ini_re.match(base)
+    if ini:
+        resto = original[ini.start(2):].strip(pontas)
+        if resto:
+            return mapa[" ".join(ini.group(1).split())], resto
+    return None, consulta
+
+
+def _validar_pesquisa(secao: str, argv: object, url: str) -> tuple[tuple[str, ...], str, bool]:
     if not isinstance(argv, list) or not argv or not all(isinstance(a, str) and a for a in argv):
-        raise ValueError("[pesquisa] cmd precisa ser uma lista de textos não vazios")
-    if not url.startswith("https://") or url.count("{consulta}") != 1:
-        raise ValueError('[pesquisa] url precisa começar com https:// e ter um "{consulta}"')
-    resposta = str(p.get("resposta", "Pesquisando {consulta}, senhor."))
-    return Comando("pesquisa", (*argv, url.replace("{consulta}", quote_plus(consulta))),
-                   resposta.replace("{consulta}", consulta))
+        raise ValueError(f"{secao} cmd precisa ser uma lista de textos não vazios")
+    partes = urlsplit(url)
+    if (partes.scheme != "https" or not partes.netloc
+            or "{consulta}" in partes.netloc or url.count("{consulta}") != 1):
+        raise ValueError(f'{secao} url precisa começar com https:// e ter um "{{consulta}}"')
+    return tuple(argv), url, "{consulta}" in partes.query
+
+
+def comando_pesquisa(cfg: dict, consulta: str) -> Comando:
+    """Comando com o argv de [pesquisa] (ou [pesquisa.sites.<site>]) + URL codificada."""
+    p = cfg.get("pesquisa", {})
+    site, termo = separar_site(cfg, consulta)
+    if site is not None:
+        s = p["sites"][site]
+        argv, url, em_query = _validar_pesquisa(
+            f"[pesquisa.sites.{site}]", s.get("cmd", p.get("cmd", ["xdg-open"])), str(s.get("url", ""))
+        )
+        nomes = s.get("nomes")
+        rotulo = next((n.strip() for n in nomes if isinstance(n, str) and n.strip()), site) if isinstance(nomes, list) else site
+        resposta = str(s.get("resposta", f"Pesquisando {{consulta}} no {rotulo}, senhor."))
+    else:
+        argv, url, em_query = _validar_pesquisa(
+            "[pesquisa]", p.get("cmd", ["xdg-open"]), str(p.get("url", ""))
+        )
+        resposta = str(p.get("resposta", "Pesquisando {consulta}, senhor."))
+    codificada = quote_plus(termo) if em_query else quote(termo, safe="")
+    return Comando("pesquisa", (*argv, url.replace("{consulta}", codificada)),
+                   resposta.replace("{consulta}", termo))

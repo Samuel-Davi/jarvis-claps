@@ -246,13 +246,40 @@ legenda = true             # mostra a última frase do Jarvis (o texto do usuár
 legenda_segundos = 6       # some depois deste tempo
 
 [pesquisa]
-# "pesquisa X", "procura X no google", "busca X na internet": abre o navegador na busca,
-# sem o LLM. Única exceção à regra dos comandos: a consulta falada entra no argv, mas só
-# codificada (quote_plus) no lugar de {consulta} dentro desta URL fixa; sem shell.
+# "pesquisa X", "procura X no google", "busca X na internet", "pesquisa X no YouTube":
+# abre o navegador na busca, sem o LLM. Única exceção à regra dos comandos: a consulta
+# falada entra no argv, mas só codificada no lugar de {consulta} dentro da URL fixa; sem shell.
 ativo = true
 cmd = ["google-chrome"]
 url = "https://www.google.com/search?q={consulta}"   # precisa começar com https://
 resposta = "Pesquisando {consulta}, senhor."
+
+# Sites opcionais ("pesquisa lofi no YouTube", "busca Python na Wikipédia").
+# cmd é opcional e herda o de [pesquisa]; url precisa começar com https:// e ter {consulta}.
+[pesquisa.sites.youtube]
+nomes = ["youtube", "you tube"]
+url = "https://www.youtube.com/results?search_query={consulta}"
+resposta = "Pesquisando {consulta} no YouTube, senhor."
+
+[pesquisa.sites.github]
+nomes = ["github", "git hub"]
+url = "https://github.com/search?q={consulta}"
+resposta = "Pesquisando {consulta} no GitHub, senhor."
+
+[pesquisa.sites.wikipedia]
+nomes = ["wikipedia", "wikipédia"]
+url = "https://pt.wikipedia.org/w/index.php?search={consulta}"
+resposta = "Pesquisando {consulta} na Wikipédia, senhor."
+
+[pesquisa.sites.mercado_livre]
+nomes = ["mercado livre", "mercadolivre"]
+url = "https://lista.mercadolivre.com.br/{consulta}"
+resposta = "Pesquisando {consulta} no Mercado Livre, senhor."
+
+[pesquisa.sites.spotify]
+nomes = ["spotify"]
+url = "https://open.spotify.com/search/{consulta}"
+resposta = "Pesquisando {consulta} no Spotify, senhor."
 
 # Contas ("quanto é 15% de 230", "calcula 12 vezes 7") são respondidas pelo código
 # (acoes.py), sem o LLM e sem eval. Frases que não forem conta seguem para o LLM.

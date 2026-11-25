@@ -79,14 +79,42 @@ NAO_ENTENDI = "Não entendi, senhor. Pode repetir?"
 # ---------------------------------------------------------------------------
 
 def carregar_config(caminho: Path) -> dict:
-    with caminho.open("rb") as f:
-        cfg = tomllib.load(f)
+    try:
+        with caminho.open("rb") as f:
+            cfg = tomllib.load(f)
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError(f"{caminho.name}: TOML inválido ({e})") from None
     srv = cfg.get("servidor", {})
     if "host" in srv and srv["host"] != HOST:
         sys.exit(f"Recusado: este script só fala com {HOST} (config tem host={srv['host']!r}).")
     porta = srv.get("porta", 8000)
     if not isinstance(porta, int) or not 1 <= porta <= 65535:
         sys.exit(f"Porta inválida no config: {porta!r}")
+    local = caminho.resolve().parent / "comandos.local.toml"
+    if local.exists():
+        try:
+            with local.open("rb") as f:
+                extra = tomllib.load(f)
+        except tomllib.TOMLDecodeError as e:
+            raise ValueError(f"{local.name}: TOML inválido ({e})") from None
+        fora = [k for k in extra if k != "comandos"]
+        if fora:
+            raise ValueError(
+                f"{local.name} só aceita tabelas [comandos.*] (fora: {', '.join(fora)})"
+            )
+        cmds_local = extra.get("comandos")
+        if cmds_local is not None:
+            if not isinstance(cmds_local, dict):
+                raise ValueError(f"{local.name}: [comandos] precisa ser uma tabela")
+            comandos = cfg.setdefault("comandos", {})
+            if not isinstance(comandos, dict):
+                raise ValueError("[comandos] no config precisa ser uma tabela")
+            for nome, tabela in cmds_local.items():
+                if not isinstance(tabela, dict):
+                    raise ValueError(f"{local.name}: [comandos.{nome}] precisa ser uma tabela")
+                if nome in comandos:
+                    print(f"  ⚠ {local.name} sobrescreve comando: {nome}")
+                comandos[nome] = tabela
     return cfg
 
 
@@ -2059,7 +2087,10 @@ def main() -> None:
     ap.add_argument("-v", "--verboso", action="store_true", help="mostra o medidor de volume")
     args = ap.parse_args()
 
-    cfg = carregar_config(args.config)
+    try:
+        cfg = carregar_config(args.config)
+    except ValueError as e:
+        sys.exit(f"Erro no config: {e}")
     if args.testar_servidor:
         sys.exit(0 if testar_servidor(cfg) else 1)
     if args.testar_voz is not None:
