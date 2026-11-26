@@ -4,6 +4,7 @@ Rodar: .venv/bin/python -I -m unittest discover -s tests -p "test_midia.py" -v
 """
 
 import copy
+import json
 import subprocess
 import sys
 import unittest
@@ -41,6 +42,8 @@ class TestIntencao(unittest.TestCase):
                 "volta a tocar",
                 "tira da pausa",
                 "dá play",
+                "pode dar play na música",
+                "Pode dar play na música Jarvis",
                 "play",
                 "toca",
             ),
@@ -266,6 +269,213 @@ class TestMidiaCompostoESessao(unittest.TestCase):
         self.assertIn("Jarvis: Pausado, senhor. Abrindo seu GitHub, senhor.", saida)
         # Título da música (midia tocando) é privado e não entra no log.
         self.assertNotIn("Pink Floyd", saida)
+
+
+class TestTocarMusicaEspecifica(unittest.TestCase):
+    def setUp(self):
+        warnings.simplefilter("ignore", ResourceWarning)
+        self.cfg = copy.deepcopy(CFG)
+        self.cfg["pesquisa"]["cmd"] = ["true"]  # nunca abre Chrome no teste
+
+    def test_pedido_tocar_reconhece_formatos(self):
+        casos = {
+            "toca Bohemian Rhapsody": "Bohemian Rhapsody",
+            "Jarvis, toca a música Time do Pink Floyd, por favor": "Time do Pink Floyd",
+            "toca uma música do Queen": "uma música do Queen",
+            "toca Não Quero Dinheiro do Tim Maia": "Não Quero Dinheiro do Tim Maia",
+            "coloca lofi hip hop pra tocar": "lofi hip hop",
+            "bota a música Evidências para tocar, Jarvis": "Evidências",
+            "bota pra tocar jazz instrumental no YouTube Music": "jazz instrumental",
+            "coloca a música Garota de Ipanema": "Garota de Ipanema",
+        }
+        for frase, esperado in casos.items():
+            self.assertEqual(midia.pedido_tocar(frase), esperado, frase)
+
+    def test_pedido_tocar_nao_dispara_em_falsos_positivos(self):
+        for frase in (
+            "toca",
+            "toca a música",
+            "pode dar play na música",
+            "não toca Bohemian Rhapsody",
+            "Jarvis, nunca toque isso",
+            "coloca o volume em 50",
+            "bota no mudo",
+            "como tocar violão?",
+            "o que está tocando?",
+            "toca em frente",
+            "coloca pra tocar, por favor",
+            "coloca em pausa",
+        ):
+            self.assertIsNone(midia.pedido_tocar(frase), frase)
+
+    def test_tocar_musica_yt_dlp_sucesso_e_erros(self):
+        ok = subprocess.CompletedProcess(args=["yt-dlp"], returncode=0, stdout="fJ9rUzIMcZQ\n", stderr="")
+        executados = []
+        with (mock.patch.object(midia, "_achar_yt_dlp", return_value="/home/u/.local/bin/yt-dlp"),
+              mock.patch.object(midia.subprocess, "run", return_value=ok) as m_run):
+            fala = midia.tocar_musica(self.cfg, "Bohemian Rhapsody", executados.append)
+        self.assertEqual(fala, "Tocando Bohemian Rhapsody, senhor.")
+        self.assertEqual(
+            m_run.call_args.args[0],
+            ["/home/u/.local/bin/yt-dlp", "--flat-playlist", "--no-warnings",
+             "--print", "id", "--", "ytsearch1:Bohemian Rhapsody"],
+        )
+        self.assertEqual(
+            executados[0].argv,
+            ("true", "https://music.youtube.com/watch?v=fJ9rUzIMcZQ"),
+        )
+
+        # ID inválido é recusado (nunca abre URL arbitrária)
+        invalido = subprocess.CompletedProcess(args=["yt-dlp"], returncode=0, stdout="http://evil.com\n", stderr="")
+        executados.clear()
+        with (mock.patch.object(midia, "_achar_yt_dlp", return_value="/usr/bin/yt-dlp"),
+              mock.patch.object(midia.subprocess, "run", return_value=invalido)):
+            self.assertIn("Não encontrei", midia.tocar_musica(self.cfg, "x", executados.append))
+        self.assertEqual(executados, [])
+
+        # Timeout e yt-dlp ausente
+        with (mock.patch.object(midia, "_achar_yt_dlp", return_value="/usr/bin/yt-dlp"),
+              mock.patch.object(midia.subprocess, "run",
+                                side_effect=subprocess.TimeoutExpired("yt-dlp", 8.0))):
+            self.assertIn("demorou", midia.tocar_musica(self.cfg, "x", executados.append))
+        with mock.patch.object(midia, "_achar_yt_dlp", return_value=None):
+            self.assertIn("yt-dlp", midia.tocar_musica(self.cfg, "x", executados.append))
+
+    def test_tocar_musica_na_sessao_privado_no_log(self):
+        ok = subprocess.CompletedProcess(args=["yt-dlp"], returncode=0, stdout="fJ9rUzIMcZQ\n", stderr="")
+        with (mock.patch.object(midia, "_achar_yt_dlp", return_value="/usr/bin/yt-dlp"),
+              mock.patch.object(midia.subprocess, "run", return_value=ok)):
+            saida, executados, ao_llm = rodar_sessao(
+                self.cfg, ["toca Bohemian Rhapsody", "tchau"]
+            )
+        self.assertEqual(ao_llm, [])
+        self.assertEqual([c.argv for c in executados],
+                         [("true", "https://music.youtube.com/watch?v=fJ9rUzIMcZQ")])
+        self.assertIn("turno: midia tocar", saida)
+        self.assertNotIn("Jarvis: Tocando Bohemian Rhapsody", saida)
+
+
+class TestVolumeMusica(unittest.TestCase):
+    def _pw_dump(self, *streams):
+        objs = [
+            {
+                "id": nid,
+                "info": {
+                    "state": state,
+                    "props": {
+                        "media.class": "Stream/Output/Audio",
+                        "application.name": app,
+                        "application.process.binary": binary,
+                        "node.name": app,
+                    },
+                },
+            }
+            for nid, state, app, binary in streams
+        ]
+        return subprocess.CompletedProcess(
+            args=["pw-dump"], returncode=0, stdout=json.dumps(objs), stderr=""
+        )
+
+    def test_pedido_volume_reconhece_apenas_midia(self):
+        casos = {
+            "aumenta o volume da música": ("aumentar", None, None),
+            "Jarvis, sobe a música, por favor": ("aumentar", None, None),
+            "abaixa a música": ("diminuir", None, None),
+            "diminui o volume do YouTube Music": ("diminuir", None, None),
+            "volume da música em 40%": ("definir", 40, None),
+            "coloca o volume da música em quarenta por cento": ("definir", 40, None),
+            "abaixa o volume do Spotify para 25%": ("definir", 25, "spotify"),
+            "deixa o Chrome em 30%": ("definir", 30, "chrome"),
+            "muta a música": ("mudo", None, None),
+            "coloca o YouTube Music no mudo": ("mudo", None, None),
+            "desmuta a música": ("tirar_mudo", None, None),
+            "tira a música do mudo": ("tirar_mudo", None, None),
+            "qual o volume da música?": ("consultar", None, None),
+            "quanto está o volume do Spotify?": ("consultar", None, "spotify"),
+        }
+        for frase, esperado in casos.items():
+            self.assertEqual(midia.pedido_volume(frase), esperado, frase)
+
+    def test_volume_do_sistema_e_negacoes_nao_viram_volume_midia(self):
+        for frase in (
+            "aumenta o volume",
+            "diminui o volume para 20%",
+            "coloca o volume em 50%",
+            "muta",
+            "coloca no mudo",
+            "quanto está o volume?",
+            "tá muito alto esse som",
+            "não abaixa a música",
+            "nunca muta o Spotify",
+            "toca a música",
+            "coloca Bohemian Rhapsody pra tocar",
+            "como aumenta o volume da música?",
+        ):
+            self.assertIsNone(midia.pedido_volume(frase), frase)
+
+    def test_executar_volume_usa_stream_id_e_ignora_voz_do_jarvis(self):
+        dump = self._pw_dump(
+            (74, "running", "pw-play", "pw-play"),  # voz do Jarvis: ignorar
+            (85, "running", "Google Chrome", "chrome"),
+            (92, "idle", "Spotify", "spotify"),
+        )
+        chamadas_wpctl = []
+
+        def wpctl_falso(*args):
+            chamadas_wpctl.append(args)
+            return "Volume: 0.70\n" if args[0] == "get-volume" else ""
+
+        with (mock.patch.object(midia.shutil, "which", return_value="/usr/bin/pw-dump"),
+              mock.patch.object(midia, "_rodar", return_value=dump),
+              mock.patch.object(midia, "_player_ativo_hint", return_value="chrome"),
+              mock.patch.object(midia, "_wpctl", side_effect=wpctl_falso)):
+            self.assertEqual(midia.executar_volume("diminuir"), "Volume da música em 60 por cento, senhor.")
+            self.assertEqual(midia.executar_volume("definir", 150),
+                             "O limite da música é 100 por cento. Volume da música em 100 por cento, senhor.")
+            self.assertEqual(midia.executar_volume("mudo"), "Música no mudo, senhor.")
+            self.assertEqual(midia.executar_volume("tirar_mudo"), "Som da música ligado, senhor.")
+            self.assertEqual(midia.executar_volume("consultar"),
+                             "O volume da música está em 70 por cento, senhor.")
+            # Com dica específica ("spotify"), mexe no nó 92, não no Chrome (85)
+            self.assertEqual(midia.executar_volume("definir", 30, "spotify"),
+                             "Volume da música em 30 por cento, senhor.")
+
+        self.assertIn(("set-volume", "85", "0.60"), chamadas_wpctl)
+        self.assertIn(("set-volume", "85", "1.00"), chamadas_wpctl)
+        self.assertIn(("set-mute", "85", "1"), chamadas_wpctl)
+        self.assertIn(("set-volume", "92", "0.30"), chamadas_wpctl)
+        # Nunca toca no volume geral do sistema
+        for args in chamadas_wpctl:
+            self.assertNotIn("@DEFAULT_AUDIO_SINK@", args)
+
+    def test_executar_volume_sem_stream_ou_app_ausente(self):
+        vazio = self._pw_dump((74, "running", "pw-play", "pw-play"))
+        with (mock.patch.object(midia.shutil, "which", return_value="/usr/bin/pw-dump"),
+              mock.patch.object(midia, "_rodar", return_value=vazio),
+              mock.patch.object(midia, "_player_ativo_hint", return_value=None)):
+            self.assertEqual(midia.executar_volume("aumentar"), "Nenhum player com áudio ativo, senhor.")
+            self.assertEqual(midia.executar_volume("definir", 50, "spotify"),
+                             "Não encontrei o áudio do spotify aberto, senhor.")
+
+    def test_volume_musica_na_sessao_e_composto(self):
+        cfg = copy.deepcopy(CFG)
+        cfg["comandos"] = {
+            "vscode": {"frases": ["abrir o vs code"], "cmd": ["true"],
+                       "resposta": "Abrindo o VS Code, senhor."}
+        }
+        with mock.patch.object(midia, "executar_volume", return_value="Volume da música em 40 por cento, senhor.") as m_vol:
+            saida, executados, ao_llm = rodar_sessao(
+                cfg, ["abre o VS Code e abaixa a música", "volume da música em 40%", "aumenta o volume", "tchau"]
+            )
+        # "aumenta o volume" (sistema) segue para o LLM; os de música ficam locais
+        self.assertEqual(ao_llm, ["aumenta o volume"])
+        self.assertEqual([c.nome for c in executados], ["vscode"])
+        self.assertEqual(m_vol.call_args_list, [
+            mock.call("diminuir", None, None),
+            mock.call("definir", 40, None),
+        ])
+        self.assertIn("turno: midia volume diminuir", saida)
+        self.assertIn("turno: midia volume definir", saida)
 
 
 if __name__ == "__main__":

@@ -1377,6 +1377,12 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         acao_midia = midia.intencao(parte)
         if acao_midia is not None:
             return f"midia {acao_midia}", midia.executar(acao_midia), False
+        vol_midia = midia.pedido_volume(parte)
+        if vol_midia is not None:
+            return f"midia volume {vol_midia[0]}", midia.executar_volume(*vol_midia), False
+        musica = midia.pedido_tocar(parte)
+        if musica is not None:
+            return "midia tocar", midia.tocar_musica(cfg, musica, executar_comando), False
         if pedido_mem is not None:  # "listar": depois de comando, pesquisa e conta
             return acao_memoria(*pedido_mem)
         pergunta_agenda = agenda.intencao(parte)
@@ -1487,7 +1493,9 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 resto.append(parte)
                 continue
             categoria, resposta, guardar = feito
-            privada = privada or categoria in ("memoria pendente", "memoria listar", "midia tocando")
+            privada = privada or categoria in (
+                "memoria pendente", "memoria listar", "midia tocando", "midia tocar"
+            )
             print(f"  turno: {categoria}")  # categoria, nunca o texto
             categorias.append(categoria.split()[0])
             if guardar:  # o LLM vê a resposta (ou o texto dado) nos próximos turnos

@@ -252,7 +252,9 @@ _ACAO_MIDIA = (r"(?:pausa|pause|para de tocar|continua a musica|continue a music
                r"continua o video|continua tocando|despausa|despause|volta a tocar|"
                r"proxima musica|pula essa|pula a musica|musica anterior|volta a musica|"
                r"o que esta tocando|o que ta tocando|que musica e essa|"
-               r"toca|play|da play|da o play)\b")
+               r"toca|play|da play|da o play|"
+               r"aumenta o volume da musica|aumenta a musica|diminui o volume da musica|"
+               r"abaixa o volume da musica|abaixa a musica|muta a musica|desmuta a musica)\b")
 _ACAO = f"(?:{_ACAO_BASE}|{_ACAO_MIDIA})"
 _PREFIXO_PARTE = r"(?:(?:jarvis|tambem|pode|por favor|ai)[\s,]+)*"
 _DIVISOR = re.compile(r"(?:\s*[,;]\s*(?:e\s+)?|\s+e\s+)(?:(?:depois|tambem|ai|entao)[\s,]+)?"

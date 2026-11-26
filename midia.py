@@ -8,12 +8,24 @@ tocando em qualquer player compatível (Chrome/YouTube, Spotify, VLC).
 
 from __future__ import annotations
 
+import json
+import os
+import re
 import shutil
 import subprocess
+import unicodedata
+from collections.abc import Callable
+from pathlib import Path
 
-from sessao import normalizar
+import acoes
+from sessao import Comando, executar_comando, normalizar
 
 TIMEOUT_S = 2.0
+TIMEOUT_BUSCA_S = 8.0
+MAX_MUSICA = 120
+PASSO_VOLUME = 10
+MAX_VOLUME = 100
+_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 _ARTIGOS = frozenset({"o", "a", "os", "as", "um", "uma"})
 _NEGACOES = frozenset({"nao", "nunca", "nem"})
@@ -48,6 +60,8 @@ _FRASES_BRUTAS: dict[str, tuple[str, ...]] = {
         "tira da pausa", "tirar da pausa", "tira de pausa", "tirar de pausa",
         "volta a tocar", "volte a tocar", "voltar a tocar",
         "da play", "dar play", "da o play", "dar o play", "play",
+        "da play na musica", "dar play na musica", "da o play na musica", "dar o play na musica",
+        "da play no video", "dar play no video",
         "solta o som", "solta a musica", "toca a musica", "toca",
     ),
     "proxima": (
@@ -238,3 +252,373 @@ def executar(acao: str) -> str:
         return _RESPOSTAS[acao]
 
     return _formatar_tocando(r.stdout or "")
+
+
+# ---------------------------------------------------------------------------
+# Tocar música específica no YouTube Music (via yt-dlp, sem shell)
+# ---------------------------------------------------------------------------
+
+def _sem_acentos(texto: str) -> str:
+    s = unicodedata.normalize("NFKD", texto.lower())
+    return "".join(c for c in s if not unicodedata.combining(c))
+
+
+_MULETAS_TOCAR = (
+    r"(?:(?:jarvis|ei|ok|ta|tah|entao|beleza|bom|agora|e|por favor|pode|"
+    r"voce pode|tu pode|consegue|da pra|da para)[\s,]+)*"
+)
+_NEGACAO_INICIO = re.compile(
+    r"^(?:(?:jarvis|ei|ok|ta|tah|entao|beleza|bom|agora|por favor|pode|voce pode)[\s,]+)*"
+    r"(?:nao|nunca|nem)\b"
+)
+_TOCAR_DIRETO = re.compile(
+    "^" + _MULETAS_TOCAR +
+    r"(?:toca|toque|tocar)\b[\s,]*"
+    r"(?:(?:pra mim|para mim|ai)\b[\s,]*)*"
+    r"(?:(?:a musica|a faixa|o som|o video)\s+)?(.+)$"
+)
+_COLOCAR_TOCAR_FIM = re.compile(
+    "^" + _MULETAS_TOCAR +
+    r"(?:coloca|coloque|colocar|bota|bote|botar|poe|ponha)\b[\s,]*"
+    r"(?:(?:pra mim|para mim|ai)\b[\s,]*)*"
+    r"(?:(?:a musica|a faixa|o som|o video)\s+)?(.+?)\s+(?:pra|para)\s+tocar\b(.*)$"
+)
+_COLOCAR_TOCAR_INI = re.compile(
+    "^" + _MULETAS_TOCAR +
+    r"(?:coloca|coloque|colocar|bota|bote|botar|poe|ponha)\b[\s,]*"
+    r"(?:(?:pra mim|para mim|ai)\b[\s,]*)*"
+    r"(?:(?:pra|para)\s+tocar|a musica)\s+(.+)$"
+)
+_SUFIXOS_TOCAR = re.compile(
+    r"(?:[\s,]+(?:no youtube music|no yt music|no youtube|pra mim|para mim|por favor|jarvis|ai))+$"
+)
+_GENERICAS = frozenset({
+    "musica", "a musica", "faixa", "a faixa", "som", "o som", "video", "o video",
+    "isso", "essa", "esse", "aqui", "ai", "play", "tocar",
+    "por favor", "pra mim", "para mim", "jarvis",
+})
+
+
+def pedido_tocar(texto: str) -> str | None:
+    """'Toca Bohemian Rhapsody' / 'Coloca lofi pra tocar' -> consulta; senão None."""
+    if intencao(texto) is not None:
+        return None
+    original = texto.strip()
+    if not original:
+        return None
+    base = _sem_acentos(original)
+    if len(base) != len(original.lower()):
+        base = original = original.lower()
+    if _NEGACAO_INICIO.match(base):
+        return None
+
+    m = _TOCAR_DIRETO.match(base) or _COLOCAR_TOCAR_FIM.match(base) or _COLOCAR_TOCAR_INI.match(base)
+    if not m:
+        return None
+    ini, fim = m.start(1), m.end(1)
+    resto_base = base[ini:fim]
+    suf = _SUFIXOS_TOCAR.search(resto_base)
+    bruto = original[ini:ini + (suf.start() if suf else len(resto_base))]
+    consulta = bruto.strip(" \t,.!?;:\"'")
+    if not consulta:
+        return None
+    norm = normalizar(consulta)
+    if not norm or norm in _GENERICAS or norm.startswith(("em ", "para frente", "pra frente")):
+        return None
+    return consulta[:MAX_MUSICA]
+
+
+def _achar_yt_dlp() -> str | None:
+    exe = shutil.which("yt-dlp")
+    if exe:
+        return exe
+    local = Path.home() / ".local" / "bin" / "yt-dlp"
+    if local.is_file() and os.access(local, os.X_OK):
+        return str(local)
+    return None
+
+
+def tocar_musica(
+    cfg: dict,
+    consulta: str,
+    executar_cmd: Callable[[Comando], None] = executar_comando,
+) -> str:
+    """Busca o 1º resultado no YouTube via yt-dlp e abre tocando no YouTube Music."""
+    termo = consulta.strip()[:MAX_MUSICA]
+    if not termo:
+        return "Não entendi qual música tocar, senhor."
+    exe = _achar_yt_dlp()
+    if exe is None:
+        return "Não encontrei o yt-dlp instalado, senhor."
+    try:
+        r = subprocess.run(
+            [exe, "--flat-playlist", "--no-warnings", "--print", "id", "--", f"ytsearch1:{termo}"],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=TIMEOUT_BUSCA_S,
+            check=False,
+        )
+    except FileNotFoundError:
+        return "Não encontrei o yt-dlp instalado, senhor."
+    except subprocess.TimeoutExpired:
+        return "A busca da música demorou demais, senhor."
+    except OSError:
+        return "Não consegui buscar essa música agora, senhor."
+
+    if r.returncode != 0:
+        return "Não encontrei essa música, senhor."
+
+    video_id = next(
+        (linha.strip() for linha in (r.stdout or "").splitlines() if _VIDEO_ID_RE.fullmatch(linha.strip())),
+        None,
+    )
+    if video_id is None:
+        return "Não encontrei essa música, senhor."
+
+    argv = cfg.get("pesquisa", {}).get("cmd", ["xdg-open"])
+    if not isinstance(argv, list) or not argv or not all(isinstance(a, str) and a for a in argv):
+        return "Não consegui abrir a música, senhor."
+    url = f"https://music.youtube.com/watch?v={video_id}"
+    resposta = f"Tocando {termo}, senhor."
+    try:
+        executar_cmd(Comando("midia_tocar", (*argv, url), resposta))
+    except (RuntimeError, OSError):
+        return "Não consegui abrir a música, senhor."
+    return resposta
+
+
+# ---------------------------------------------------------------------------
+# Volume da música/player via PipeWire (pw-dump + wpctl), sem tocar no sistema
+# ---------------------------------------------------------------------------
+
+_ALVO_VOL_MIDIA = (
+    r"(?:(?:da|a|na)\s+musica|(?:do|no|o)\s+(?:youtube music|yt music|youtube|spotify|player|chrome|video|vlc))"
+)
+_DICAS_APP = {
+    "chrome": "chrome",
+    "spotify": "spotify",
+    "vlc": "vlc",
+}
+_IGNORAR_STREAMS = ("pw-play", "aplay", "paplay", "piper", "speech-dispatcher", "python")
+_APPS_MIDIA = ("chrome", "chromium", "firefox", "brave", "spotify", "vlc", "mpv", "rhythmbox")
+
+_VOL_EXTRAIR_NIVEL = re.compile(
+    r"(?:para|pra|em|no|a)\s+(\d{1,3})\s*(?:%|por cento)?\b"
+)
+_VOL_CONSULTAR = re.compile(
+    "^" + _MULETAS_TOCAR +
+    r"(?:(?:qual|quanto|como)(?:\s+(?:e|esta|ta))?\s+(?:o\s+)?volume|volume)\s+"
+    r"(?P<alvo>" + _ALVO_VOL_MIDIA + r")\b"
+)
+_VOL_DEFINIR = re.compile(
+    "^" + _MULETAS_TOCAR +
+    r"(?:(?:coloca|coloque|colocar|bota|bote|botar|poe|ponha|deixa|deixe|deixar|define|defina|definir|"
+    r"ajusta|ajuste|ajustar|muda|mude|mudar|aumenta|aumente|aumentar|sobe|subir|"
+    r"diminui|diminua|diminuir|abaixa|abaixe|abaixar|baixa|baixe|baixar)\s+)?"
+    r"(?:(?:o\s+)?volume\s+)?"
+    r"(?P<alvo>" + _ALVO_VOL_MIDIA + r")\s+"
+    r"(?:para|pra|em|no|a)\s+(?P<nivel>\d{1,3})(?:\s*(?:%|por cento))?\b"
+)
+_VOL_AUMENTAR = re.compile(
+    "^" + _MULETAS_TOCAR +
+    r"(?:aumenta|aumente|aumentar|sobe|subir)\s+(?:(?:o\s+)?volume\s+)?(?P<alvo>" + _ALVO_VOL_MIDIA + r")\b"
+)
+_VOL_DIMINUIR = re.compile(
+    "^" + _MULETAS_TOCAR +
+    r"(?:diminui|diminua|diminuir|abaixa|abaixe|abaixar|baixa|baixe|baixar)\s+"
+    r"(?:(?:o\s+)?volume\s+)?(?P<alvo>" + _ALVO_VOL_MIDIA + r")\b"
+)
+_VOL_MUDO = re.compile(
+    "^" + _MULETAS_TOCAR +
+    r"(?:(?:muta|mute|mutar|silencia|silencie|silenciar)\s+(?P<alvo1>" + _ALVO_VOL_MIDIA + r")"
+    r"|(?:coloca|coloque|bota|bote|deixa|deixe|poe)\s+(?P<alvo2>" + _ALVO_VOL_MIDIA + r")\s+no\s+mudo)\b"
+)
+_VOL_DESMUTAR = re.compile(
+    "^" + _MULETAS_TOCAR +
+    r"(?:(?:desmuta|desmute|desmutar)\s+(?P<alvo1>" + _ALVO_VOL_MIDIA + r")"
+    r"|(?:tira|tire|tirar)\s+(?P<alvo2>" + _ALVO_VOL_MIDIA + r")\s+do\s+mudo)\b"
+)
+
+
+def _dica_de_alvo(alvo: str) -> str | None:
+    for chave, dica in _DICAS_APP.items():
+        if chave in alvo:
+            return dica
+    return None
+
+
+def _normalizar_numeros(texto: str) -> str:
+    palavras = texto.split()
+    return " ".join(acoes._numeros_por_extenso(palavras))
+
+
+def pedido_volume(texto: str) -> tuple[str, int | None, str | None] | None:
+    """Reconhece pedidos explícitos de volume da música/player (nunca volume geral).
+
+    Retorna (acao, nivel, dica_app) ou None.
+    """
+    base = re.sub(r"[^\w\s%]", " ", _sem_acentos(texto))
+    base = re.sub(r"\s+", " ", base).strip()
+    if not base:
+        return None
+    base_num = _normalizar_numeros(base)
+
+    # Consulta roda mesmo com "não sei qual o volume da música" (só leitura).
+    m = _VOL_CONSULTAR.match(base_num)
+    if m and not _VOL_EXTRAIR_NIVEL.search(base_num[m.end():]):
+        return "consultar", None, _dica_de_alvo(m.group("alvo"))
+
+    if _NEGACAO_INICIO.match(base_num) or (_NEGACOES & set(base_num.split())):
+        return None
+
+    m = _VOL_DEFINIR.match(base_num)
+    if m:
+        return "definir", int(m.group("nivel")), _dica_de_alvo(m.group("alvo"))
+    m = _VOL_DESMUTAR.match(base_num)
+    if m:
+        alvo = m.group("alvo1") or m.group("alvo2") or ""
+        return "tirar_mudo", None, _dica_de_alvo(alvo)
+    m = _VOL_MUDO.match(base_num)
+    if m:
+        alvo = m.group("alvo1") or m.group("alvo2") or ""
+        return "mudo", None, _dica_de_alvo(alvo)
+    m = _VOL_AUMENTAR.match(base_num)
+    if m:
+        return "aumentar", None, _dica_de_alvo(m.group("alvo"))
+    m = _VOL_DIMINUIR.match(base_num)
+    if m:
+        return "diminuir", None, _dica_de_alvo(m.group("alvo"))
+    return None
+
+
+def _player_ativo_hint() -> str | None:
+    exe = shutil.which("playerctl")
+    if not exe:
+        return None
+    try:
+        alvo, _ = _escolher_player(exe)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if not alvo:
+        return None
+    nome = alvo.split(".", 1)[0].lower()
+    if "chrom" in nome:
+        return "chrome"
+    return nome
+
+
+def _streams_audio() -> list[tuple[int, str, str]]:
+    """Retorna [(node_id, state, texto_identificador)] dos streams de saída do PipeWire."""
+    exe = shutil.which("pw-dump")
+    if exe is None:
+        raise RuntimeError("pw-dump não encontrado")
+    r = _rodar([exe])
+    if r.returncode != 0:
+        raise RuntimeError("pw-dump falhou")
+    objetos = json.loads(r.stdout or "[]")
+    saida: list[tuple[int, str, str]] = []
+    for o in objetos:
+        info = o.get("info") or {}
+        props = info.get("props") or {}
+        if props.get("media.class") != "Stream/Output/Audio":
+            continue
+        nid = o.get("id")
+        if not isinstance(nid, int):
+            continue
+        ident = " ".join(
+            str(props.get(k) or "") for k in ("application.name", "application.process.binary", "node.name")
+        ).lower()
+        if any(ign in ident for ign in _IGNORAR_STREAMS):
+            continue
+        estado = str(info.get("state") or "").lower()
+        saida.append((nid, estado, ident))
+    return saida
+
+
+def _escolher_stream(dica_app: str | None = None) -> int | None:
+    streams = _streams_audio()
+    if not streams:
+        return None
+    if dica_app:
+        combinados = [s for s in streams if dica_app in s[2]]
+        if not combinados:
+            return None
+        rodando = [s for s in combinados if s[1] == "running"]
+        return (rodando or combinados)[0][0]
+
+    ativo = _player_ativo_hint()
+    if ativo:
+        combinados = [s for s in streams if ativo in s[2]]
+        if combinados:
+            rodando = [s for s in combinados if s[1] == "running"]
+            return (rodando or combinados)[0][0]
+
+    rodando = [s for s in streams if s[1] == "running"]
+    if rodando:
+        midia_rodando = [s for s in rodando if any(a in s[2] for a in _APPS_MIDIA)]
+        return (midia_rodando or rodando)[0][0]
+    midia_aberta = [s for s in streams if any(a in s[2] for a in _APPS_MIDIA)]
+    return (midia_aberta or streams)[0][0]
+
+
+def _wpctl(*args: str) -> str:
+    exe = shutil.which("wpctl")
+    if exe is None:
+        raise RuntimeError("wpctl não encontrado")
+    r = _rodar([exe, *args])
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip() or "wpctl falhou")
+    return r.stdout or ""
+
+
+def _ler_volume_stream(stream_id: int) -> tuple[int, bool]:
+    saida = _wpctl("get-volume", str(stream_id))
+    m = re.search(r"Volume:\s*([\d.]+)", saida)
+    if not m:
+        raise RuntimeError("volume ilegível")
+    return round(float(m.group(1)) * 100), "[MUTED]" in saida
+
+
+def executar_volume(acao: str, nivel: int | None = None, dica_app: str | None = None) -> str:
+    """Ajusta ou consulta o volume do stream de áudio do player, sem tocar no sistema."""
+    try:
+        stream_id = _escolher_stream(dica_app)
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
+        return "Não consegui acessar o áudio da mídia agora, senhor."
+
+    if stream_id is None:
+        if dica_app:
+            return f"Não encontrei o áudio do {dica_app} aberto, senhor."
+        return "Nenhum player com áudio ativo, senhor."
+
+    try:
+        if acao == "consultar":
+            atual, mudo = _ler_volume_stream(stream_id)
+            return f"O volume da música está em {atual} por cento{', no mudo' if mudo else ''}, senhor."
+        if acao == "mudo":
+            _wpctl("set-mute", str(stream_id), "1")
+            return "Música no mudo, senhor."
+        if acao == "tirar_mudo":
+            _wpctl("set-mute", str(stream_id), "0")
+            return "Som da música ligado, senhor."
+        if acao == "definir":
+            if nivel is None:
+                return "Não entendi o nível do volume da música, senhor."
+            pedido = int(nivel)
+        elif acao in ("aumentar", "diminuir"):
+            atual, _ = _ler_volume_stream(stream_id)
+            pedido = atual + (PASSO_VOLUME if acao == "aumentar" else -PASSO_VOLUME)
+        else:
+            raise ValueError(f"ação de volume de mídia desconhecida: {acao!r}")
+
+        alvo = max(0, min(MAX_VOLUME, pedido))
+        _wpctl("set-mute", str(stream_id), "0")
+        _wpctl("set-volume", str(stream_id), f"{alvo / 100:.2f}")
+        if pedido > MAX_VOLUME:
+            return f"O limite da música é {MAX_VOLUME} por cento. Volume da música em {alvo} por cento, senhor."
+        return f"Volume da música em {alvo} por cento, senhor."
+    except subprocess.TimeoutExpired:
+        return "O controle de áudio não respondeu a tempo, senhor."
+    except (RuntimeError, OSError, ValueError):
+        return "Não consegui ajustar o volume da música agora, senhor."
