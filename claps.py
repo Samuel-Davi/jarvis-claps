@@ -60,6 +60,7 @@ from sessao import (FiltroTranscricao, Memoria, achar_comando, agora_no_fuso,  #
 import agenda  # noqa: E402
 import acoes  # noqa: E402
 import ferramentas  # noqa: E402
+import midia  # noqa: E402
 import routinely  # noqa: E402
 import voz_fish  # noqa: E402
 import llm_nuvem  # noqa: E402
@@ -1373,6 +1374,9 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         resultado_conta = acoes.conta(parte)
         if resultado_conta is not None:
             return "conta", resultado_conta, True
+        acao_midia = midia.intencao(parte)
+        if acao_midia is not None:
+            return f"midia {acao_midia}", midia.executar(acao_midia), False
         if pedido_mem is not None:  # "listar": depois de comando, pesquisa e conta
             return acao_memoria(*pedido_mem)
         pergunta_agenda = agenda.intencao(parte)
@@ -1483,7 +1487,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 resto.append(parte)
                 continue
             categoria, resposta, guardar = feito
-            privada = privada or categoria in ("memoria pendente", "memoria listar")
+            privada = privada or categoria in ("memoria pendente", "memoria listar", "midia tocando")
             print(f"  turno: {categoria}")  # categoria, nunca o texto
             categorias.append(categoria.split()[0])
             if guardar:  # o LLM vê a resposta (ou o texto dado) nos próximos turnos

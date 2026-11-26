@@ -244,13 +244,20 @@ def consulta_pesquisa(texto: str) -> str | None:
 
 # Começos de pedido que justificam dividir a fala. Só divide antes de um destes: assim
 # "pesquisa arroz e feijão" e "abre o chrome e o terminal" continuam uma parte só.
-_ACAO = (r"(?:abre|abra|abrir|pesquisa|pesquise|pesquisar|procura|procure|procurar|busca|"
-         r"busque|buscar|calcula|calcule|calcular|quanto e|quanto da|que horas|qual a hora|"
-         r"me diz a hora|me diga a hora|quais sao as aulas|quais as aulas|qual a minha proxima|"
-         r"qual minha proxima|o que eu tenho)\b")
+_ACAO_BASE = (r"(?:abre|abra|abrir|pesquisa|pesquise|pesquisar|procura|procure|procurar|busca|"
+              r"busque|buscar|calcula|calcule|calcular|quanto e|quanto da|que horas|qual a hora|"
+              r"me diz a hora|me diga a hora|quais sao as aulas|quais as aulas|qual a minha proxima|"
+              r"qual minha proxima|o que eu tenho)\b")
+_ACAO_MIDIA = (r"(?:pausa|pause|para de tocar|continua a musica|continue a musica|"
+               r"continua o video|continua tocando|despausa|despause|volta a tocar|"
+               r"proxima musica|pula essa|pula a musica|musica anterior|volta a musica|"
+               r"o que esta tocando|o que ta tocando|que musica e essa|"
+               r"toca|play|da play|da o play)\b")
+_ACAO = f"(?:{_ACAO_BASE}|{_ACAO_MIDIA})"
 _PREFIXO_PARTE = r"(?:(?:jarvis|tambem|pode|por favor|ai)[\s,]+)*"
 _DIVISOR = re.compile(r"(?:\s*[,;]\s*(?:e\s+)?|\s+e\s+)(?:(?:depois|tambem|ai|entao)[\s,]+)?"
                       r"(?=" + _PREFIXO_PARTE + _ACAO + ")")
+_INICIO_MIDIA = re.compile(r"^" + _PREFIXO_PARTE + _ACAO_MIDIA)
 MAX_PARTES = 4
 _SO_MULETA = frozenset({"jarvis", "ta", "tah", "beleza", "ok", "ei", "entao", "bom", "certo",
                         "pode", "por", "favor", "e", "ai", "agora", "fala"})
@@ -272,6 +279,10 @@ def dividir_pedidos(texto: str) -> list[str]:
     for m in _DIVISOR.finditer(base):
         if len(partes) == MAX_PARTES - 1:
             break
+        # Não divide uma pesquisa antes de verbo de mídia ("pesquisa como pausa e despausa").
+        if (_INICIO_MIDIA.match(base[m.end():])
+                and consulta_pesquisa(original[ini:m.start()]) is not None):
+            continue
         partes.append(original[ini:m.start()])
         ini = m.end()
     partes.append(original[ini:])
