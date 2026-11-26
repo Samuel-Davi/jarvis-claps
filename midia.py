@@ -8,18 +8,23 @@ tocando em qualquer player compatível (Chrome/YouTube, Spotify, VLC).
 
 from __future__ import annotations
 
+import http.server
 import json
 import os
 import re
 import shutil
 import subprocess
+import threading
 import unicodedata
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import acoes
 from sessao import Comando, executar_comando, normalizar
 
+HOST_PONTE = "127.0.0.1"  # fixo de propósito: só máquina local
+PORTA_PONTE = 8767        # 8765 = tela.py, 8766 = mcp_voz.py
 TIMEOUT_S = 2.0
 TIMEOUT_BUSCA_S = 8.0
 MAX_MUSICA = 120
@@ -338,12 +343,194 @@ def _achar_yt_dlp() -> str | None:
     return None
 
 
+class _HTTPServerLocal(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+class PonteMusica:
+    """Servidor HTTP mínimo em 127.0.0.1 para a extensão local do Chrome reutilizar a aba
+    do YouTube Music em vez de abrir uma aba nova a cada música.
+    """
+
+    def __init__(
+        self,
+        porta: int = PORTA_PONTE,
+        espera_poll_s: float = 20.0,
+        espera_ack_s: float = 1.5,
+    ):
+        self._espera_poll_s = float(espera_poll_s)
+        self._espera_ack_s = float(espera_ack_s)
+        self._cond = threading.Condition()
+        self._seq = 0
+        self._video_id = ""
+        self._ack_seq = 0
+        self._ouvintes = 0
+        self._parando = False
+
+        dono = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, _fmt, *_args):  # silencioso (nunca loga vídeo/música)
+                return
+
+            def _origem_ok(self) -> bool:
+                origin = self.headers.get("Origin")
+                return origin is None or origin.startswith("chrome-extension://")
+
+            def _responder(self, codigo: int, dados: dict | None = None) -> None:
+                corpo = b"" if dados is None else json.dumps(dados).encode("utf-8")
+                self.send_response(codigo)
+                if dados is not None:
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(corpo)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                if corpo:
+                    self.wfile.write(corpo)
+
+            def do_GET(self) -> None:
+                if not self._origem_ok():
+                    self._responder(403, {"erro": "origem recusada"})
+                    return
+                partes = urlsplit(self.path)
+                if partes.path == "/health":
+                    with dono._cond:
+                        self._responder(200, {"ok": True, "ouvintes": dono._ouvintes})
+                    return
+                if partes.path != "/esperar":
+                    self._responder(404, {"erro": "rota desconhecida"})
+                    return
+                qs = parse_qs(partes.query)
+                try:
+                    ultimo = int((qs.get("ultimo") or ["0"])[0])
+                except ValueError:
+                    ultimo = 0
+                with dono._cond:
+                    if ultimo > dono._seq:
+                        ultimo = 0  # servidor reiniciou com seq menor que o último visto pela extensão
+                    dono._ouvintes += 1
+                    try:
+                        if dono._seq <= ultimo and not dono._parando:
+                            dono._cond.wait(timeout=dono._espera_poll_s)
+                        if dono._parando:
+                            self._responder(503, {"erro": "encerrando"})
+                            return
+                        if dono._seq > ultimo and dono._video_id:
+                            vid, seq = dono._video_id, dono._seq
+                            self._responder(200, {
+                                "seq": seq,
+                                "video_id": vid,
+                                "url": f"https://music.youtube.com/watch?v={vid}",
+                            })
+                            return
+                    finally:
+                        dono._ouvintes -= 1
+                self._responder(204)
+
+            def do_POST(self) -> None:
+                if not self._origem_ok():
+                    self._responder(403, {"erro": "origem recusada"})
+                    return
+                if urlsplit(self.path).path != "/ack":
+                    self._responder(404, {"erro": "rota desconhecida"})
+                    return
+                try:
+                    tam = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    self._responder(400, {"erro": "corpo inválido"})
+                    return
+                if tam <= 0 or tam > 1024:
+                    self._responder(400, {"erro": "corpo inválido"})
+                    return
+                try:
+                    dados = json.loads(self.rfile.read(tam).decode("utf-8"))
+                except ValueError:
+                    self._responder(400, {"erro": "JSON inválido"})
+                    return
+                seq = dados.get("seq") if isinstance(dados, dict) else None
+                if not isinstance(seq, int):
+                    self._responder(400, {"erro": "seq inválido"})
+                    return
+                with dono._cond:
+                    if seq > dono._ack_seq:
+                        dono._ack_seq = seq
+                        dono._cond.notify_all()
+                self._responder(200, {"ok": True})
+
+        self._http = _HTTPServerLocal((HOST_PONTE, int(porta)), Handler)
+        self.porta = self._http.server_address[1]
+        self._thread = threading.Thread(
+            target=self._http.serve_forever, name="midia-ponte", daemon=True
+        )
+
+    def iniciar(self) -> None:
+        self._thread.start()
+
+    def parar(self) -> None:
+        with self._cond:
+            self._parando = True
+            self._cond.notify_all()
+        self._http.shutdown()
+        self._http.server_close()
+
+    def abrir(self, video_id: str) -> bool:
+        """Entrega `video_id` para a extensão conectada e aguarda confirmação (ack).
+
+        Sem extensão ouvindo, retorna False imediatamente para cair no fallback do navegador.
+        """
+        if not _VIDEO_ID_RE.fullmatch(video_id):
+            raise ValueError("video_id inválido")
+        with self._cond:
+            if self._parando or self._ouvintes <= 0:
+                return False
+            self._seq += 1
+            alvo = self._seq
+            self._video_id = video_id
+            self._cond.notify_all()
+            self._cond.wait_for(
+                lambda: self._ack_seq >= alvo or self._parando,
+                timeout=self._espera_ack_s,
+            )
+            return self._ack_seq >= alvo
+
+
+_PONTE: PonteMusica | None = None
+
+
+def iniciar_ponte(porta: int = PORTA_PONTE) -> PonteMusica | None:
+    """Inicia o servidor local da extensão (127.0.0.1); se a porta falhar, segue sem ela."""
+    global _PONTE
+    if _PONTE is not None:
+        return _PONTE
+    try:
+        p = PonteMusica(porta=porta)
+        p.iniciar()
+    except OSError as e:
+        print(f"  ⚠ ponte da extensão de música indisponível: {e}")
+        return None
+    _PONTE = p
+    return p
+
+
+def parar_ponte() -> None:
+    global _PONTE
+    p, _PONTE = _PONTE, None
+    if p is not None:
+        p.parar()
+
+
 def tocar_musica(
     cfg: dict,
     consulta: str,
     executar_cmd: Callable[[Comando], None] = executar_comando,
+    ponte: PonteMusica | None = None,
 ) -> str:
-    """Busca o 1º resultado no YouTube via yt-dlp e abre tocando no YouTube Music."""
+    """Busca o 1º resultado no YouTube via yt-dlp e abre tocando no YouTube Music.
+
+    Se a extensão local estiver conectada na ponte, reutiliza a aba do YouTube Music
+    sem criar uma aba nova; senão abre pelo comando de [pesquisa] cmd.
+    """
     termo = consulta.strip()[:MAX_MUSICA]
     if not termo:
         return "Não entendi qual música tocar, senhor."
@@ -376,11 +563,15 @@ def tocar_musica(
     if video_id is None:
         return "Não encontrei essa música, senhor."
 
+    resposta = f"Tocando {termo}, senhor."
+    ponte_ativa = ponte if ponte is not None else _PONTE
+    if ponte_ativa is not None and ponte_ativa.abrir(video_id):
+        return resposta
+
     argv = cfg.get("pesquisa", {}).get("cmd", ["xdg-open"])
     if not isinstance(argv, list) or not argv or not all(isinstance(a, str) and a for a in argv):
         return "Não consegui abrir a música, senhor."
     url = f"https://music.youtube.com/watch?v={video_id}"
-    resposta = f"Tocando {termo}, senhor."
     try:
         executar_cmd(Comando("midia_tocar", (*argv, url), resposta))
     except (RuntimeError, OSError):

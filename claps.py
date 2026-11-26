@@ -1803,8 +1803,11 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
 
     sessao_ativa = threading.Event()
     avisos = mcp_voz.iniciar_servidor(cfg, voz, sessao_ativa.is_set)
+    ponte_musica = midia.iniciar_ponte()
     if avisos is not None and verboso:
         print(f"  MCP voz: ouvindo avisos em 127.0.0.1:{avisos.porta}")
+    if ponte_musica is not None and verboso:
+        print(f"  Mídia: ponte da extensão em 127.0.0.1:{ponte_musica.porta}")
     if armado:
         print(f"Escutando… diga 'Jarvis' ou bata duas palmas (limiar {det.limiar:.2f}). Ctrl+C para sair.")
     else:
@@ -1990,6 +1993,7 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
     finally:
         if avisos is not None:
             avisos.parar()
+        midia.parar_ponte()
 
 
 def _maiores_picos(picos: list[tuple[float, float]], n: int, separacao: float) -> list[float]:

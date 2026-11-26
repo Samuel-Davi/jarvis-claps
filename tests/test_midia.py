@@ -7,7 +7,11 @@ import copy
 import json
 import subprocess
 import sys
+import threading
+import time
 import unittest
+import urllib.error
+import urllib.request
 import warnings
 from pathlib import Path
 from unittest import mock
@@ -476,6 +480,92 @@ class TestVolumeMusica(unittest.TestCase):
         ])
         self.assertIn("turno: midia volume diminuir", saida)
         self.assertIn("turno: midia volume definir", saida)
+
+
+class TestPonteMusica(unittest.TestCase):
+    def setUp(self):
+        self.ponte = midia.PonteMusica(porta=0, espera_poll_s=2.0, espera_ack_s=1.0)
+        self.ponte.iniciar()
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.base = f"http://127.0.0.1:{self.ponte.porta}"
+
+    def tearDown(self):
+        self.ponte.parar()
+
+    def test_sem_extensao_retorna_false_rapido_e_usa_fallback(self):
+        t0 = time.monotonic()
+        self.assertFalse(self.ponte.abrir("fJ9rUzIMcZQ"))
+        self.assertLess(time.monotonic() - t0, 0.3)
+
+        cfg = copy.deepcopy(CFG)
+        cfg["pesquisa"]["cmd"] = ["true"]
+        ok = subprocess.CompletedProcess(args=["yt-dlp"], returncode=0, stdout="fJ9rUzIMcZQ\n", stderr="")
+        executados = []
+        with (mock.patch.object(midia, "_achar_yt_dlp", return_value="/usr/bin/yt-dlp"),
+              mock.patch.object(midia.subprocess, "run", return_value=ok)):
+            fala = midia.tocar_musica(cfg, "Bohemian Rhapsody", executados.append, ponte=self.ponte)
+        self.assertEqual(fala, "Tocando Bohemian Rhapsody, senhor.")
+        self.assertEqual(len(executados), 1)
+
+    def test_com_extensao_conectada_reutiliza_aba_sem_abrir_chrome(self):
+        recebidos = []
+        ouvindo = threading.Event()
+
+        def extensao_falsa():
+            req = urllib.request.Request(
+                f"{self.base}/esperar?ultimo=0",
+                headers={"Origin": "chrome-extension://jarvis-teste"},
+            )
+            ouvindo.set()
+            with self.opener.open(req, timeout=3) as resp:
+                dados = json.loads(resp.read().decode("utf-8"))
+                recebidos.append(dados)
+            ack = urllib.request.Request(
+                f"{self.base}/ack",
+                data=json.dumps({"seq": dados["seq"]}).encode("utf-8"),
+                headers={
+                    "Origin": "chrome-extension://jarvis-teste",
+                    "Content-Type": "application/json",
+                },
+                method="POST",
+            )
+            with self.opener.open(ack, timeout=3) as resp:
+                self.assertEqual(resp.status, 200)
+
+        t = threading.Thread(target=extensao_falsa, daemon=True)
+        t.start()
+        ouvindo.wait(1.0)
+        # Aguarda o handler registrar o ouvinte
+        for _ in range(50):
+            with self.opener.open(f"{self.base}/health", timeout=2) as r:
+                if json.loads(r.read().decode("utf-8"))["ouvintes"] >= 1:
+                    break
+            time.sleep(0.02)
+
+        cfg = copy.deepcopy(CFG)
+        cfg["pesquisa"]["cmd"] = ["true"]
+        ok = subprocess.CompletedProcess(args=["yt-dlp"], returncode=0, stdout="fJ9rUzIMcZQ\n", stderr="")
+        executados = []
+        with (mock.patch.object(midia, "_achar_yt_dlp", return_value="/usr/bin/yt-dlp"),
+              mock.patch.object(midia.subprocess, "run", return_value=ok)):
+            fala = midia.tocar_musica(cfg, "Bohemian Rhapsody", executados.append, ponte=self.ponte)
+        t.join(timeout=3)
+        self.assertEqual(fala, "Tocando Bohemian Rhapsody, senhor.")
+        self.assertEqual(executados, [])  # não abriu nova aba via Chrome CLI
+        self.assertEqual(len(recebidos), 1)
+        self.assertEqual(recebidos[0]["video_id"], "fJ9rUzIMcZQ")
+        self.assertEqual(recebidos[0]["url"], "https://music.youtube.com/watch?v=fJ9rUzIMcZQ")
+
+    def test_recusa_origem_web_e_video_id_invalido(self):
+        req = urllib.request.Request(
+            f"{self.base}/health",
+            headers={"Origin": "https://site-malicioso.exemplo"},
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.opener.open(req, timeout=2)
+        self.assertEqual(ctx.exception.code, 403)
+        with self.assertRaises(ValueError):
+            self.ponte.abrir("https://evil.com")
 
 
 if __name__ == "__main__":
