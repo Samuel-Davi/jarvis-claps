@@ -1370,8 +1370,11 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         ponte = midia.ponte_ativa()
         if url_alvo is not None and ponte is not None:
             rot_alvo = "a pesquisa" if cmd_alvo.nome == "pesquisa" else rotulo_comando(cmd_alvo)
-            if ponte.abrir_url(url_alvo, chave=cmd_alvo.nome, rotulo=rot_alvo):
-                return
+            try:
+                if ponte.abrir_url(url_alvo, chave=cmd_alvo.nome, rotulo=rot_alvo):
+                    return
+            except ValueError:
+                pass
         executar_comando(cmd_alvo)
 
     def acao_local(parte: str) -> tuple[str, str, bool | str] | None:

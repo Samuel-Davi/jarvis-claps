@@ -438,6 +438,24 @@ class TestFecharAbasChrome(unittest.TestCase):
             2,
         )
 
+    def test_url_muito_longa_na_ponte_cai_no_fallback_sem_falhar(self):
+        class PonteRejeitaLonga:
+            def abrir_url(self, url: str, chave: str = "aba", rotulo: str = "") -> bool:
+                raise ValueError("URL inválida")
+
+        cfg = copy.deepcopy(self.cfg)
+        url_longa = "https://exemplo.com/" + "a" * 2100
+        cfg["comandos"]["longo"] = {
+            "frases": ["abrir link longo"],
+            "cmd": ["xdg-open", url_longa],
+            "resposta": "Abrindo o link longo, senhor.",
+        }
+        with mock.patch.object(midia, "ponte_ativa", return_value=PonteRejeitaLonga()):
+            saida, executados, ao_llm = rodar_sessao(cfg, ["abre link longo", "tchau"])
+        self.assertEqual(ao_llm, [])
+        self.assertEqual([c.nome for c in executados], ["longo"])
+        self.assertIn("Jarvis: Abrindo o link longo, senhor.", saida)
+
 
 if __name__ == "__main__":
     unittest.main()

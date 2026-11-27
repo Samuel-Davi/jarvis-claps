@@ -885,6 +885,54 @@ const bg = require("./extensao-musica/background.js");
   assert.strictEqual(f.fechadas, 1);
   assert.deepStrictEqual(removidas, [10]);
   assert.ok(tabs[11], "aba reaproveitada para gmail não pode ser fechada");
+
+  // 5) Subdomínios irmãos (pt.wikipedia -> en.wikipedia, lista.ml -> produto.ml) são compatíveis,
+  //    host vazio NUNCA desliga a proteção, sufixos públicos/IPs/subdomínios Google/YT ficam isolados.
+  assert.strictEqual(bg.hostCompativel("https://en.wikipedia.org/wiki/AI", "pt.wikipedia.org"), true);
+  assert.strictEqual(bg.hostCompativel("https://produto.mercadolivre.com.br/x", "lista.mercadolivre.com.br"), true);
+  assert.strictEqual(bg.hostCompativel("https://www.youtube.com/watch?v=1", "music.youtube.com"), false);
+  assert.strictEqual(bg.hostCompativel("https://github.com/u", ""), false);
+  // Donos diferentes em sufixos públicos e ccTLDs de 2 níveis NÃO podem casar:
+  assert.strictEqual(bg.hostCompativel("https://user2.github.io/x", "user1.github.io"), false);
+  assert.strictEqual(bg.hostCompativel("https://b.blogspot.com/", "a.blogspot.com"), false);
+  assert.strictEqual(bg.hostCompativel("https://b.vercel.app/", "a.vercel.app"), false);
+  assert.strictEqual(bg.hostCompativel("https://b.netlify.app/", "a.netlify.app"), false);
+  assert.strictEqual(bg.hostCompativel("https://b.pages.dev/", "a.pages.dev"), false);
+  assert.strictEqual(bg.hostCompativel("https://b.herokuapp.com/", "a.herokuapp.com"), false);
+  assert.strictEqual(bg.hostCompativel("https://bar.co.za/", "foo.co.za"), false);
+  assert.strictEqual(bg.hostCompativel("https://bar.com.cn/", "foo.com.cn"), false);
+  assert.strictEqual(bg.hostCompativel("https://bar.gov.uk/", "foo.gov.uk"), false);
+  assert.strictEqual(bg.hostCompativel("https://bar.ac.uk/", "foo.ac.uk"), false);
+  assert.strictEqual(bg.hostCompativel("https://b.co.in/", "a.co.in"), false);
+  assert.strictEqual(bg.hostCompativel("https://b.co.nz/", "a.co.nz"), false);
+  // YouTube mobile (m.youtube.com) casa com youtube.com, mas continua separado do music.youtube.com:
+  assert.strictEqual(bg.hostCompativel("https://m.youtube.com/watch?v=1", "youtube.com"), true);
+  assert.strictEqual(bg.hostCompativel("https://m.youtube.com/watch?v=1", "music.youtube.com"), false);
+  assert.strictEqual(bg.hostCompativel("https://music.youtube.com/watch?v=1", "youtube.com"), false);
+  // IPs (IPv4 e IPv6) e suíte Google (mail != docs != busca) exigem correspondência exata:
+  assert.strictEqual(bg.hostCompativel("http://192.168.0.1/", "10.9.0.1"), false);
+  assert.strictEqual(bg.hostCompativel("http://10.9.0.1/b", "10.9.0.1"), true);
+  assert.strictEqual(bg.hostCompativel("http://[::2]:8000/", "[::1]"), false);
+  assert.strictEqual(bg.hostCompativel("https://docs.google.com/", "mail.google.com"), false);
+  assert.strictEqual(bg.hostCompativel("https://mail.google.com/", "google.com"), false);
+  assert.strictEqual(bg.hostCompativel("https://www.google.com/search?q=2", "google.com"), true);
+
+  // 6) Se /ack devolver 409 (ordem expirou durante tabs.create), fecha a aba duplicada recém-criada!
+  let abaCriadaId = 0;
+  tabs[99] = { id: 99, url: "https://github.com/u" };
+  global.fetch = async () => ({ status: 409 });
+  await bg.processarOrdemConfirmada({
+    seq: 4, acao: "abrir_url", url: "https://github.com/u", expira_em: Date.now() / 1000 + 60,
+  });
+  assert.ok(removidas.includes(99), "aba criada que recebeu 409 deve ser removida");
+
+  // 7) Fallback em memória se chrome.storage.session lançar erro
+  global.chrome.storage.session = {
+    async get() { throw new Error("sem storage"); },
+    async set() { throw new Error("sem storage"); },
+  };
+  const sFallback = await bg.obterSessaoId();
+  assert.ok(typeof sFallback === "string" && sFallback.length >= 8);
 })().catch((e) => { console.error(e); process.exit(1); });
 """
         r = subprocess.run([node, "-e", script], cwd=str(PASTA), capture_output=True, text=True, timeout=10)
