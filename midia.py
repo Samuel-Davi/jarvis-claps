@@ -15,8 +15,9 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -348,50 +349,179 @@ class _HTTPServerLocal(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
 
+MAX_URL_PONTE = 2048
+# ID fixo derivado da chave pública `"key"` em `extensao-musica/manifest.json`.
+EXTENSAO_ID = "biieimpcignadkogmbpkifjhicondkak"
+_SESSAO_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+def _validar_url_http(url: str) -> str:
+    """Aceita apenas URLs http(s) válidas, sem espaços nem caracteres de controle."""
+    if not isinstance(url, str):
+        raise ValueError("URL inválida")
+    u = url.strip()
+    if not u or len(u) > MAX_URL_PONTE or any(ord(c) < 32 or c.isspace() for c in u):
+        raise ValueError("URL inválida")
+    partes = urlsplit(u)
+    if partes.scheme not in ("http", "https") or not partes.netloc:
+        raise ValueError("URL precisa ser http:// ou https://")
+    return u
+
+
+def _host_base(url: str) -> str:
+    """'https://www.GitHub.com/u' -> 'github.com'."""
+    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    return host[4:] if host.startswith("www.") else host
+
+
 class PonteMusica:
-    """Servidor HTTP mínimo em 127.0.0.1 para a extensão local do Chrome reutilizar a aba
-    do YouTube Music em vez de abrir uma aba nova a cada música.
+    """Servidor HTTP mínimo em 127.0.0.1 para a extensão local do Chrome:
+    - reutilizar a aba do YouTube Music ao trocar de música;
+    - abrir URLs de comandos/pesquisas e fechar apenas abas abertas pelo próprio Jarvis.
     """
 
     def __init__(
         self,
         porta: int = PORTA_PONTE,
         espera_poll_s: float = 20.0,
-        espera_ack_s: float = 1.5,
+        espera_ack_s: float = 1.0,
+        extensao_id: str = EXTENSAO_ID,
     ):
         self._espera_poll_s = float(espera_poll_s)
         self._espera_ack_s = float(espera_ack_s)
+        self.extensao_id = extensao_id
+        self._origem_esperada = f"chrome-extension://{extensao_id}"
+        self._envio_lock = threading.Lock()
         self._cond = threading.Condition()
         self._seq = 0
-        self._video_id = ""
-        self._ack_seq = 0
+        self._seq_pendente: int | None = None
+        self._ordem: dict | None = None
+        self._ordem_expira_mono = 0.0
+        self._ack_por_seq: dict[int, dict] = {}
         self._ouvintes = 0
+        self._ultimo_contato = 0.0
+        self._sessao_ext: str | None = None
         self._parando = False
+        # (chave, tab_id, host_base, rotulo) em ordem de abertura
+        self._abas: list[tuple[str, int, str, str]] = []
 
         dono = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, _fmt, *_args):  # silencioso (nunca loga vídeo/música)
+            def log_message(self, _fmt, *_args):  # silencioso (nunca loga vídeo/música/URL)
                 return
+
+            def _host_ok(self) -> bool:
+                host = (self.headers.get("Host") or "").strip().lower()
+                return host in (f"127.0.0.1:{dono.porta}", f"localhost:{dono.porta}")
 
             def _origem_ok(self) -> bool:
                 origin = self.headers.get("Origin")
-                return origin is None or origin.startswith("chrome-extension://")
+                return origin == dono._origem_esperada
 
-            def _responder(self, codigo: int, dados: dict | None = None) -> None:
+            def _autorizado(self) -> bool:
+                if not self._host_ok():
+                    self._responder(403, {"erro": "host recusado"}, cors=False)
+                    return False
+                if not self._origem_ok():
+                    self._responder(403, {"erro": "origem recusada"}, cors=False)
+                    return False
+                return True
+
+            def _responder(
+                self,
+                codigo: int,
+                dados: dict | None = None,
+                *,
+                cors: bool = True,
+                headers_extra: dict[str, str] | None = None,
+            ) -> None:
                 corpo = b"" if dados is None else json.dumps(dados).encode("utf-8")
-                self.send_response(codigo)
-                if dados is not None:
-                    self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Length", str(len(corpo)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                if corpo:
-                    self.wfile.write(corpo)
+                try:
+                    self.send_response(codigo)
+                    if dados is not None:
+                        self.send_header("Content-Type", "application/json; charset=utf-8")
+                    if cors:
+                        self.send_header("Access-Control-Allow-Origin", dono._origem_esperada)
+                        self.send_header("Vary", "Origin")
+                    if headers_extra:
+                        for k, v in headers_extra.items():
+                            self.send_header(k, v)
+                    self.send_header("Content-Length", str(len(corpo)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    if corpo:
+                        self.wfile.write(corpo)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+            def do_OPTIONS(self) -> None:
+                if not self._autorizado():
+                    return
+                self._responder(
+                    204,
+                    headers_extra={
+                        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+                        "Access-Control-Allow-Headers": "Content-Type",
+                    },
+                )
+
+            def _tratar_esperar(self, ultimo: int, sessao: str) -> None:
+                if sessao and not _SESSAO_RE.fullmatch(sessao):
+                    self._responder(400, {"erro": "sessao inválida"})
+                    return
+                with dono._cond:
+                    if sessao:
+                        if dono._sessao_ext is not None and sessao != dono._sessao_ext:
+                            dono._abas.clear()
+                        dono._sessao_ext = sessao
+                    if ultimo > dono._seq:
+                        ultimo = 0  # servidor reiniciou com seq menor que o último visto pela extensão
+                    dono._ouvintes += 1
+                    dono._ultimo_contato = time.monotonic()
+                    dono._cond.notify_all()
+                    try:
+                        if dono._seq <= ultimo and not dono._parando:
+                            dono._cond.wait(timeout=dono._espera_poll_s)
+                        if dono._parando:
+                            self._responder(503, {"erro": "encerrando"})
+                            return
+                        if (dono._ordem is not None
+                                and dono._seq_pendente == dono._seq
+                                and dono._seq > ultimo
+                                and time.monotonic() < dono._ordem_expira_mono):
+                            self._responder(200, dict(dono._ordem))
+                            return
+                    finally:
+                        dono._ouvintes -= 1
+                        dono._ultimo_contato = time.monotonic()
+                self._responder(204)
+
+            def _ler_json_post(self) -> dict | None:
+                ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+                if ctype != "application/json":
+                    self._responder(415, {"erro": "Content-Type deve ser application/json"})
+                    return None
+                try:
+                    tam = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    self._responder(400, {"erro": "corpo inválido"})
+                    return None
+                if tam <= 0 or tam > 4096:
+                    self._responder(400, {"erro": "corpo inválido"})
+                    return None
+                try:
+                    dados = json.loads(self.rfile.read(tam).decode("utf-8"))
+                except ValueError:
+                    self._responder(400, {"erro": "JSON inválido"})
+                    return None
+                if not isinstance(dados, dict):
+                    self._responder(400, {"erro": "JSON inválido"})
+                    return None
+                return dados
 
             def do_GET(self) -> None:
-                if not self._origem_ok():
-                    self._responder(403, {"erro": "origem recusada"})
+                if not self._autorizado():
                     return
                 partes = urlsplit(self.path)
                 if partes.path == "/health":
@@ -406,56 +536,47 @@ class PonteMusica:
                     ultimo = int((qs.get("ultimo") or ["0"])[0])
                 except ValueError:
                     ultimo = 0
-                with dono._cond:
-                    if ultimo > dono._seq:
-                        ultimo = 0  # servidor reiniciou com seq menor que o último visto pela extensão
-                    dono._ouvintes += 1
-                    try:
-                        if dono._seq <= ultimo and not dono._parando:
-                            dono._cond.wait(timeout=dono._espera_poll_s)
-                        if dono._parando:
-                            self._responder(503, {"erro": "encerrando"})
-                            return
-                        if dono._seq > ultimo and dono._video_id:
-                            vid, seq = dono._video_id, dono._seq
-                            self._responder(200, {
-                                "seq": seq,
-                                "video_id": vid,
-                                "url": f"https://music.youtube.com/watch?v={vid}",
-                            })
-                            return
-                    finally:
-                        dono._ouvintes -= 1
-                self._responder(204)
+                sessao = (qs.get("sessao") or [""])[0]
+                self._tratar_esperar(ultimo, sessao)
 
             def do_POST(self) -> None:
-                if not self._origem_ok():
-                    self._responder(403, {"erro": "origem recusada"})
+                if not self._autorizado():
                     return
-                if urlsplit(self.path).path != "/ack":
+                rota = urlsplit(self.path).path
+                if rota == "/esperar":
+                    dados = self._ler_json_post()
+                    if dados is None:
+                        return
+                    ultimo = dados.get("ultimo", 0)
+                    if not isinstance(ultimo, int) or isinstance(ultimo, bool):
+                        self._responder(400, {"erro": "ultimo inválido"})
+                        return
+                    sessao = dados.get("sessao", "")
+                    if not isinstance(sessao, str):
+                        self._responder(400, {"erro": "sessao inválida"})
+                        return
+                    self._tratar_esperar(ultimo, sessao)
+                    return
+                if rota != "/ack":
                     self._responder(404, {"erro": "rota desconhecida"})
                     return
-                try:
-                    tam = int(self.headers.get("Content-Length") or 0)
-                except ValueError:
-                    self._responder(400, {"erro": "corpo inválido"})
+                dados = self._ler_json_post()
+                if dados is None:
                     return
-                if tam <= 0 or tam > 1024:
-                    self._responder(400, {"erro": "corpo inválido"})
-                    return
-                try:
-                    dados = json.loads(self.rfile.read(tam).decode("utf-8"))
-                except ValueError:
-                    self._responder(400, {"erro": "JSON inválido"})
-                    return
-                seq = dados.get("seq") if isinstance(dados, dict) else None
-                if not isinstance(seq, int):
+                seq = dados.get("seq")
+                if not isinstance(seq, int) or isinstance(seq, bool):
                     self._responder(400, {"erro": "seq inválido"})
                     return
                 with dono._cond:
-                    if seq > dono._ack_seq:
-                        dono._ack_seq = seq
-                        dono._cond.notify_all()
+                    if dono._seq_pendente is None or seq != dono._seq_pendente:
+                        self._responder(409, {"erro": "seq não pendente"})
+                        return
+                    dono._ultimo_contato = time.monotonic()
+                    dono._ack_por_seq[seq] = dados
+                    dono._seq_pendente = None
+                    dono._ordem = None
+                    dono._ordem_expira_mono = 0.0
+                    dono._cond.notify_all()
                 self._responder(200, {"ok": True})
 
         self._http = _HTTPServerLocal((HOST_PONTE, int(porta)), Handler)
@@ -470,9 +591,73 @@ class PonteMusica:
     def parar(self) -> None:
         with self._cond:
             self._parando = True
+            self._seq_pendente = None
+            self._ordem = None
+            self._ordem_expira_mono = 0.0
             self._cond.notify_all()
         self._http.shutdown()
         self._http.server_close()
+
+    def conectada(self) -> bool:
+        """True quando a extensão está ouvindo (ou acabou de responder entre dois polls)."""
+        with self._cond:
+            if self._parando:
+                return False
+            if self._ouvintes > 0:
+                return True
+            return self._ultimo_contato > 0 and (time.monotonic() - self._ultimo_contato) < 1.5
+
+    def _registrar_aba(self, chave: str, tab_id: int, host: str = "", rotulo: str = "") -> None:
+        if not isinstance(tab_id, int) or isinstance(tab_id, bool) or tab_id <= 0:
+            return
+        rot = rotulo or chave
+        with self._cond:
+            self._abas = [item for item in self._abas if item[1] != tab_id]
+            self._abas.append((chave, tab_id, host, rot))
+
+    def _remover_abas_registro(self, ids: set[int]) -> None:
+        if not ids:
+            return
+        with self._cond:
+            self._abas = [item for item in self._abas if item[1] not in ids]
+
+    def _enviar(self, ordem: dict) -> dict | None:
+        """Envia uma ordem à extensão conectada e devolve o dicionário do /ack (ou None)."""
+        with self._envio_lock:
+            with self._cond:
+                if self._parando:
+                    return None
+                if self._ouvintes <= 0:
+                    # Se a extensão acabou de atender outra ordem, espera brevemente o próximo poll.
+                    if self._ultimo_contato > 0 and (time.monotonic() - self._ultimo_contato) < 1.5:
+                        self._cond.wait_for(
+                            lambda: self._ouvintes > 0 or self._parando,
+                            timeout=min(0.25, self._espera_ack_s),
+                        )
+                    if self._parando or self._ouvintes <= 0:
+                        return None
+                self._seq += 1
+                alvo = self._seq
+                self._seq_pendente = alvo
+                self._ordem_expira_mono = time.monotonic() + self._espera_ack_s
+                self._ordem = {
+                    "seq": alvo,
+                    "expira_em": round(time.time() + self._espera_ack_s, 3),
+                    **ordem,
+                }
+                self._cond.notify_all()
+                try:
+                    self._cond.wait_for(
+                        lambda: alvo in self._ack_por_seq or self._parando,
+                        timeout=self._espera_ack_s,
+                    )
+                    return self._ack_por_seq.pop(alvo, None)
+                finally:
+                    # Limpa sempre no fim/timeout: uma ordem expirada nunca é entregue depois.
+                    if self._seq_pendente == alvo:
+                        self._seq_pendente = None
+                        self._ordem = None
+                        self._ordem_expira_mono = 0.0
 
     def abrir(self, video_id: str) -> bool:
         """Entrega `video_id` para a extensão conectada e aguarda confirmação (ack).
@@ -481,21 +666,97 @@ class PonteMusica:
         """
         if not _VIDEO_ID_RE.fullmatch(video_id):
             raise ValueError("video_id inválido")
+        resp = self._enviar({
+            "acao": "musica",
+            "video_id": video_id,
+            "url": f"https://music.youtube.com/watch?v={video_id}",
+        })
+        if resp is None or resp.get("ok") is False:
+            return False
+        if resp.get("criada") is True and isinstance(resp.get("tab_id"), int):
+            self._registrar_aba("youtube_music", resp["tab_id"], "music.youtube.com", "o YouTube Music")
+        return True
+
+    def abrir_url(self, url: str, chave: str = "aba", rotulo: str = "") -> bool:
+        """Abre uma URL http(s) em nova aba pela extensão e registra o `tab_id` sob `chave`."""
+        url_ok = _validar_url_http(url)
+        resp = self._enviar({"acao": "abrir_url", "url": url_ok})
+        if resp is None or resp.get("ok") is False:
+            return False
+        tab_id = resp.get("tab_id")
+        if isinstance(tab_id, int) and not isinstance(tab_id, bool) and tab_id > 0:
+            self._registrar_aba(chave, tab_id, _host_base(url_ok), rotulo or chave)
+        return True
+
+    def _candidatas(self, chave: str) -> list[tuple[int, str, str]]:
+        """Devolve [(tab_id, host_base, rotulo), ...] registradas para `chave`."""
         with self._cond:
-            if self._parando or self._ouvintes <= 0:
-                return False
-            self._seq += 1
-            alvo = self._seq
-            self._video_id = video_id
-            self._cond.notify_all()
-            self._cond.wait_for(
-                lambda: self._ack_seq >= alvo or self._parando,
-                timeout=self._espera_ack_s,
-            )
-            return self._ack_seq >= alvo
+            if chave == "_todas":
+                return [(tid, host, rot) for _, tid, host, rot in self._abas]
+            if chave == "_ultima":
+                return [(tid, host, rot) for _, tid, host, rot in reversed(self._abas)]
+            return [(tid, host, rot) for k, tid, host, rot in self._abas if k == chave]
+
+    def abas_ativas(self, chave: str) -> list[tuple[int, str]]:
+        """Consulta na extensão quais abas abertas pelo Jarvis para `chave` continuam no mesmo site.
+
+        Devolve `[(tab_id, rotulo), ...]`. Para `'_ultima'`, devolve no máximo a mais recente ativa.
+        """
+        cand = self._candidatas(chave)
+        if not cand:
+            return []
+        resp = self._enviar({
+            "acao": "verificar_abas",
+            "abas": [{"id": tid, "host": host} for tid, host, _ in cand],
+        })
+        if resp is None or not isinstance(resp.get("ativas"), list):
+            return []
+        ativas_set = {x for x in resp["ativas"] if isinstance(x, int) and not isinstance(x, bool)}
+        self._remover_abas_registro({tid for tid, _, _ in cand} - ativas_set)
+        ativas = [(tid, rot) for tid, _, rot in cand if tid in ativas_set]
+        if chave == "_ultima":
+            return ativas[:1]
+        return ativas
+
+    def fechar_abas_ids(self, tab_ids: Iterable[int]) -> bool:
+        """Fecha na extensão exatamente os `tab_ids` fornecidos (desde que ainda rastreados)."""
+        alvos_ordem = [x for x in tab_ids if isinstance(x, int) and not isinstance(x, bool) and x > 0]
+        if not alvos_ordem:
+            return False
+        with self._cond:
+            por_id = {tid: host for _, tid, host, _ in self._abas}
+        itens = [{"id": tid, "host": por_id[tid]} for tid in alvos_ordem if tid in por_id]
+        if not itens:
+            return False
+        resp = self._enviar({"acao": "fechar_abas", "abas": itens})
+        if resp is None:
+            return False
+        removidas = {
+            x for x in (resp.get("removidas") or [])
+            if isinstance(x, int) and not isinstance(x, bool)
+        }
+        if removidas:
+            self._remover_abas_registro(removidas)
+        if "fechadas" in resp:
+            return (isinstance(resp["fechadas"], int)
+                    and not isinstance(resp["fechadas"], bool)
+                    and resp["fechadas"] > 0)
+        return resp.get("ok") is True
+
+    def fechar_abas(self, chave: str) -> bool:
+        """Fecha na extensão apenas as abas ainda abertas pelo Jarvis para `chave`."""
+        ativos = self.abas_ativas(chave)
+        if not ativos:
+            return False
+        return self.fechar_abas_ids([tid for tid, _ in ativos])
 
 
 _PONTE: PonteMusica | None = None
+
+
+def ponte_ativa() -> PonteMusica | None:
+    """Retorna a instância ativa da ponte da extensão (ou None fora do modo escuta)."""
+    return _PONTE
 
 
 def iniciar_ponte(porta: int = PORTA_PONTE) -> PonteMusica | None:

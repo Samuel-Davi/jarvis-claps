@@ -21,9 +21,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import claps  # noqa: E402
 import memoria_fatos  # noqa: E402
+import midia  # noqa: E402
 import sessao  # noqa: E402
 from sessao import (Comando, carregar_comandos, escopos_ativos, executar_comando,  # noqa: E402
-                    fechar_escopos, limpar_escopos, pedido_fechar)
+                    fechar_escopos, limpar_escopos, pedido_fechar, pedido_fechar_aba, url_comando)
 from test_sessao_fluxo import CFG, rodar_sessao  # noqa: E402
 
 
@@ -289,6 +290,153 @@ class TestFluxoFecharNaSessao(unittest.TestCase):
             self.assertEqual(memoria_fatos.RepositorioFatos(Path(tmp) / "m.jsonl").listar(), [])
             self.assertEqual(parados, [])
             self.assertIn("turno: fechar vscode pendente", saida)
+
+
+class TestFecharAbasChrome(unittest.TestCase):
+    def setUp(self):
+        warnings.simplefilter("ignore", ResourceWarning)
+        self.cfg = copy.deepcopy(CFG)
+
+    def test_url_comando_e_pedido_fechar_aba(self):
+        self.assertEqual(
+            url_comando(Comando("github", ("xdg-open", "https://github.com/u"), "Abrindo.")),
+            "https://github.com/u",
+        )
+        self.assertIsNone(url_comando(Comando("vscode", ("code",), "Abrindo.")))
+        self.assertIsNone(url_comando(Comando("chrome", ("google-chrome",), "Abrindo.")))
+        self.assertIsNone(url_comando(Comando("evil", ("xdg-open", "javascript:alert(1)"), "x")))
+
+        # "fecha a aba do GitHub" / "fecha a aba da Disney Plus" também casam em pedido_fechar
+        cmds = carregar_comandos(CFG)
+        self.assertEqual(pedido_fechar(cmds, "fecha a aba do GitHub").nome, "github")
+        self.assertEqual(pedido_fechar(cmds, "fecha a aba da Disney Plus").nome, "disney")
+
+        casos = {
+            "fecha a aba": ("_ultima", "a última aba"),
+            "Jarvis, fecha essa aba, por favor": ("_ultima", "a última aba"),
+            "pode fechar a última aba": ("_ultima", "a última aba"),
+            "fecha a pesquisa": ("pesquisa", "a pesquisa"),
+            "fecha a aba de pesquisa": ("pesquisa", "a pesquisa"),
+            "fecha o YouTube Music": ("youtube_music", "o YouTube Music"),
+            "fecha a aba da música": ("youtube_music", "o YouTube Music"),
+            "fecha as abas que você abriu": ("_todas", "as abas que eu abri"),
+        }
+        for frase, esperado in casos.items():
+            self.assertEqual(pedido_fechar_aba(frase), esperado, frase)
+
+        for ignorar in (
+            "não fecha a aba",
+            "nunca feche a pesquisa",
+            "como fechar a aba?",
+            "fecha a janela",
+            "fecha a porta",
+            "encerra a aba",
+        ):
+            self.assertIsNone(pedido_fechar_aba(ignorar), ignorar)
+
+    def test_sessao_abre_e_fecha_abas_pela_extensao(self):
+        class PonteFalsa:
+            def __init__(self):
+                self.abas: list[tuple[str, int, str]] = []
+                self.prox = 10
+                self.fechadas: list[list[int]] = []
+
+            def conectada(self) -> bool:
+                return True
+
+            def abrir_url(self, url: str, chave: str = "aba", rotulo: str = "") -> bool:
+                self.prox += 1
+                self.abas.append((chave, self.prox, rotulo or chave))
+                return True
+
+            def abas_ativas(self, chave: str) -> list[tuple[int, str]]:
+                if chave == "_todas":
+                    return [(tid, rot) for _, tid, rot in self.abas]
+                if chave == "_ultima":
+                    return [(self.abas[-1][1], self.abas[-1][2])] if self.abas else []
+                return [(tid, rot) for k, tid, rot in self.abas if k == chave]
+
+            def fechar_abas_ids(self, tab_ids) -> bool:
+                alvos = [tid for tid in tab_ids if any(t[1] == tid for t in self.abas)]
+                if not alvos:
+                    return False
+                self.fechadas.append(alvos)
+                self.abas = [t for t in self.abas if t[1] not in alvos]
+                return True
+
+        ponte = PonteFalsa()
+        with mock.patch.object(midia, "ponte_ativa", return_value=ponte):
+            saida, executados, ao_llm = rodar_sessao(
+                self.cfg,
+                [
+                    "abre meu GitHub",
+                    "fecha a aba do GitHub",
+                    "sim",
+                    "pesquisa receita de bolo",
+                    "fecha a pesquisa",
+                    "não",
+                    "fecha a última aba",
+                    "pode fechar",
+                    "fecha o Disney Plus",
+                    "tchau",
+                ],
+            )
+        self.assertEqual(ao_llm, [])
+        self.assertEqual(executados, [])  # abriu tudo pela extensão, sem xdg-open
+        self.assertEqual(ponte.fechadas, [[11], [12]])
+        self.assertEqual(ponte.abas, [])
+        self.assertIn("Jarvis: Fecho seu GitHub no Chrome, senhor?", saida)
+        self.assertIn("Jarvis: Fechando seu GitHub, senhor.", saida)
+        # "fecha a última aba" nomeia a aba real ("a pesquisa") na pergunta e no fechamento
+        self.assertEqual(saida.count("Jarvis: Fecho a pesquisa no Chrome, senhor?"), 2)
+        self.assertIn("Jarvis: Certo, não fechei, senhor.", saida)
+        self.assertIn("Jarvis: Fechando a pesquisa, senhor.", saida)
+        self.assertIn("Não fui eu que abri a Disney Plus, ou a aba já foi fechada, senhor.", saida)
+
+    def test_ultima_aba_fixa_alvo_na_confirmacao(self):
+        class PonteComInjecao:
+            def __init__(self):
+                self.abas: list[tuple[str, int, str]] = [("github", 21, "seu GitHub")]
+                self.fechadas: list[list[int]] = []
+
+            def conectada(self) -> bool:
+                return True
+
+            def abas_ativas(self, chave: str) -> list[tuple[int, str]]:
+                # Simula outra aba abrindo logo depois de perguntar "fecha a última aba"
+                res = [(self.abas[-1][1], self.abas[-1][2])] if self.abas else []
+                if len(self.abas) == 1:
+                    self.abas.append(("pesquisa", 22, "a pesquisa"))
+                return res
+
+            def fechar_abas_ids(self, tab_ids) -> bool:
+                alvos = list(tab_ids)
+                self.fechadas.append(alvos)
+                self.abas = [t for t in self.abas if t[1] not in alvos]
+                return bool(alvos)
+
+        ponte = PonteComInjecao()
+        with mock.patch.object(midia, "ponte_ativa", return_value=ponte):
+            saida, _, ao_llm = rodar_sessao(self.cfg, ["fecha a última aba", "sim", "tchau"])
+        self.assertEqual(ao_llm, [])
+        # Mesmo com a aba 22 entrando antes do "sim", fecha SOMENTE a aba 21 confirmada.
+        self.assertEqual(ponte.fechadas, [[21]])
+        self.assertEqual([t[1] for t in ponte.abas], [22])
+        self.assertIn("Jarvis: Fecho seu GitHub no Chrome, senhor?", saida)
+        self.assertIn("Jarvis: Fechando seu GitHub, senhor.", saida)
+
+    def test_sessao_sem_extensao_faz_fallback_ao_abrir_e_avisa_ao_fechar(self):
+        with mock.patch.object(midia, "ponte_ativa", return_value=None):
+            saida, executados, ao_llm = rodar_sessao(
+                self.cfg,
+                ["abre meu GitHub", "fecha meu GitHub", "fecha a aba", "tchau"],
+            )
+        self.assertEqual(ao_llm, [])
+        self.assertEqual([c.nome for c in executados], ["github"])
+        self.assertEqual(
+            saida.count("A extensão do Chrome não está conectada para fechar abas, senhor."),
+            2,
+        )
 
 
 if __name__ == "__main__":

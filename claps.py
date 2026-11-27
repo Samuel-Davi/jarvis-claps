@@ -56,7 +56,7 @@ from sessao import (FiltroTranscricao, Memoria, achar_comando, agora_no_fuso,  #
                     carregar_comandos, com_data, eh_desarmar, eh_despertar, eh_encerramento,
                     eh_parar, eh_repetir, em_servico, escopos_ativos, executar_comando,
                     encurtar_resposta, expandir_abrir, fechar_escopos, pedido_fechar,
-                    prefixo_data, rotulo_comando, saudacao)
+                    pedido_fechar_aba, prefixo_data, rotulo_comando, saudacao, url_comando)
 import agenda  # noqa: E402
 import acoes  # noqa: E402
 import ferramentas  # noqa: E402
@@ -1211,21 +1211,27 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     max_fatos_prompt = int(cfg.get("memoria", {}).get("max_no_prompt", 30))
     confirmar_memoria = bool(cfg.get("memoria", {}).get("confirmar", True))
     confirmacao = memoria_fatos.Confirmacao()
-    fechar_pendente: list[tuple[str, str] | None] = [None]  # (nome_cmd, rotulo)
+    fechar_pendente: list[tuple[str, str, str, tuple[int, ...]] | None] = [None]  # (tipo, alvo, rotulo, tab_ids)
     _verbos_fechar = frozenset({"fechar", "fecha", "feche"})
 
     def resolver_fechar(texto: str) -> tuple[str, str] | None:
         if fechar_pendente[0] is None:
             return None
-        nome_f, rotulo_f = fechar_pendente[0]
+        tipo_f, nome_f, rotulo_f, ids_f = fechar_pendente[0]
         fechar_pendente[0] = None
         decisao = memoria_fatos.resposta_confirmacao(texto, verbos=_verbos_fechar)
         if decisao is True:
+            if tipo_f == "aba":
+                ponte = midia.ponte_ativa()
+                if ponte is not None and ponte.fechar_abas_ids(ids_f):
+                    return f"fechar aba {nome_f} confirmado", f"Fechando {rotulo_f}, senhor."
+                return f"fechar aba {nome_f} falhou", f"Não consegui fechar {rotulo_f}, senhor."
             if fechar_escopos(nome_f):
                 return f"fechar {nome_f} confirmado", f"Fechando {rotulo_f}, senhor."
             return f"fechar {nome_f} falhou", f"Não consegui fechar {rotulo_f}, senhor."
         if decisao is False:
-            return f"fechar {nome_f} cancelado", "Certo, não fechei, senhor."
+            cat = f"fechar aba {nome_f} cancelado" if tipo_f == "aba" else f"fechar {nome_f} cancelado"
+            return cat, "Certo, não fechei, senhor."
         return None
     turnos_agenda = int(cfg.get("llm_nuvem", {}).get("turnos_agenda", 2))
     turno_n = [0]            # turnos processados nesta sessão
@@ -1359,6 +1365,15 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             memoria.system = _prompt_atual()
         return categoria, fala, False
 
+    def abrir_comando(cmd_alvo) -> None:
+        url_alvo = url_comando(cmd_alvo)
+        ponte = midia.ponte_ativa()
+        if url_alvo is not None and ponte is not None:
+            rot_alvo = "a pesquisa" if cmd_alvo.nome == "pesquisa" else rotulo_comando(cmd_alvo)
+            if ponte.abrir_url(url_alvo, chave=cmd_alvo.nome, rotulo=rot_alvo):
+                return
+        executar_comando(cmd_alvo)
+
     def acao_local(parte: str) -> tuple[str, str, bool | str] | None:
         """Executa uma parte da fala sem o LLM, se for ação local, e devolve (categoria
         para o log, resposta falada, guardar na memória: True guarda a resposta, um texto
@@ -1370,14 +1385,27 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         cmd = achar_comando(comandos, parte)  # comandos fixos ANTES do LLM
         if cmd is not None:
             try:
-                executar_comando(cmd)
+                abrir_comando(cmd)
                 return f"comando {cmd.nome}", cmd.resposta, False  # nome da tabela, não a fala
-            except (RuntimeError, OSError) as e:
+            except (RuntimeError, OSError, ValueError) as e:
                 print(f"  ⚠ comando {cmd.nome} falhou: {e}")
                 return f"comando {cmd.nome}", "Não consegui executar esse comando, senhor.", False
         cmd_fechar = pedido_fechar(comandos, parte)
         if cmd_fechar is not None:
             rotulo = rotulo_comando(cmd_fechar)
+            if url_comando(cmd_fechar) is not None:
+                ponte = midia.ponte_ativa()
+                if ponte is None or not ponte.conectada():
+                    return (f"fechar aba {cmd_fechar.nome} sem_extensao",
+                            "A extensão do Chrome não está conectada para fechar abas, senhor.", False)
+                ativos_aba = ponte.abas_ativas(cmd_fechar.nome)
+                if not ativos_aba:
+                    return (f"fechar aba {cmd_fechar.nome} inativo",
+                            f"Não fui eu que abri {rotulo}, ou a aba já foi fechada, senhor.", False)
+                ids_pin = tuple(tid for tid, _ in ativos_aba)
+                fechar_pendente[0] = ("aba", cmd_fechar.nome, rotulo, ids_pin)
+                return (f"fechar aba {cmd_fechar.nome} pendente",
+                        f"Fecho {rotulo} no Chrome, senhor?", False)
             if not cmd_fechar.fechar:
                 return f"fechar {cmd_fechar.nome} recusado", "Esse eu não fecho por voz, senhor.", False
             if not em_servico():
@@ -1385,15 +1413,40 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             if not escopos_ativos(cmd_fechar.nome):
                 return (f"fechar {cmd_fechar.nome} inativo",
                         f"Não fui eu que abri {rotulo}, ou ele já foi fechado, senhor.", False)
-            fechar_pendente[0] = (cmd_fechar.nome, rotulo)
+            fechar_pendente[0] = ("escopo", cmd_fechar.nome, rotulo, ())
             sufixo = "inteira" if rotulo.lower().startswith("a ") else "inteiro"
             return (f"fechar {cmd_fechar.nome} pendente",
                     f"Isso fecha {rotulo} {sufixo}, inclusive outras janelas. Confirma, senhor?", False)
+        aba_gen = pedido_fechar_aba(parte)
+        if aba_gen is not None:
+            chave_aba, rotulo_aba = aba_gen
+            ponte = midia.ponte_ativa()
+            if ponte is None or not ponte.conectada():
+                return (f"fechar aba {chave_aba} sem_extensao",
+                        "A extensão do Chrome não está conectada para fechar abas, senhor.", False)
+            ativos_aba = ponte.abas_ativas(chave_aba)
+            if not ativos_aba:
+                msg_inativo = (
+                    "Não há nenhuma aba aberta por mim no Chrome, senhor."
+                    if chave_aba in ("_ultima", "_todas")
+                    else f"Não fui eu que abri {rotulo_aba}, ou a aba já foi fechada, senhor."
+                )
+                return f"fechar aba {chave_aba} inativo", msg_inativo, False
+            ids_pin = tuple(tid for tid, _ in ativos_aba)
+            if chave_aba == "_ultima" or (chave_aba == "_todas" and len(ativos_aba) == 1):
+                rotulo_exib = ativos_aba[0][1]
+            elif chave_aba == "_todas":
+                rotulo_exib = f"as {len(ativos_aba)} abas que eu abri"
+            else:
+                rotulo_exib = rotulo_aba
+            fechar_pendente[0] = ("aba", chave_aba, rotulo_exib, ids_pin)
+            return (f"fechar aba {chave_aba} pendente",
+                    f"Fecho {rotulo_exib} no Chrome, senhor?", False)
         consulta = acoes.consulta_pesquisa(parte) if pesquisa else None
         if consulta is not None:
             try:
                 cmd_p = acoes.comando_pesquisa(cfg, consulta)
-                executar_comando(cmd_p)
+                abrir_comando(cmd_p)
                 resposta = cmd_p.resposta
             except (RuntimeError, OSError, ValueError) as e:
                 print(f"  ⚠ pesquisa falhou: {e}")
@@ -1601,7 +1654,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 # memória, como os comandos: o histórico com "Abrindo..." ensinava o
                 # modelo a responder em texto em vez de chamar a ferramenta.
                 for nome, fala in ferramentas.executar(cfg, chamadas, pergunta,
-                                                       executar_comando):
+                                                       abrir_comando):
                     print(f"  turno: ferramenta {nome}")  # o nome, nunca os argumentos
                     respostas.append(fala)
             else:

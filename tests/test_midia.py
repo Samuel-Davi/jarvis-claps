@@ -5,6 +5,7 @@ Rodar: .venv/bin/python -I -m unittest discover -s tests -p "test_midia.py" -v
 
 import copy
 import json
+import shutil
 import subprocess
 import sys
 import threading
@@ -488,9 +489,35 @@ class TestPonteMusica(unittest.TestCase):
         self.ponte.iniciar()
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         self.base = f"http://127.0.0.1:{self.ponte.porta}"
+        self.origem_ok = f"chrome-extension://{midia.EXTENSAO_ID}"
 
     def tearDown(self):
         self.ponte.parar()
+
+    def _req(self, caminho: str, *, metodo: str = "GET", dados: bytes | None = None,
+             origin: str | None = ..., content_type: str | None = None,
+             host: str | None = None) -> urllib.request.Request:
+        headers: dict[str, str] = {}
+        if origin is ...:
+            headers["Origin"] = self.origem_ok
+        elif origin is not None:
+            headers["Origin"] = origin
+        if content_type is not None:
+            headers["Content-Type"] = content_type
+        if host is not None:
+            headers["Host"] = host
+        return urllib.request.Request(f"{self.base}{caminho}", data=dados, headers=headers, method=metodo)
+
+    def test_chave_manifest_bate_com_extensao_id(self):
+        import base64
+        import hashlib
+
+        manifest = json.loads((PASTA / "extensao-musica" / "manifest.json").read_text(encoding="utf-8"))
+        pub_der = base64.b64decode(manifest["key"])
+        digest = hashlib.sha256(pub_der).hexdigest()[:32]
+        calculado = "".join(chr(ord("a") + int(c, 16)) for c in digest)
+        self.assertEqual(calculado, midia.EXTENSAO_ID)
+        self.assertIn("storage", manifest["permissions"])
 
     def test_sem_extensao_retorna_false_rapido_e_usa_fallback(self):
         t0 = time.monotonic()
@@ -512,22 +539,16 @@ class TestPonteMusica(unittest.TestCase):
         ouvindo = threading.Event()
 
         def extensao_falsa():
-            req = urllib.request.Request(
-                f"{self.base}/esperar?ultimo=0",
-                headers={"Origin": "chrome-extension://jarvis-teste"},
-            )
+            req = self._req("/esperar?ultimo=0&sessao=sessao-teste-001")
             ouvindo.set()
             with self.opener.open(req, timeout=3) as resp:
                 dados = json.loads(resp.read().decode("utf-8"))
                 recebidos.append(dados)
-            ack = urllib.request.Request(
-                f"{self.base}/ack",
-                data=json.dumps({"seq": dados["seq"]}).encode("utf-8"),
-                headers={
-                    "Origin": "chrome-extension://jarvis-teste",
-                    "Content-Type": "application/json",
-                },
-                method="POST",
+            ack = self._req(
+                "/ack",
+                metodo="POST",
+                dados=json.dumps({"seq": dados["seq"], "ok": True}).encode("utf-8"),
+                content_type="application/json",
             )
             with self.opener.open(ack, timeout=3) as resp:
                 self.assertEqual(resp.status, 200)
@@ -535,9 +556,8 @@ class TestPonteMusica(unittest.TestCase):
         t = threading.Thread(target=extensao_falsa, daemon=True)
         t.start()
         ouvindo.wait(1.0)
-        # Aguarda o handler registrar o ouvinte
         for _ in range(50):
-            with self.opener.open(f"{self.base}/health", timeout=2) as r:
+            with self.opener.open(self._req("/health"), timeout=2) as r:
                 if json.loads(r.read().decode("utf-8"))["ouvintes"] >= 1:
                     break
             time.sleep(0.02)
@@ -555,17 +575,320 @@ class TestPonteMusica(unittest.TestCase):
         self.assertEqual(len(recebidos), 1)
         self.assertEqual(recebidos[0]["video_id"], "fJ9rUzIMcZQ")
         self.assertEqual(recebidos[0]["url"], "https://music.youtube.com/watch?v=fJ9rUzIMcZQ")
+        self.assertIn("expira_em", recebidos[0])
 
-    def test_recusa_origem_web_e_video_id_invalido(self):
-        req = urllib.request.Request(
-            f"{self.base}/health",
-            headers={"Origin": "https://site-malicioso.exemplo"},
-        )
+    def test_seguranca_host_origin_content_type_e_ack_forjado(self):
+        # 1) Sem Origin -> 403
         with self.assertRaises(urllib.error.HTTPError) as ctx:
-            self.opener.open(req, timeout=2)
+            self.opener.open(self._req("/health", origin=None), timeout=2)
         self.assertEqual(ctx.exception.code, 403)
+
+        # 2) Origin de site web ou de outra extensão -> 403
+        for orig in ("https://site-malicioso.exemplo", "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"):
+            with self.assertRaises(urllib.error.HTTPError, msg=orig) as ctx:
+                self.opener.open(self._req("/health", origin=orig), timeout=2)
+            self.assertEqual(ctx.exception.code, 403)
+
+        # 3) DNS rebinding (Host diferente de 127.0.0.1:<porta>/localhost:<porta>) -> 403
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.opener.open(self._req("/health", host="evil.com"), timeout=2)
+        self.assertEqual(ctx.exception.code, 403)
+
+        # 4) Preflight OPTIONS autorizado retorna CORS só para a extensão fixa
+        with self.opener.open(self._req("/ack", metodo="OPTIONS"), timeout=2) as resp:
+            self.assertEqual(resp.status, 204)
+            self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), self.origem_ok)
+
+        # 5) POST /ack sem Content-Type: application/json -> 415
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.opener.open(
+                self._req("/ack", metodo="POST", dados=b'{"seq":1}', content_type="text/plain"),
+                timeout=2,
+            )
+        self.assertEqual(ctx.exception.code, 415)
+
+        # 6) POST /ack forjado sem ordem pendente -> 409 e não registra tab_id
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.opener.open(
+                self._req(
+                    "/ack",
+                    metodo="POST",
+                    dados=json.dumps({"seq": 1, "ok": True, "tab_id": 777}).encode("utf-8"),
+                    content_type="application/json",
+                ),
+                timeout=2,
+            )
+        self.assertEqual(ctx.exception.code, 409)
+        self.assertEqual(self.ponte._candidatas("_todas"), [])
+
+        # 7) video_id e URLs inválidas levantam ValueError
         with self.assertRaises(ValueError):
             self.ponte.abrir("https://evil.com")
+        for url_ruim in (
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "chrome://extensions",
+            "https://exemplo.com/a b",
+            "",
+        ):
+            with self.assertRaises(ValueError, msg=url_ruim):
+                self.ponte.abrir_url(url_ruim)
+
+    def test_ordem_expirada_nao_e_entregue_a_poll_atrasado(self):
+        ponte = midia.PonteMusica(porta=0, espera_poll_s=0.3, espera_ack_s=0.15)
+        ponte.iniciar()
+        try:
+            base = f"http://127.0.0.1:{ponte.porta}"
+            # Simula ouvinte conectado que recebe a ordem mas NÃO devolve ack (service worker travado)
+            recebida = threading.Event()
+
+            def ouvinte_mudo():
+                req = urllib.request.Request(
+                    f"{base}/esperar?ultimo=0&sessao=sessao-lenta-01",
+                    headers={"Origin": self.origem_ok},
+                )
+                with self.opener.open(req, timeout=2) as resp:
+                    resp.read()
+                    recebida.set()
+
+            t = threading.Thread(target=ouvinte_mudo, daemon=True)
+            t.start()
+            for _ in range(50):
+                if ponte.conectada():
+                    break
+                time.sleep(0.01)
+
+            # abrir_url expira sem ack -> retorna False e LIMPA _ordem/_seq_pendente
+            self.assertFalse(ponte.abrir_url("https://github.com/u", chave="github"))
+            t.join(timeout=2)
+            self.assertIsNone(ponte._ordem)
+            self.assertIsNone(ponte._seq_pendente)
+
+            # Poll atrasado com ultimo=0 NÃO recebe a ordem expirada (retorna 204)
+            req_atrasado = urllib.request.Request(
+                f"{base}/esperar?ultimo=0&sessao=sessao-lenta-01",
+                headers={"Origin": self.origem_ok},
+            )
+            with self.opener.open(req_atrasado, timeout=2) as resp:
+                self.assertEqual(resp.status, 204)
+        finally:
+            ponte.parar()
+
+    def test_abrir_verificar_host_e_fechar_abas_pela_ponte(self):
+        abas_abertas: dict[int, str] = {}
+        prox_id = [100]
+        parar_ext = threading.Event()
+
+        def host_ok(url_atual: str, host_esp: str) -> bool:
+            if not host_esp:
+                return True
+            h = midia._host_base(url_atual)
+            return h == host_esp or h.endswith(f".{host_esp}")
+
+        def extensao_loop():
+            ultimo = 0
+            while not parar_ext.is_set():
+                req = self._req(
+                    "/esperar",
+                    metodo="POST",
+                    dados=json.dumps({"ultimo": ultimo, "sessao": "sessao-principal-1"}).encode("utf-8"),
+                    content_type="application/json",
+                )
+                try:
+                    with self.opener.open(req, timeout=3) as resp:
+                        if resp.status != 200:
+                            continue
+                        dados = json.loads(resp.read().decode("utf-8"))
+                except (urllib.error.URLError, OSError):
+                    break
+                ultimo = dados["seq"]
+                acao = dados.get("acao")
+                extra: dict = {"ok": True}
+                if acao == "abrir_url":
+                    prox_id[0] += 1
+                    abas_abertas[prox_id[0]] = dados["url"]
+                    extra = {"ok": True, "tab_id": prox_id[0], "criada": True}
+                elif acao == "verificar_abas":
+                    extra = {
+                        "ok": True,
+                        "ativas": [
+                            it["id"] for it in dados["abas"]
+                            if it["id"] in abas_abertas and host_ok(abas_abertas[it["id"]], it["host"])
+                        ],
+                    }
+                elif acao == "fechar_abas":
+                    fechadas = 0
+                    removidas = []
+                    for it in dados["abas"]:
+                        tid = it["id"]
+                        if tid in abas_abertas and host_ok(abas_abertas[tid], it["host"]):
+                            del abas_abertas[tid]
+                            fechadas += 1
+                        removidas.append(tid)
+                    extra = {"ok": fechadas > 0, "fechadas": fechadas, "removidas": removidas}
+                ack = self._req(
+                    "/ack",
+                    metodo="POST",
+                    dados=json.dumps({"seq": ultimo, **extra}).encode("utf-8"),
+                    content_type="application/json",
+                )
+                with self.opener.open(ack, timeout=3):
+                    pass
+
+        t = threading.Thread(target=extensao_loop, daemon=True)
+        t.start()
+        try:
+            for _ in range(50):
+                if self.ponte.conectada():
+                    break
+                time.sleep(0.02)
+            self.assertTrue(self.ponte.conectada())
+
+            self.assertTrue(self.ponte.abrir_url("https://github.com/u", chave="github", rotulo="seu GitHub"))
+            self.assertTrue(self.ponte.abrir_url("https://www.netflix.com", chave="netflix", rotulo="a Netflix"))
+            self.assertTrue(self.ponte.abrir_url("https://www.google.com/search?q=x", chave="pesquisa", rotulo="a pesquisa"))
+            self.assertEqual(sorted(abas_abertas), [101, 102, 103])
+
+            # Usuário reaproveitou a aba 101 (GitHub) para outro site -> NÃO fecha nem lista como ativa!
+            abas_abertas[101] = "https://mail.google.com/mail/u/0/"
+            self.assertEqual(self.ponte.abas_ativas("github"), [])
+            self.assertIn(101, abas_abertas)
+
+            # Usuário fechou a 103 manualmente: _ultima pula para 102 com rótulo real "a Netflix"
+            del abas_abertas[103]
+            self.assertEqual(self.ponte.abas_ativas("pesquisa"), [])
+            self.assertEqual(self.ponte.abas_ativas("_ultima"), [(102, "a Netflix")])
+            self.assertTrue(self.ponte.fechar_abas_ids([102]))
+            self.assertEqual(list(abas_abertas), [101])  # aba reaproveitada ficou intocada
+            self.assertEqual(self.ponte.abas_ativas("_todas"), [])
+        finally:
+            parar_ext.set()
+            self.ponte.parar()
+            t.join(timeout=3)
+            self.ponte = midia.PonteMusica(porta=0, espera_poll_s=0.5, espera_ack_s=0.5)
+            self.ponte.iniciar()
+
+    def test_sessao_nova_limpa_abas_e_broken_pipe_silencioso(self):
+        import socket
+
+        # Primeira sessão registra uma aba; novo poll da MESMA sessão mantém o registro.
+        def poll(sessao: str):
+            try:
+                with self.opener.open(self._req(f"/esperar?ultimo=0&sessao={sessao}"), timeout=3) as r:
+                    r.read()
+            except (urllib.error.URLError, OSError):
+                pass
+
+        p1 = midia.PonteMusica(porta=0, espera_poll_s=0.15, espera_ack_s=0.5)
+        p1.iniciar()
+        try:
+            self.ponte.parar()
+            self.ponte = p1
+            self.base = f"http://127.0.0.1:{p1.porta}"
+
+            poll("sessao-aaaa1111")
+            p1._registrar_aba("github", 55, "github.com", "seu GitHub")
+            poll("sessao-aaaa1111")  # service worker acordou na mesma sessão do Chrome
+            self.assertEqual([t[0] for t in p1._candidatas("github")], [55])
+
+            poll("sessao-bbbb2222")  # Chrome reiniciou -> nova sessão em chrome.storage.session
+            self.assertEqual(p1._candidatas("github"), [])
+
+            # Cliente desconecta abruptamente durante /esperar: shutdown não levanta BrokenPipeError
+            sock = socket.create_connection(("127.0.0.1", p1.porta), timeout=2)
+            sock.sendall(
+                f"GET /esperar?ultimo=0&sessao=sessao-bbbb2222 HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{p1.porta}\r\n"
+                f"Origin: {self.origem_ok}\r\n\r\n".encode("ascii")
+            )
+            time.sleep(0.05)
+            sock.close()
+        finally:
+            p1.parar()
+            self.ponte = midia.PonteMusica(porta=0, espera_poll_s=0.5, espera_ack_s=0.5)
+            self.ponte.iniciar()
+
+    def test_background_js_regras_de_seguranca(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node não instalado")
+        script = r"""
+const assert = require("assert");
+const memSession = {};
+const tabs = {
+  10: { id: 10, url: "https://github.com/Samuel-Davi/jarvis" },
+  11: { id: 11, url: "https://mail.google.com/mail" },
+};
+let criadas = 0;
+const removidas = [];
+global.chrome = {
+  storage: {
+    session: {
+      async get(k) { return { [k]: memSession[k] }; },
+      async set(obj) { Object.assign(memSession, obj); },
+    },
+  },
+  tabs: {
+    async create({ url }) { criadas += 1; return { id: 99, url }; },
+    async get(id) {
+      if (!tabs[id]) throw new Error("not found");
+      return tabs[id];
+    },
+    async remove(id) { removidas.push(id); delete tabs[id]; },
+    async query() { return []; },
+  },
+};
+const bg = require("./extensao-musica/background.js");
+(async () => {
+  // 1) Sessão persiste em storage.session e muda se o Chrome reiniciar (storage zerar)
+  const s1 = await bg.obterSessaoId();
+  const s2 = await bg.obterSessaoId();
+  assert.strictEqual(s1, s2);
+  delete memSession.jarvis_sessao_id;
+  const s3 = await bg.obterSessaoId();
+  assert.notStrictEqual(s1, s3);
+
+  // 2) Ordem expirada não cria aba
+  const exp = await bg.executarOrdem({
+    seq: 1, acao: "abrir_url", url: "https://github.com", expira_em: 1,
+  }, 5000);
+  assert.strictEqual(exp.ok, false);
+  assert.strictEqual(exp.expirada, true);
+  assert.strictEqual(criadas, 0);
+
+  // 3) URLs não http(s) são recusadas
+  assert.strictEqual(bg.urlHttpValida("javascript:alert(1)"), false);
+  assert.strictEqual(bg.urlHttpValida("file:///etc/passwd"), false);
+  assert.strictEqual(bg.urlHttpValida("https://github.com/u"), true);
+
+  // 4) verificarAbas e fecharAbas conferem o host (não fecham aba reaproveitada!)
+  const v = await bg.executarOrdem({
+    seq: 2,
+    acao: "verificar_abas",
+    abas: [
+      { id: 10, host: "github.com" },
+      { id: 11, host: "github.com" },
+      { id: 12, host: "github.com" },
+    ],
+  });
+  assert.deepStrictEqual(v.ativas, [10]);
+
+  const f = await bg.executarOrdem({
+    seq: 3,
+    acao: "fechar_abas",
+    abas: [
+      { id: 10, host: "github.com" },
+      { id: 11, host: "github.com" },
+    ],
+  });
+  assert.strictEqual(f.ok, true);
+  assert.strictEqual(f.fechadas, 1);
+  assert.deepStrictEqual(removidas, [10]);
+  assert.ok(tabs[11], "aba reaproveitada para gmail não pode ser fechada");
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+        r = subprocess.run([node, "-e", script], cwd=str(PASTA), capture_output=True, text=True, timeout=10)
+        self.assertEqual(r.returncode, 0, r.stderr or r.stdout)
 
 
 if __name__ == "__main__":

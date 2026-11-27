@@ -22,6 +22,8 @@ import time
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -261,6 +263,8 @@ def pedido_fechar(comandos: dict[tuple[str, ...], Comando], texto: str) -> Coman
     for frase, cmd in comandos.items():
         if len(frase) >= 2 and frase[0] == "abrir":
             candidatos[("fechar", *frase[1:])] = cmd
+            if url_comando(cmd) is not None:
+                candidatos[("fechar", "aba", *frase[1:])] = cmd
     for frase in sorted(candidatos, key=len, reverse=True):
         for i in _posicoes(toks, frase):
             antes, depois = toks[:i], toks[i + len(frase):]
@@ -273,6 +277,67 @@ def rotulo_comando(cmd: Comando) -> str:
     """'Abrindo o VS Code, senhor.' -> 'o VS Code'; senão `cmd.nome`."""
     m = re.match(r"\s*abrindo\s+(.+?)(?:\s*,\s*senhor)?[.!]*\s*$", cmd.resposta, re.IGNORECASE)
     return m.group(1) if m else cmd.nome
+
+
+_ABRIDORES_URL = frozenset({
+    "xdg-open", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
+})
+
+
+def url_comando(cmd: Comando) -> str | None:
+    """Se `cmd` abre uma URL http(s) no navegador (ex.: `xdg-open https://...`), devolve a URL."""
+    if len(cmd.argv) != 2:
+        return None
+    if Path(cmd.argv[0]).name not in _ABRIDORES_URL:
+        return None
+    u = cmd.argv[1].strip()
+    if not u or any(ord(c) < 32 or c.isspace() for c in u):
+        return None
+    partes = urlsplit(u)
+    if partes.scheme in ("http", "https") and partes.netloc:
+        return u
+    return None
+
+
+_FRASES_FECHAR_ABA: tuple[tuple[tuple[str, ...], str, str], ...] = (
+    (("fechar", "todas", "abas", "que", "voce", "abriu"), "_todas", "as abas que eu abri"),
+    (("fechar", "abas", "que", "voce", "abriu"), "_todas", "as abas que eu abri"),
+    (("fechar", "todas", "abas"), "_todas", "as abas que eu abri"),
+    (("fechar", "abas"), "_todas", "as abas que eu abri"),
+    (("fechar", "aba", "que", "voce", "abriu"), "_ultima", "a última aba"),
+    (("fechar", "ultima", "aba"), "_ultima", "a última aba"),
+    (("fechar", "essa", "aba"), "_ultima", "a última aba"),
+    (("fechar", "esta", "aba"), "_ultima", "a última aba"),
+    (("fechar", "aba", "pesquisa"), "pesquisa", "a pesquisa"),
+    (("fechar", "essa", "pesquisa"), "pesquisa", "a pesquisa"),
+    (("fechar", "esta", "pesquisa"), "pesquisa", "a pesquisa"),
+    (("fechar", "pesquisa"), "pesquisa", "a pesquisa"),
+    (("fechar", "aba", "youtube", "music"), "youtube_music", "o YouTube Music"),
+    (("fechar", "youtube", "music"), "youtube_music", "o YouTube Music"),
+    (("fechar", "aba", "yt", "music"), "youtube_music", "o YouTube Music"),
+    (("fechar", "yt", "music"), "youtube_music", "o YouTube Music"),
+    (("fechar", "aba", "musica"), "youtube_music", "o YouTube Music"),
+    (("fechar", "aba"), "_ultima", "a última aba"),
+)
+
+
+def pedido_fechar_aba(texto: str) -> tuple[str, str] | None:
+    """Reconhece pedidos genéricos de fechar aba aberta pelo Jarvis no Chrome.
+
+    Devolve `(chave, rotulo)` (ex.: `('_ultima', 'a última aba')`, `('pesquisa', 'a pesquisa')`,
+    `('youtube_music', 'o YouTube Music')`, `('_todas', 'as abas que eu abri')`), ou None.
+    """
+    if texto.rstrip().endswith("?"):
+        return None
+    toks = tokens(texto)
+    if not toks or _NEGACOES & set(toks) or _PERGUNTAS & set(toks):
+        return None
+    for frase, chave, rotulo in _FRASES_FECHAR_ABA:
+        for i in _posicoes(toks, frase):
+            antes, depois = toks[:i], toks[i + len(frase):]
+            if _so_extras(antes) and _so_extras(depois):
+                return chave, rotulo
+    return None
 
 
 _ABRIR_VARIOS = re.compile(r"^(?:(?:jarvis|ei|ok|ta|beleza|entao|pode|por favor)\s+)*"

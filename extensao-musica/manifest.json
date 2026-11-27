@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Jarvis Música",
-  "version": "1.0.0",
-  "description": "Reutiliza a aba do YouTube Music ao pedir outra música por voz no jarvis-claps (127.0.0.1:8767).",
-  "permissions": ["tabs", "alarms", "scripting"],
+  "version": "1.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApWN/YvWqpLBBJ8ajH99JoAZQp/+VdQ6CEs/CS/daY1P+BC2NtVgOzqjopNY4tItPWjJc6XkZrKD5GxvZVoS/IGwYlEjHcM6+kThObfHNj1uIt7RgmOfrvhNgpqEzvITSiLqGykAEhlpuUWTDqGAa/X9IvwRbWFdJroDxu8vnYeKyxcbx9sx+06BAJcMdLO+z5cY4DtneW8QFIGbThNJhw0XuEG4J2aqcJ9IhzR9CnHC4L+nJlTD5TL8E8jgf8EdAOV+LVWIKeDg+Fi9QX+PLb+0oeIjbO4SLC5zVHWj70eN5zZdPA4mEDO4kURESL4knrhq6Fsl8VV2tgktu0IBNCQIDAQAB",
+  "description": "Reutiliza a aba do YouTube Music e abre/fecha abas criadas por voz no jarvis-claps (127.0.0.1:8767).",
+  "permissions": ["tabs", "alarms", "scripting", "storage"],
   "host_permissions": ["http://127.0.0.1:8767/*", "https://music.youtube.com/*"],
   "background": {
     "service_worker": "background.js"
