@@ -233,10 +233,9 @@ _FRASES_LISTAR = (
 )
 
 _SIM = frozenset({
-    "sim", "pode", "pode sim", "pode guardar", "pode salvar", "pode anotar",
-    "pode apagar", "pode esquecer", "pode remover", "claro", "com certeza",
+    "sim", "pode", "pode sim", "claro", "com certeza",
     "confirmo", "confirmar", "isso", "isso mesmo", "exato", "beleza", "ok",
-    "ta", "ta bom", "manda ver", "positivo", "afirmativo", "guarda", "salva", "apaga",
+    "ta", "ta bom", "manda ver", "positivo", "afirmativo",
 })
 
 _NAO = frozenset({
@@ -299,8 +298,12 @@ _VERBOS_CONF = frozenset({"guardar", "guarda", "guarde", "salvar", "salva", "sal
                           "esquecer", "esquece", "esqueca", "remover", "remove", "remova"})
 
 
-def resposta_confirmacao(texto: str) -> bool | None:
-    """True = confirmou, False = cancelou, None = outro assunto (cancela e segue o fluxo)."""
+def resposta_confirmacao(texto: str, *, verbos: frozenset[str] = _VERBOS_CONF) -> bool | None:
+    """True = confirmou, False = cancelou, None = outro assunto (cancela e segue o fluxo).
+
+    `verbos` restringe os verbos específicos aceitos além do vocabulário neutro (sim/não/pode),
+    evitando que verbos de outro domínio (ex.: fechar app) confirmem uma memória ou vice-versa.
+    """
     if texto.rstrip().endswith("?"):
         return None
     t = " " + normalizar(texto) + " "
@@ -313,9 +316,13 @@ def resposta_confirmacao(texto: str) -> bool | None:
     # "sim não guarda" (o STT costuma tirar as vírgulas): com negação, nunca confirma.
     if palavras[0] in ("sim", "pode") and _NEGACOES_CONF & set(palavras):
         return False
-    if limpo in _SIM or (palavras[0] == "sim" and len(palavras) <= 6 and "mas" not in palavras):
+    if limpo in _SIM or limpo in verbos:
         return True
-    if palavras[0] == "pode" and len(palavras) <= 6 and bool(set(palavras[1:]) & _VERBOS_CONF):
+    if (palavras[0] == "sim" and len(palavras) <= 6 and "mas" not in palavras
+            and (" ".join(palavras[1:]) in _SIM or bool(set(palavras[1:]) & verbos))):
+        return True
+    if (palavras[0] == "pode" and len(palavras) <= 6 and "mas" not in palavras
+            and bool(set(palavras[1:]) & verbos)):
         return True
     if limpo in _NAO or (palavras[0] in ("nao", "cancela", "cancelar")
                          and len(palavras) <= 5 and "mas" not in palavras):

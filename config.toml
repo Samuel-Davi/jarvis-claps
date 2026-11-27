@@ -308,6 +308,7 @@ resposta = "Pesquisando {consulta} na Amazon, senhor."
 frases = ["abrir vscode", "abrir o vscode", "abrir vs code", "abrir o vs code"]
 cmd = ["code"]
 resposta = "Abrindo o VS Code, senhor."
+fechar = true
 
 [bipe]
 ativo = true
@@ -334,6 +335,7 @@ resposta = "Abrindo seus arquivos, senhor."
 frases = ["abrir a calculadora", "abre a calculadora"]
 cmd = ["gnome-calculator"]
 resposta = "Abrindo a calculadora, senhor."
+fechar = true
 
 [comandos.github]
 frases = ["abrir meu github", "abre meu github", "abrir o github"]
@@ -344,6 +346,7 @@ resposta = "Abrindo seu GitHub, senhor."
 frases = ["abrir o projeto do jarvis", "abre o projeto do jarvis"]
 cmd = ["code", "~/Desktop/myarchives/studies/github/jarvis/jarvis-claps"]
 resposta = "Abrindo o projeto no VS Code, senhor."
+fechar = true
 
 [comandos.disney]
 frases = ["abrir o disney plus", "abre o disney plus"]

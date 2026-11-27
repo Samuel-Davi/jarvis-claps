@@ -17,6 +17,8 @@ import os
 import re
 import shutil
 import subprocess
+import threading
+import time
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
@@ -174,6 +176,30 @@ class Comando:
     nome: str
     argv: tuple[str, ...]
     resposta: str
+    fechar: bool = False
+
+
+_ESCOPOS_LOCK = threading.Lock()
+_ESCOPOS: dict[str, list[str]] = {}
+_CONTADOR_ESCOPO = 0
+
+
+def limpar_escopos() -> None:
+    """Zera o registro em memória de escopos abertos (útil em testes)."""
+    global _CONTADOR_ESCOPO
+    with _ESCOPOS_LOCK:
+        _ESCOPOS.clear()
+        _CONTADOR_ESCOPO = 0
+
+
+def _nome_unidade(nome: str) -> str:
+    limpo = re.sub(r"[^a-zA-Z0-9_-]+", "-", normalizar(nome)).strip("-")
+    return limpo or "app"
+
+
+def em_servico() -> bool:
+    """True quando rodando como serviço systemd com `systemctl` disponível."""
+    return bool(os.environ.get("INVOCATION_ID")) and shutil.which("systemctl") is not None
 
 
 def _expandir_home(arg: str) -> str:
@@ -192,8 +218,11 @@ def carregar_comandos(cfg: dict) -> dict[tuple[str, ...], Comando]:
             raise ValueError(f"[comandos.{nome}] frases precisa ser uma lista de textos")
         if not isinstance(argv, list) or not argv or not all(isinstance(a, str) and a for a in argv):
             raise ValueError(f"[comandos.{nome}] cmd precisa ser uma lista de textos não vazios")
+        fechar = c.get("fechar", False)
+        if not isinstance(fechar, bool):
+            raise ValueError(f"[comandos.{nome}] fechar precisa ser true ou false")
         cmd = Comando(nome, tuple(_expandir_home(a) for a in argv),
-                      str(c.get("resposta", "Pronto, senhor.")))
+                      str(c.get("resposta", "Pronto, senhor.")), fechar=fechar)
         for frase in frases:
             chave = tokens(frase)
             if not chave or _so_extras(chave):
@@ -217,6 +246,33 @@ def achar_comando(comandos: dict[tuple[str, ...], Comando], texto: str) -> Coman
             if not _NEGACOES & set(antes) and _so_extras(antes) and _so_extras(depois):
                 return comandos[frase]
     return None
+
+
+def pedido_fechar(comandos: dict[tuple[str, ...], Comando], texto: str) -> Comando | None:
+    """Usa as frases de abrir de `comandos` trocando 'abrir' por 'fechar'.
+
+    'fecha o VS Code' -> Comando('vscode', ...). Negação bloqueia; 'encerra' fica de fora
+    para não confundir com o encerramento da sessão.
+    """
+    toks = tokens(texto)
+    if not toks or _NEGACOES & set(toks):
+        return None
+    candidatos: dict[tuple[str, ...], Comando] = {}
+    for frase, cmd in comandos.items():
+        if len(frase) >= 2 and frase[0] == "abrir":
+            candidatos[("fechar", *frase[1:])] = cmd
+    for frase in sorted(candidatos, key=len, reverse=True):
+        for i in _posicoes(toks, frase):
+            antes, depois = toks[:i], toks[i + len(frase):]
+            if _so_extras(antes) and _so_extras(depois):
+                return candidatos[frase]
+    return None
+
+
+def rotulo_comando(cmd: Comando) -> str:
+    """'Abrindo o VS Code, senhor.' -> 'o VS Code'; senão `cmd.nome`."""
+    m = re.match(r"\s*abrindo\s+(.+?)(?:\s*,\s*senhor)?[.!]*\s*$", cmd.resposta, re.IGNORECASE)
+    return m.group(1) if m else cmd.nome
 
 
 _ABRIR_VARIOS = re.compile(r"^(?:(?:jarvis|ei|ok|ta|beleza|entao|pode|por favor)\s+)*"
@@ -244,17 +300,90 @@ def expandir_abrir(comandos: dict[tuple[str, ...], Comando], texto: str) -> list
 
 def executar_comando(cmd: Comando) -> None:
     """Executa o argv fixo do config, sem shell. Herda DISPLAY/WAYLAND_DISPLAY do terminal."""
+    global _CONTADOR_ESCOPO
     exe = shutil.which(cmd.argv[0])
     if exe is None:
         raise RuntimeError(f"programa não encontrado no PATH: {cmd.argv[0]}")
     argv = [exe, *cmd.argv[1:]]
+    unit: str | None = None
     # Como serviço systemd: escopo próprio, para "systemctl --user stop jarvis-claps"
-    # não fechar junto o programa aberto por voz.
+    # não fechar junto o programa aberto por voz. Com `fechar = true`, ganha nome fixo.
     if os.environ.get("INVOCATION_ID") and shutil.which("systemd-run"):
-        argv = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", *argv]
+        if cmd.fechar:
+            with _ESCOPOS_LOCK:
+                _CONTADOR_ESCOPO += 1
+                unit = f"jarvis-app-{_nome_unidade(cmd.nome)}-{time.time_ns()}-{_CONTADOR_ESCOPO}"
+            argv = ["systemd-run", "--user", "--scope", "--quiet", "--collect",
+                    f"--unit={unit}", "--", *argv]
+        else:
+            argv = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", *argv]
     # Sessão própria: o programa sobrevive ao Ctrl+C e ao fim do jarvis-claps.
     subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True)
+    if unit is not None:
+        with _ESCOPOS_LOCK:
+            _ESCOPOS.setdefault(cmd.nome, []).append(unit)
+
+
+def escopos_ativos(nome: str) -> list[str]:
+    """Escopos registrados para `nome` ainda ativos segundo `systemctl --user is-active`."""
+    with _ESCOPOS_LOCK:
+        unidades = list(_ESCOPOS.get(nome, ()))
+    if not unidades:
+        return []
+    systemctl = shutil.which("systemctl")
+    if systemctl is None:
+        return []
+    ativos: list[str] = []
+    inativos: set[str] = set()
+    for unit in unidades:
+        try:
+            r = subprocess.run(
+                [systemctl, "--user", "is-active", f"{unit}.scope"],
+                capture_output=True, text=True, timeout=2, check=False,
+            )
+            estado = (r.stdout or "").strip()
+            if r.returncode == 0 or estado == "activating":
+                ativos.append(unit)
+            elif estado != "deactivating":
+                inativos.add(unit)
+        except (OSError, subprocess.SubprocessError):
+            # Erro transitório/timeout: mantém no registro para não perder o controle do app.
+            pass
+    if inativos:
+        with _ESCOPOS_LOCK:
+            atuais = [u for u in _ESCOPOS.get(nome, ()) if u not in inativos]
+            if atuais:
+                _ESCOPOS[nome] = atuais
+            else:
+                _ESCOPOS.pop(nome, None)
+    return ativos
+
+
+def fechar_escopos(nome: str) -> bool:
+    """Envia `systemctl --user stop --no-block <unit>.scope` para os escopos ativos de `nome`.
+
+    Não remove a unidade do registro na hora: como `--no-block` só enfileira a parada,
+    `escopos_ativos` faz a limpeza quando o systemd confirmar que o escopo ficou inativo.
+    """
+    ativos = escopos_ativos(nome)
+    if not ativos:
+        return False
+    systemctl = shutil.which("systemctl")
+    if systemctl is None:
+        return False
+    fechou = False
+    for unit in ativos:
+        try:
+            r = subprocess.run(
+                [systemctl, "--user", "stop", "--no-block", f"{unit}.scope"],
+                capture_output=True, text=True, timeout=5, check=False,
+            )
+            if r.returncode == 0:
+                fechou = True
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return fechou
 
 
 # ---------------------------------------------------------------------------

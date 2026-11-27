@@ -54,9 +54,9 @@ if str(PASTA) not in sys.path:
     sys.path.insert(0, str(PASTA))
 from sessao import (FiltroTranscricao, Memoria, achar_comando, agora_no_fuso,  # noqa: E402
                     carregar_comandos, com_data, eh_desarmar, eh_despertar, eh_encerramento,
-                    eh_parar, eh_repetir, executar_comando,
-                    encurtar_resposta, expandir_abrir,
-                    prefixo_data, saudacao)
+                    eh_parar, eh_repetir, em_servico, escopos_ativos, executar_comando,
+                    encurtar_resposta, expandir_abrir, fechar_escopos, pedido_fechar,
+                    prefixo_data, rotulo_comando, saudacao)
 import agenda  # noqa: E402
 import acoes  # noqa: E402
 import ferramentas  # noqa: E402
@@ -1211,6 +1211,22 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     max_fatos_prompt = int(cfg.get("memoria", {}).get("max_no_prompt", 30))
     confirmar_memoria = bool(cfg.get("memoria", {}).get("confirmar", True))
     confirmacao = memoria_fatos.Confirmacao()
+    fechar_pendente: list[tuple[str, str] | None] = [None]  # (nome_cmd, rotulo)
+    _verbos_fechar = frozenset({"fechar", "fecha", "feche"})
+
+    def resolver_fechar(texto: str) -> tuple[str, str] | None:
+        if fechar_pendente[0] is None:
+            return None
+        nome_f, rotulo_f = fechar_pendente[0]
+        fechar_pendente[0] = None
+        decisao = memoria_fatos.resposta_confirmacao(texto, verbos=_verbos_fechar)
+        if decisao is True:
+            if fechar_escopos(nome_f):
+                return f"fechar {nome_f} confirmado", f"Fechando {rotulo_f}, senhor."
+            return f"fechar {nome_f} falhou", f"Não consegui fechar {rotulo_f}, senhor."
+        if decisao is False:
+            return f"fechar {nome_f} cancelado", "Certo, não fechei, senhor."
+        return None
     turnos_agenda = int(cfg.get("llm_nuvem", {}).get("turnos_agenda", 2))
     turno_n = [0]            # turnos processados nesta sessão
     agenda_no_turno = [-99]  # último turno que pôs a agenda no histórico
@@ -1359,6 +1375,20 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             except (RuntimeError, OSError) as e:
                 print(f"  ⚠ comando {cmd.nome} falhou: {e}")
                 return f"comando {cmd.nome}", "Não consegui executar esse comando, senhor.", False
+        cmd_fechar = pedido_fechar(comandos, parte)
+        if cmd_fechar is not None:
+            rotulo = rotulo_comando(cmd_fechar)
+            if not cmd_fechar.fechar:
+                return f"fechar {cmd_fechar.nome} recusado", "Esse eu não fecho por voz, senhor.", False
+            if not em_servico():
+                return f"fechar {cmd_fechar.nome} fora_servico", "Só consigo fechar rodando como serviço, senhor.", False
+            if not escopos_ativos(cmd_fechar.nome):
+                return (f"fechar {cmd_fechar.nome} inativo",
+                        f"Não fui eu que abri {rotulo}, ou ele já foi fechado, senhor.", False)
+            fechar_pendente[0] = (cmd_fechar.nome, rotulo)
+            sufixo = "inteira" if rotulo.lower().startswith("a ") else "inteiro"
+            return (f"fechar {cmd_fechar.nome} pendente",
+                    f"Isso fecha {rotulo} {sufixo}, inclusive outras janelas. Confirma, senhor?", False)
         consulta = acoes.consulta_pesquisa(parte) if pesquisa else None
         if consulta is not None:
             try:
@@ -1452,12 +1482,26 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             print("  turno: parar")  # "para", "chega", "espera": só volta a ouvir
             if confirmacao.cancelar():
                 print("  turno: memoria pendente descartada")
+            if fechar_pendente[0] is not None:
+                fechar_pendente[0] = None
+                print("  turno: fechar pendente descartado")
             ultimo[0] = time.monotonic()
             return False
         if eh_repetir(texto):
             print("  turno: repetir")
             ultimo[0] = time.monotonic()
             dizer(ultima_fala[0] or "Ainda não disse nada, senhor.", privado=ultima_privada[0])
+            return False
+        resolvido_f = resolver_fechar(texto)
+        if resolvido_f is not None:
+            categoria_f, fala_f = resolvido_f
+            print(f"  turno: {categoria_f}")
+            medidas["sem_llm"] = "fechar"
+            medidas["t_resposta"] = time.monotonic()
+            dizer(fala_f)
+            if verboso:
+                mostrar_turno(medidas, voz)
+            ultimo[0] = time.monotonic()
             return False
         if fatos is not None:
             resolvido = confirmacao.resolver(texto, fatos)
