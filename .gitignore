@@ -20,3 +20,5 @@ cota_nuvem.json
 docs/revisoes/
 .playwright-mcp/
 comandos.local.toml
+lembretes.db
+lembretes.db-*

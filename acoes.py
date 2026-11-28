@@ -255,7 +255,11 @@ _ACAO_MIDIA = (r"(?:pausa|pause|para de tocar|continua a musica|continue a music
                r"toca|play|da play|da o play|"
                r"aumenta o volume da musica|aumenta a musica|diminui o volume da musica|"
                r"abaixa o volume da musica|abaixa a musica|muta a musica|desmuta a musica)\b")
-_ACAO = f"(?:{_ACAO_BASE}|{_ACAO_MIDIA})"
+_ACAO_LEMBRETE = (r"(?:timer de|cronometro de|temporizador de|coloca um timer|bota um timer|"
+                  r"cria um timer|me lembra daqui|me lembra em|me lembra as|me lembra a|"
+                  r"me lembra amanha|me lembra de|quais lembretes|cancela os lembretes|"
+                  r"cancela todos os lembretes|cancela o timer)\b")
+_ACAO = f"(?:{_ACAO_BASE}|{_ACAO_MIDIA}|{_ACAO_LEMBRETE})"
 _PREFIXO_PARTE = r"(?:(?:jarvis|tambem|pode|por favor|ai)[\s,]+)*"
 _DIVISOR = re.compile(r"(?:\s*[,;]\s*(?:e\s+)?|\s+e\s+)(?:(?:depois|tambem|ai|entao)[\s,]+)?"
                       r"(?=" + _PREFIXO_PARTE + _ACAO + ")")

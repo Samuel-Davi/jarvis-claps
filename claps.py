@@ -60,6 +60,7 @@ from sessao import (FiltroTranscricao, Memoria, achar_comando, agora_no_fuso,  #
 import agenda  # noqa: E402
 import acoes  # noqa: E402
 import ferramentas  # noqa: E402
+import lembretes  # noqa: E402
 import midia  # noqa: E402
 import routinely  # noqa: E402
 import voz_fish  # noqa: E402
@@ -1174,7 +1175,9 @@ def responder(cfg: dict, wav: bytes | None, voz: "Voz | None" = None) -> None:
 
 def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                     verboso: bool = False, salvar_audio: bool = False,
-                    pedido_inicial: str | None = None) -> bool:
+                    pedido_inicial: str | None = None,
+                    repo_lembretes: "lembretes.RepositorioLembretes | None" = None,
+                    lembretes_disparador_ativo: bool = True) -> bool:
     """Sessão aberta por duas palmas ou despertar por voz: conversa até encerrar.
 
     Encerra com uma frase de [sessao] frases_encerrar, duas palmas enquanto ouve,
@@ -1199,6 +1202,8 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     prompt_base = (cfg["ferramentas"].get("system_prompt") if tools else None) or \
         cfg["servidor"].get("system_prompt", "")
     fatos = memoria_fatos.carregar(cfg, PASTA)
+    lemb_local = repo_lembretes is None
+    repo_lemb = repo_lembretes if repo_lembretes is not None else lembretes.abrir(cfg, PASTA)
     try:
         indice_rag = rag_fts.carregar(cfg, PASTA, indexar=False)  # a thread de main() indexa
     except (OSError, sqlite3.Error) as e:
@@ -1213,6 +1218,18 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     confirmacao = memoria_fatos.Confirmacao()
     fechar_pendente: list[tuple[str, str, str, tuple[int, ...]] | None] = [None]  # (tipo, alvo, rotulo, tab_ids)
     _verbos_fechar = frozenset({"fechar", "fecha", "feche"})
+    cancelar_lembretes_pendente: list[bool] = [False]
+
+    def resolver_cancelar_lembretes(texto: str) -> tuple[str, str] | None:
+        if not cancelar_lembretes_pendente[0]:
+            return None
+        cancelar_lembretes_pendente[0] = False
+        decisao = lembretes.resposta_confirmacao_cancelar(texto)
+        if decisao is True and repo_lemb is not None:
+            return "lembrete cancelar confirmado", lembretes.formatar_cancelamento(repo_lemb.cancelar_todos())
+        if decisao is False:
+            return "lembrete cancelar cancelado", "Certo, mantive seus lembretes, senhor."
+        return None
 
     def resolver_fechar(texto: str) -> tuple[str, str] | None:
         if fechar_pendente[0] is None:
@@ -1469,6 +1486,42 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         musica = midia.pedido_tocar(parte)
         if musica is not None:
             return "midia tocar", midia.tocar_musica(cfg, musica, executar_comando), False
+        if repo_lemb is not None:
+            fuso_l = cfg["servidor"].get("fuso") or "America/Manaus"
+            acao_l = lembretes.intencao_gerenciar(parte)
+            if acao_l == "listar":
+                agora_l = agora_no_fuso(fuso_l)
+                return "lembrete listar", lembretes.formatar_lista(repo_lemb.listar_pendentes(), agora_l), False
+            if acao_l in ("cancelar_um", "cancelar_timer"):
+                removido = repo_lemb.cancelar_ultimo(preferir_timer=(acao_l == "cancelar_timer"))
+                if removido is None:
+                    return "lembrete cancelar", lembretes.formatar_cancelamento(0), False
+                msg_c = "Timer cancelado, senhor." if removido.tipo == "timer" else "Lembrete cancelado, senhor."
+                return "lembrete cancelar", msg_c, False
+            if acao_l == "cancelar_todos":
+                pendentes = repo_lemb.listar_pendentes()
+                if len(pendentes) <= 1:
+                    return "lembrete cancelar", lembretes.formatar_cancelamento(repo_lemb.cancelar_todos()), False
+                cancelar_lembretes_pendente[0] = True
+                return (
+                    "lembrete cancelar pendente",
+                    f"Você tem {len(pendentes)} lembretes pendentes. Cancela todos, senhor?",
+                    False,
+                )
+            agora_l = agora_no_fuso(fuso_l)
+            novo_l = lembretes.intencao_detalhada(parte, agora_l)
+            if novo_l is not None:
+                if not lembretes_disparador_ativo:
+                    return "lembrete indisponivel", "Não consigo disparar lembretes sem voz ativa, senhor.", False
+                quando_l, texto_l, tipo_l = novo_l
+                try:
+                    repo_lemb.adicionar(quando_l, texto_l, tipo=tipo_l)
+                    return "lembrete criar", lembretes.formatar_confirmacao(quando_l, agora_l), False
+                except lembretes.LimiteLembretesError:
+                    return "lembrete criar", "Você já atingiu o limite de lembretes pendentes, senhor.", False
+                except (RuntimeError, OSError, sqlite3.Error) as e:
+                    print(f"  ⚠ lembrete falhou: {e}")
+                    return "lembrete criar", "Não consegui salvar esse lembrete, senhor.", False
         if pedido_mem is not None:  # "listar": depois de comando, pesquisa e conta
             return acao_memoria(*pedido_mem)
         pergunta_agenda = agenda.intencao(parte)
@@ -1511,12 +1564,28 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     g = cfg["gravacao"]
     eco = float(s.get("eco_s", 0.4))
 
+    def fala_privada(texto: str) -> str | None:
+        """Retorna rótulo mascarado se a fala (ou alguma parte composta) contém memória ou lembrete."""
+        fuso_p = cfg["servidor"].get("fuso") or "America/Manaus"
+        agora_p = agora_no_fuso(fuso_p)
+        candidatos = [texto]
+        partes_div = acoes.dividir_pedidos(texto)
+        if len(partes_div) > 1:
+            candidatos.extend(partes_div)
+        for p in candidatos:
+            if fatos is not None and memoria_fatos.intencao(p) is not None:
+                return "(pedido de memória; fora do log)"
+            if repo_lemb is not None and (
+                lembretes.intencao(p, agora_p) is not None or lembretes.parece_lembrete(p)
+            ):
+                return "(pedido de lembrete; fora do log)"
+        return None
+
     def processar_texto(texto: str, medidas: dict) -> bool:
         """Processa um turno já transcrito e filtrado. Retorna True para encerrar a sessão."""
-        if fatos is not None and memoria_fatos.intencao(texto) is not None:
-            print("  Você: (pedido de memória; fora do log)")
-        else:
-            print(f"  Você: {texto}")
+        fuso_p = cfg["servidor"].get("fuso") or "America/Manaus"
+        mascara = fala_privada(texto)
+        print(f"  Você: {mascara if mascara is not None else texto}")
         if tela is not None:
             tela.mensagem("voce", texto)
         if eh_encerramento(cfg, texto):
@@ -1541,6 +1610,9 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             if fechar_pendente[0] is not None:
                 fechar_pendente[0] = None
                 print("  turno: fechar pendente descartado")
+            if cancelar_lembretes_pendente[0]:
+                cancelar_lembretes_pendente[0] = False
+                print("  turno: cancelar lembretes descartado")
             ultimo[0] = time.monotonic()
             return False
         if eh_repetir(texto):
@@ -1555,6 +1627,17 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             medidas["sem_llm"] = "fechar"
             medidas["t_resposta"] = time.monotonic()
             dizer(fala_f)
+            if verboso:
+                mostrar_turno(medidas, voz)
+            ultimo[0] = time.monotonic()
+            return False
+        resolvido_l = resolver_cancelar_lembretes(texto)
+        if resolvido_l is not None:
+            categoria_l, fala_l = resolvido_l
+            print(f"  turno: {categoria_l}")
+            medidas["sem_llm"] = "lembrete"
+            medidas["t_resposta"] = time.monotonic()
+            dizer(fala_l)
             if verboso:
                 mostrar_turno(medidas, voz)
             ultimo[0] = time.monotonic()
@@ -1576,7 +1659,8 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         turno_n[0] += 1
         # Uma fala pode ter vários pedidos ("pesquisa X e abre o GitHub"): cada parte vai
         # ao despacho local; as que não forem ações locais seguem juntas para o LLM.
-        if fatos is not None and memoria_fatos.ocupa_fala_inteira(texto):
+        if ((fatos is not None and memoria_fatos.ocupa_fala_inteira(texto))
+                or (repo_lemb is not None and lembretes.ocupa_fala_inteira(texto, agora_no_fuso(fuso_p)))):
             partes = [texto]
         else:
             partes = [p for parte in acoes.dividir_pedidos(texto)
@@ -1594,7 +1678,8 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 continue
             categoria, resposta, guardar = feito
             privada = privada or categoria in (
-                "memoria pendente", "memoria listar", "midia tocando", "midia tocar"
+                "memoria pendente", "memoria listar", "midia tocando", "midia tocar",
+                "lembrete listar",
             )
             print(f"  turno: {categoria}")  # categoria, nunca o texto
             categorias.append(categoria.split()[0])
@@ -1740,10 +1825,8 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                     print(f"  (ignorado: {recusa}; STT {medidas['stt_s']:.2f}s)")
                 continue  # transcrição recusada não renova a inatividade
             if filtro.incerta(r):
-                if fatos is not None and memoria_fatos.intencao(texto) is not None:
-                    print("  Você: (pedido de memória; fora do log)")
-                else:
-                    print(f"  Você: {texto}")
+                mascara_inc = fala_privada(texto)
+                print(f"  Você: {mascara_inc if mascara_inc is not None else texto}")
                 if tela is not None:
                     tela.mensagem("voce", texto)
                 print("  turno: incerto")  # categoria; o valor só no -v
@@ -1755,6 +1838,8 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             encerrar = processar_texto(texto, medidas)
     finally:
         mic.fechar()
+        if lemb_local and repo_lemb is not None:
+            repo_lemb.fechar()
         if verboso and mic.perdidos_fila:
             print(f"  ({mic.perdidos_fila} blocos de áudio perdidos por fila cheia)")
         print(f"🔴 Sessão encerrada ({motivo[0]}).")
@@ -1903,6 +1988,19 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
 
     sessao_ativa = threading.Event()
     avisos = mcp_voz.iniciar_servidor(cfg, voz, sessao_ativa.is_set)
+    entregador_lemb: lembretes.EntregadorVoz | None = None
+    repo_lemb = lembretes.abrir(cfg, PASTA)
+    disparador_lemb: lembretes.Disparador | None = None
+    if repo_lemb is not None:
+        if avisos is not None:
+            disparador_lemb = lembretes.Disparador(repo_lemb, avisos.receber)
+            disparador_lemb.iniciar()
+        elif voz is not None:
+            entregador_lemb = lembretes.EntregadorVoz(
+                voz, em_sessao=sessao_ativa.is_set, trava=mcp_voz.TRAVA_FALA
+            )
+            disparador_lemb = lembretes.Disparador(repo_lemb, entregador_lemb.receber)
+            disparador_lemb.iniciar()
     ponte_musica = midia.iniciar_ponte()
     if avisos is not None and verboso:
         print(f"  MCP voz: ouvindo avisos em 127.0.0.1:{avisos.porta}")
@@ -1918,6 +2016,8 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
             sessao_ativa.clear()
             if avisos is not None:
                 avisos.drenar_fila()
+            if entregador_lemb is not None:
+                entregador_lemb.drenar_fila()
 
     try:
         while True:
@@ -2056,6 +2156,8 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
                     desarmou = bool(executar_sessao(
                         cfg, voz, tela, verboso, salvar_audio,
                         pedido_inicial=pedido_despertar,
+                        repo_lembretes=repo_lemb,
+                        lembretes_disparador_ativo=(disparador_lemb is not None),
                     ))
                 except (RuntimeError, OSError) as e:
                     print(f"  Erro na sessão: {e}")
@@ -2091,6 +2193,12 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
                 liberar_avisos()
             print("Escutando… (Ctrl+C para sair)")
     finally:
+        if disparador_lemb is not None:
+            disparador_lemb.parar()
+        if entregador_lemb is not None:
+            entregador_lemb.parar()
+        if repo_lemb is not None:
+            repo_lemb.fechar()
         if avisos is not None:
             avisos.parar()
         midia.parar_ponte()
