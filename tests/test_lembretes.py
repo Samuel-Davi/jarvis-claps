@@ -45,6 +45,10 @@ class TestParserLembretes(unittest.TestCase):
             ("timer de 2 minutos e 30 segundos", 150, "timer de 2 minutos e 30 segundos"),
             ("timer de 10 minutos para o macarrão", 600, "o macarrão"),
             ("coloca um timer de vinte e cinco minutos pro café", 1500, "café"),
+            ("timer 15 segundos, Jarvis", 15, "timer de 15 segundos"),
+            ("timer de 15 segundos, por favor", 15, "timer de 15 segundos"),
+            ("é... Timer de 15 segundos", 15, "timer de 15 segundos"),
+            ("Boa noite Jarvis, timer de 15 segundos", 15, "timer de 15 segundos"),
         ]
         for frase, delta_s, texto_esp in casos:
             res = lembretes.intencao(frase, self.agora)
@@ -69,6 +73,9 @@ class TestParserLembretes(unittest.TestCase):
             ("me lembra de tirar o bolo daqui a 20 minutos", 1200, "tirar o bolo"),
             ("me lembra de ligar pro João em 15 minutos", 900, "ligar pro João"),
             ("me lembra daqui a dois dias de pagar o boleto", 2 * 86400, "pagar o boleto"),
+            ("me lembra daqui 1 minuto de beber água, Jarvis", 60, "beber água"),
+            ("me lembra de beber água daqui 1 minuto, Jarvis", 60, "beber água"),
+            ("Boa noite Jarvis, é, me lembro daqui um minuto de beber água", 60, "beber água"),
         ]
         for frase, delta_s, texto_esp in casos:
             res = lembretes.intencao(frase, self.agora)
@@ -81,6 +88,7 @@ class TestParserLembretes(unittest.TestCase):
         casos = [
             ("me lembra às 15h de ligar pro João", (25, 15, 0), "ligar pro João"),
             ("me lembra às 15:10 de pegar a chave", (25, 15, 10), "pegar a chave"),
+            ("me lembra às 18 horas e 40 de sair, Jarvis", (25, 18, 40), "sair"),
             ("me lembra às quinze e vinte de ligar pro João", (25, 15, 20), "ligar pro João"),
             ("me lembra às vinte e duas de dormir", (25, 22, 0), "dormir"),
             ("me lembra às vinte e duas e trinta de desligar o PC", (25, 22, 30), "desligar o PC"),
@@ -118,25 +126,33 @@ class TestParserLembretes(unittest.TestCase):
             "Adiciona uma reunião às 15h na agenda",
             "O que eu tenho às 15h?",
             "que horas são?",
+            "eu me lembro de ontem",
+            "me lembro que eu gosto de chá",
+            "não me lembro às 15h",
+            "Boa noite Jarvis, não me lembra daqui a 5 minutos",
         ):
             self.assertIsNone(lembretes.intencao(frase, self.agora), frase)
 
     def test_intencao_gerenciar_listar_e_cancelar(self):
-        for f in ("quais lembretes eu tenho?", "Jarvis, lista os meus lembretes",
-                  "tenho algum lembrete?", "quais timers eu tenho?"):
+        for f in ("quais lembretes eu tenho?", "Quais lembrates eu tenho Jarvis?",
+                  "Jarvis, lista os meus lembretes",
+                  "tenho algum lembrete?", "quais timers eu tenho, por favor?"):
             self.assertEqual(lembretes.intencao_gerenciar(f), "listar", f)
         for f in ("cancela os lembretes", "Jarvis, cancela todos os lembretes",
-                  "apaga os lembretes", "limpa os lembretes"):
+                  "apaga os lembretes, Jarvis", "limpa os lembretes"):
             self.assertEqual(lembretes.intencao_gerenciar(f), "cancelar_todos", f)
-        for f in ("cancela o timer", "para o timer", "cancela o último timer"):
+        for f in ("cancela o timer, Jarvis", "para o timer", "cancela o último timer"):
             self.assertEqual(lembretes.intencao_gerenciar(f), "cancelar_timer", f)
         for f in ("cancela o lembrete", "cancela o último lembrete"):
             self.assertEqual(lembretes.intencao_gerenciar(f), "cancelar_um", f)
-        for f in ("não cancela os lembretes", "como cancelar lembretes?", "me lembra às 15h de sair"):
+        for f in ("não cancela os lembretes", "boa noite Jarvis, não cancela os lembretes",
+                  "como cancelar lembretes?", "me lembra às 15h de sair"):
             self.assertIsNone(lembretes.intencao_gerenciar(f), f)
         # Privacidade e divisão de pedidos compostos
         self.assertTrue(lembretes.parece_lembrete("me lembra de ligar pro João"))
+        self.assertTrue(lembretes.parece_lembrete("Boa noite Jarvis, é, me lembro daqui um minuto de beber água"))
         self.assertFalse(lembretes.parece_lembrete("Me lembre as aulas de amanhã"))
+        self.assertFalse(lembretes.parece_lembrete("eu me lembro de ontem"))
         self.assertEqual(
             acoes.dividir_pedidos("abre o GitHub e timer de 5 minutos"),
             ["abre o GitHub", "timer de 5 minutos"],
@@ -314,7 +330,7 @@ class TestDisparadorEAvisos(unittest.TestCase):
 
             def sempre_falha(_texto: str, _prio: str):
                 chamadas[0] += 1
-                return {"status": "fila_cheia", "fila": 10}
+                raise RuntimeError("voz quebrada")
 
             disp = lembretes.Disparador(
                 repo,
@@ -344,6 +360,33 @@ class TestDisparadorEAvisos(unittest.TestCase):
                 mono[0] = 106.0
                 disp.verificar_uma_vez()
                 self.assertEqual(chamadas[0], 3)
+                self.assertEqual(repo.listar_pendentes(), [])
+
+                # fila_cheia NÃO conta como tentativa de erro: espera a fila esvaziar (até 1 h)
+                fila_chamadas = [0]
+
+                def fila_cheia_depois_ok(_texto: str, _prio: str):
+                    fila_chamadas[0] += 1
+                    if fila_chamadas[0] <= 5:
+                        return {"status": "fila_cheia", "fila": 10}
+                    return {"status": "falando", "fila": 1}
+
+                disp2 = lembretes.Disparador(
+                    repo,
+                    fila_cheia_depois_ok,
+                    relogio=lambda: agora[0],
+                    relogio_mono=lambda: mono[0],
+                    max_tentativas=2,
+                    backoff_base_s=2.0,
+                )
+                repo.adicionar(995.0, "esperando fila")
+                for _ in range(5):
+                    mono[0] += 3.0
+                    self.assertEqual(disp2.verificar_uma_vez(), 0)
+                # Mesmo após 5x fila_cheia (> max_tentativas=2), continua pendente e entrega na 6ª!
+                self.assertEqual(len(repo.listar_pendentes()), 1)
+                mono[0] += 3.0
+                self.assertEqual(disp2.verificar_uma_vez(), 1)
                 self.assertEqual(repo.listar_pendentes(), [])
             finally:
                 repo.fechar()

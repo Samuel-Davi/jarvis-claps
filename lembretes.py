@@ -223,12 +223,19 @@ def abrir(cfg: dict, pasta: Path) -> RepositorioLembretes | None:
 # Parser de duração, horário e intenções
 # ---------------------------------------------------------------------------
 
-_VOCATIVOS = (
-    r"(?:(?:jarvis|ei|ok|ta|tah|beleza|entao|bom|agora|pode|por favor|voce pode|"
-    r"tu pode|consegue|ai)[\s,]+)*"
+_VOCATIVOS_NEUTROS = (
+    r"(?:(?:bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|"
+    r"jarvis|ei|oi|ola|ok|ta|tah|beleza|blz|certo|entao|olha|escuta|"
+    r"e|eh|ah|hm|hmm|hum|uh|ai)[\s,]+)*"
 )
-_NEGACAO_INICIO = re.compile(r"^(?:(?:jarvis|ei|ok|ta|beleza|entao)[\s,]+)*(?:nao|nunca|nem)\b")
-_PERGUNTA_INICIO = re.compile(r"^(?:(?:jarvis|ei|ok|ta|beleza|entao)[\s,]+)*(?:como|quando|porque|por que|sera)\b")
+_VOCATIVOS = (
+    r"(?:(?:bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|"
+    r"jarvis|ei|oi|ola|ok|ta|tah|beleza|blz|certo|entao|bom|agora|olha|escuta|"
+    r"pode|por\s+favor|voce\s+pode|tu\s+pode|consegue|"
+    r"e|eh|ah|hm|hmm|hum|uh|ai)[\s,]+)*"
+)
+_NEGACAO_INICIO = re.compile(r"^" + _VOCATIVOS_NEUTROS + r"(?:nao|nunca|nem)\b")
+_PERGUNTA_INICIO = re.compile(r"^" + _VOCATIVOS_NEUTROS + r"(?:como|quando|porque|por que|sera)\b")
 _SINAL_NEGATIVO = re.compile(r"(?:^|[\s,(])-\s*\d|\bmenos\s+(?:\d+|um|uma|dois|duas|tres|quatro|cinco|meia)\b")
 
 _UNIDADE_S = {
@@ -259,19 +266,19 @@ _DURACAO_COMP = (
 _HORA_COMP = (
     r"(?:"
     r"meio[\s-]+dia|meia[\s-]+noite|"
-    r"(?:" + _NUM_EXTENSO + r")\s*(?::|h|hrs?|horas?)\s*(?:" + _NUM_EXTENSO + r"|meia)?|"
+    r"(?:" + _NUM_EXTENSO + r")\s*(?::|h|hrs?|horas?)\s*(?:e\s+)?(?:" + _NUM_EXTENSO + r"|meia)?|"
     r"(?:" + _NUM_EXTENSO + r")\s+e\s+(?:" + _NUM_EXTENSO + r"|meia)|"
     r"(?:" + _NUM_EXTENSO + r")"
     r")(?:\s*(?:da\s+(?:manha|tarde|noite|madrugada)))?"
 )
 _RE_SO_HORARIO = re.compile(r"^(?:(?:as|a|ao)\s+)?" + _HORA_COMP + r"$")
 
-# 1) Timer / cronômetro / temporizador
+# 1) Timer / cronômetro / temporizador ("timer de 5 minutos", "timer 15 segundos")
 _RE_TIMER = re.compile(
     r"^" + _VOCATIVOS
     + r"(?:(?:coloc[ae]r?|bot[ae]r?|poe|ponha|p[oô]r|cri[ae]r?|inici[ae]r?|marc[ae]r?|"
     r"defin[ae]r?|faz(?:er)?|faca|ativa|ative|ativar|liga|ligue|ligar)\s+)?"
-    + r"(?:um\s+)?(?:timer|cronometro|temporizador)\s+(?:de|para|pra)\s+"
+    + r"(?:um\s+)?(?:timer|cronometro|temporizador)\s+(?:(?:de|para|pra)\s+)?"
     + r"(?P<dur>" + _DURACAO_COMP + r")"
     + r"(?:\s+(?:para|pra|de|do|da|pro|com)\s+(?P<texto>.+))?$"
 )
@@ -287,14 +294,14 @@ _RE_ALARME_HORA = re.compile(
 
 # 3) "me lembra / me avisa / lembrete" + tempo antes do texto
 _GATILHO_LEMBRETE = (
-    r"(?:(?:me\s+)?lembr(?:a|e|ar)|(?:me\s+)?avis(?:a|e|ar)|"
+    r"(?:(?:me\s+)?lembr(?:a|e|ar)|me\s+lembro|(?:me\s+)?avis(?:a|e|ar)|"
     r"(?:(?:cri[ae]r?|coloc[ae]r?|bot[ae]r?|marc[ae]r?|defin[ae]r?|adicion[ae]r?|faz(?:er)?|faca)\s+)?"
-    r"(?:um\s+)?lembrete)"
+    r"(?:um\s+)?lembr[ae]te)"
 )
 
 _RE_LEMBRETE_DAQUI = re.compile(
     r"^" + _VOCATIVOS + _GATILHO_LEMBRETE
-    + r"\s+(?:(?:para|pra)\s+)?(?:daqui\s+a|em)\s+(?P<dur>" + _DURACAO_COMP + r")"
+    + r"\s+(?:(?:para|pra)\s+)?(?:daqui(?:\s+a)?|em)\s+(?P<dur>" + _DURACAO_COMP + r")"
     + r"(?:[\s,]+(?:(?:de|para|pra|a|que)\s+)?(?P<texto>.+))?$"
 )
 
@@ -304,10 +311,10 @@ _RE_LEMBRETE_HORA = re.compile(
     + r"(?:[\s,]+(?:(?:de|para|pra|a|que)\s+)?(?P<texto>.+))?$"
 )
 
-# 4) "me lembra de <texto> daqui a <dur>" ou "me lembra de <texto> (amanhã) às <hora>"
+# 4) "me lembra de <texto> daqui (a) <dur>" ou "me lembra de <texto> (amanhã) às <hora>"
 _RE_LEMBRETE_TEXTO_DAQUI = re.compile(
     r"^" + _VOCATIVOS + _GATILHO_LEMBRETE
-    + r"\s+(?:(?:de|para|pra)\s+)?(?P<texto>.+?)\s+(?:daqui\s+a|em)\s+(?P<dur>" + _DURACAO_COMP + r")$"
+    + r"\s+(?:(?:de|para|pra)\s+)?(?P<texto>.+?)\s+(?:(?:para|pra)\s+)?(?:daqui(?:\s+a)?|em)\s+(?P<dur>" + _DURACAO_COMP + r")$"
 )
 
 _RE_LEMBRETE_TEXTO_HORA = re.compile(
@@ -321,36 +328,37 @@ _RE_LEMBRETE_TEXTO_HORA = re.compile(
 _RE_PARECE_LEMBRETE = re.compile(
     r"^" + _VOCATIVOS
     + r"(?:(?:me\s+)?lembr(?:a|e|ar)\s+(?:de|daqui|em|amanha|(?:as|a|ao)\s+" + _NUM_EXTENSO + r")\b|"
+    r"me\s+lembro\s+(?:daqui|em|amanha|(?:as|a|ao)\s+" + _NUM_EXTENSO + r")\b|"
     r"(?:me\s+)?avis(?:a|e|ar)\s+(?:de|daqui|em|amanha|(?:as|a|ao)\s+" + _NUM_EXTENSO + r")\b|"
     r"(?:(?:cri[ae]r?|coloc[ae]r?|bot[ae]r?|marc[ae]r?|defin[ae]r?|adicion[ae]r?|faz(?:er)?|faca)\s+)?"
-    r"(?:um\s+)?(?:lembrete|timer|cronometro|temporizador|alarme)\b)"
+    r"(?:um\s+)?(?:lembr[ae]te|timer|cronometro|temporizador|alarme)\b)"
 )
 
 # Listar e cancelar (plural = cancelar_todos; singular = cancelar_um)
 _RE_LISTAR = re.compile(
     r"^" + _VOCATIVOS
-    + r"(?:(?:quais|que)\s+(?:sao\s+)?(?:os\s+)?(?:meus\s+)?(?:lembretes|timers|cronometros)(?:\s+(?:eu\s+)?tenho|\s+pendentes|\s+ativos)?|"
-    r"(?:eu\s+)?tenho\s+(?:algum|alguns|quais)\s+(?:lembretes?|timers?|cronometros?)|"
-    r"tem\s+(?:algum|alguns)\s+(?:lembretes?|timers?|cronometros?)|"
-    r"(?:list(?:a|e|ar)|mostr(?:a|e|ar)|ver|ve|veja|diz|diga|fala)\s+(?:os\s+)?(?:meus\s+)?(?:lembretes|timers|cronometros)|"
-    r"(?:meus\s+)?(?:lembretes|timers)(?:\s+pendentes|\s+ativos)?|"
-    r"quanto\s+(?:tempo\s+)?falta\s+(?:no|pro|para\s+o)\s+(?:timer|cronometro|lembrete))$"
+    + r"(?:(?:quais|que)\s+(?:sao\s+)?(?:os\s+)?(?:meus\s+)?(?:lembr[ae]tes|timers|cronometros)(?:\s+(?:eu\s+)?tenho|\s+pendentes|\s+ativos)?|"
+    r"(?:eu\s+)?tenho\s+(?:algum|alguns|quais)\s+(?:lembr[ae]tes?|timers?|cronometros?)|"
+    r"tem\s+(?:algum|alguns)\s+(?:lembr[ae]tes?|timers?|cronometros?)|"
+    r"(?:list(?:a|e|ar)|mostr(?:a|e|ar)|ver|ve|veja|diz|diga|fala)\s+(?:os\s+)?(?:meus\s+)?(?:lembr[ae]tes|timers|cronometros)|"
+    r"(?:meus\s+)?(?:lembr[ae]tes|timers)(?:\s+pendentes|\s+ativos)?|"
+    r"quanto\s+(?:tempo\s+)?falta\s+(?:no|pro|para\s+o)\s+(?:timer|cronometro|lembr[ae]te))$"
 )
 
 _RE_CANCELAR_TODOS = re.compile(
     r"^" + _VOCATIVOS
     + r"(?:cancel(?:a|e|ar)|apag(?:a|ue|ar)|remov(?:a|e|er)|limp(?:a|e|ar)|deslig(?:a|ue|ar)|par(?:a|e|ar))"
-    + r"\s+(?:todos\s+)?(?:os\s+)?(?:meus\s+)?(?:lembretes|timers|cronometros|alarmes)$"
+    + r"\s+(?:todos\s+)?(?:os\s+)?(?:meus\s+)?(?:lembr[ae]tes|timers|cronometros|alarmes)$"
 )
 
 _RE_CANCELAR_UM = re.compile(
     r"^" + _VOCATIVOS
     + r"(?:cancel(?:a|e|ar)|apag(?:a|ue|ar)|remov(?:a|e|er)|deslig(?:a|ue|ar)|par(?:a|e|ar))"
-    + r"\s+(?:o\s+)?(?:meu\s+)?(?:ultimo\s+)?(?P<tipo>lembrete|timer|cronometro|alarme)$"
+    + r"\s+(?:o\s+)?(?:meu\s+)?(?:ultimo\s+)?(?P<tipo>lembr[ae]te|timer|cronometro|alarme)$"
 )
 
 _SUFIXOS_TEXTO = re.compile(
-    r"(?:[\s,]+(?:por\s+favor|jarvis|pra\s+mim|para\s+mim))+$",
+    r"(?:[\s,]+(?:por\s+favor|jarvis|senhor|pra\s+mim|para\s+mim|ai))+$",
     re.IGNORECASE,
 )
 
@@ -516,7 +524,7 @@ def intencao_detalhada(texto: str, agora: datetime | None = None) -> tuple[float
         return None
     # Preserva HH:MM antes de normalizar() trocar ':' por espaço.
     prep = re.sub(r"\b(\d{1,2}):(\d{2})\b", r"\1h\2", texto)
-    norm = normalizar(prep)
+    norm = _SUFIXOS_TEXTO.sub("", normalizar(prep)).strip()
     if not norm or _NEGACAO_INICIO.match(norm) or _PERGUNTA_INICIO.match(norm):
         return None
     ref = agora if agora is not None else datetime.now()
@@ -654,7 +662,7 @@ def intencao_gerenciar(texto: str) -> str | None:
     """Reconhece 'listar', 'cancelar_todos' (plural), 'cancelar_um' ou 'cancelar_timer' (singular)."""
     if not texto:
         return None
-    norm = normalizar(texto)
+    norm = _SUFIXOS_TEXTO.sub("", normalizar(texto)).strip()
     if not norm or _NEGACAO_INICIO.match(norm):
         return None
     if _RE_LISTAR.match(norm):
@@ -868,10 +876,16 @@ class Disparador:
         n_falhas, prox_mono = self._tentativas.get(item.id, (0, 0.0))
         if agora_mono < prox_mono:
             return False
-        if self._disparar_item(item):
+        estado = self._disparar_item(item)
+        if estado == "ok":
             self.repo.marcar_feito([item.id])
             self._tentativas.pop(item.id, None)
             return True
+        if estado == "fila_cheia":
+            # Fila cheia momentânea (ex.: sessão longa) não conta como erro nem descarta em 30 s;
+            # só espera brevemente até a fila esvaziar (limitado pelo descarte de 1 h).
+            self._tentativas[item.id] = (n_falhas, agora_mono + self._backoff_base_s)
+            return False
         n_falhas += 1
         if n_falhas >= self._max_tentativas:
             self.repo.marcar_feito([item.id])
@@ -901,15 +915,20 @@ class Disparador:
         validos, _ = self._descartar_antigos(vencidos, agora)
         return sum(1 for item in validos if self._tentar_entregar(item))
 
-    def _disparar_item(self, item: Lembrete) -> bool:
+    def _disparar_item(self, item: Lembrete) -> str:
         try:
             res = self._entregar(formatar_aviso(item), "urgente")
         except Exception as e:
             print(f"  ⚠ disparo de lembrete falhou: {e}")
-            return False
+            return "erro"
         if isinstance(res, dict):
-            return res.get("status") in ("falando", "enfileirado")
-        return res is not False
+            st = res.get("status")
+            if st in ("falando", "enfileirado"):
+                return "ok"
+            if st == "fila_cheia":
+                return "fila_cheia"
+            return "erro"
+        return "ok" if res is not False else "erro"
 
     def _loop(self) -> None:
         while not self._parar.wait(self._intervalo_s):
