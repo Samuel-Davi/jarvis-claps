@@ -20,7 +20,7 @@ Vêm do `CLAUDE.md` do projeto e são obrigatórias:
 1. **Responda em português.** Não invente: cite o arquivo e a função, ou diga "não encontrei".
 2. **O serviço systemd `jarvis-claps` roda desta pasta.** Não edite a pasta real direto. Trabalhe numa cópia no seu scratchpad:
    ```bash
-   REPO=/home/samuel/Desktop/myarchives/studies/github/jarvis/jarvis-claps
+   REPO=<caminho-do-repo>
    COPIA=<seu scratchpad>/copia
    rm -rf "$COPIA" && mkdir -p "$COPIA"
    # arquivos versionados + novos não ignorados (inclui o lote 1 sem commit; NÃO copia .env, memoria.jsonl etc.)

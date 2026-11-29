@@ -17,8 +17,8 @@ Uso:
 
 Registro no Claude Code:
     claude mcp add --transport stdio jarvis-voz -- \\
-      /home/samuel/Desktop/myarchives/studies/github/jarvis/jarvis-claps/.venv/bin/python -I \\
-      /home/samuel/Desktop/myarchives/studies/github/jarvis/jarvis-claps/mcp_voz.py
+      <caminho-do-repo>/.venv/bin/python -I \\
+      <caminho-do-repo>/mcp_voz.py
 """
 
 from __future__ import annotations

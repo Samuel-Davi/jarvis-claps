@@ -1,6 +1,7 @@
 [Unit]
+# Modelo: o install troca @REPO@ pela pasta do clone (ver README, "Serviços").
 Description=jarvis-claps: ativador por palmas e voz
-Documentation=file://%h/Desktop/myarchives/studies/github/jarvis/jarvis-claps/README.md
+Documentation=file://@REPO@/README.md
 # Precisa da API e da sessão gráfica (PipeWire; DISPLAY/WAYLAND_DISPLAY para o Chrome e os comandos).
 Wants=jarvis-api.service
 After=jarvis-api.service graphical-session.target pipewire.service wireplumber.service
@@ -11,11 +12,11 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-WorkingDirectory=%h/Desktop/myarchives/studies/github/jarvis/jarvis-claps
+WorkingDirectory=@REPO@
 Environment=PYTHONUNBUFFERED=1
 # Só inicia depois que a API responder no /health (espera até 90 s).
 ExecStartPre=/bin/sh -c 'for i in $$(seq 1 90); do curl -sf --max-time 2 http://127.0.0.1:8000/health >/dev/null && exit 0; sleep 1; done; echo "API do OpenJarvis não respondeu em 90 s" >&2; exit 1'
-ExecStart=%h/Desktop/myarchives/studies/github/jarvis/jarvis-claps/.venv/bin/python claps.py
+ExecStart=@REPO@/.venv/bin/python claps.py
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=10
