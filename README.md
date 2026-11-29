@@ -18,15 +18,15 @@ Assistente de voz em português, local-first, para Linux/GNOME. Duas palmas (ou 
 
 ```mermaid
 flowchart LR
-    A[👏 Palmas ou "Jarvis"<br/>RMS + VAD] --> B[🎙️ Gravação da fala<br/>RMS sem DC + mediana móvel]
-    B --> C[📝 STT local<br/>faster-whisper large-v3-turbo GPU<br/>reserva: small CPU]
-    C --> D{Roteador<br/>sessao.py / skills.py}
-    D -- intenção conhecida --> E[Ações locais<br/>lembretes, contas, agenda,<br/>apps, mídia, pesquisa]
-    D -- resto --> F[LLM com ferramentas<br/>Gemini → reserva qwen3.5:4b<br/>via OpenJarvis/Ollama]
-    F --> G[ferramentas.py<br/>lista fechada, validada]
-    E --> H[🔊 Voz<br/>Fish Audio → reserva Piper]
+    A["👏 Palmas ou #quot;Jarvis#quot;<br/>RMS + VAD"] --> B["🎙️ Gravação da fala<br/>RMS sem DC + mediana móvel"]
+    B --> C["📝 STT local<br/>faster-whisper large-v3-turbo GPU<br/>reserva: small CPU"]
+    C --> D{"Roteador<br/>sessao.py / skills.py"}
+    D -- intenção conhecida --> E["Ações locais<br/>lembretes, contas, agenda,<br/>apps, mídia, pesquisa"]
+    D -- resto --> F["LLM com ferramentas<br/>Gemini → reserva qwen3.5:4b<br/>via OpenJarvis/Ollama"]
+    F --> G["ferramentas.py<br/>lista fechada, validada"]
+    E --> H["🔊 Voz<br/>Fish Audio → reserva Piper"]
     F --> H
-    H --> I[🖥️ Tela HTTP + SSE<br/>estado e última frase do Jarvis]
+    H --> I["🖥️ Tela HTTP + SSE<br/>estado e última frase do Jarvis"]
 ```
 
 O áudio vem do `pw-record` (PipeWire) como PCM por pipe; enquanto espera, o programa só mede o volume e não grava nada em disco. A fala fica em memória até o fim do silêncio.
