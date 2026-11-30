@@ -42,6 +42,7 @@ from collections import deque
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -69,6 +70,9 @@ import memoria_fatos  # noqa: E402
 import skills  # noqa: E402
 import mcp_voz  # noqa: E402
 import rag_fts  # noqa: E402
+
+if TYPE_CHECKING:  # só para as anotações; tela.py é importado tarde em iniciar_tela
+    from tela import Tela
 
 # Ignora HTTP_PROXY/HTTPS_PROXY do ambiente: as requisições vão direto ao localhost.
 _HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
