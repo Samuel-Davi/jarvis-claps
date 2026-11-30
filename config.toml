@@ -352,3 +352,14 @@ fechar = true
 frases = ["abrir o disney plus", "abre o disney plus"]
 cmd = ["xdg-open", "https://www.disneyplus.com/pt-br/home"]
 resposta = "Abrindo a Disney Plus, senhor."
+
+[pc]
+# Ações do PC por voz (pc.py): não perturbe, bloquear tela, fone Bluetooth (MAC em
+# [pc.bluetooth] do comandos.local.toml) e desligar/reiniciar, sempre com confirmação
+# ("sim" ou o verbo) e atraso cancelável ("cancela", "para", palmas).
+ativo = true
+# Segundos de espera antes de desligar/reiniciar, para dar tempo de cancelar.
+atraso_desligar = 10
+# true = "desliga/reinicia o notebook" só loga "simulado: poweroff|reboot" (não chama o
+# gnome-session). Ausente também simula; só false (depois de testar por voz) desliga de verdade.
+simular_desligar = true

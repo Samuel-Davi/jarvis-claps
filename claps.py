@@ -63,6 +63,7 @@ import acoes  # noqa: E402
 import ferramentas  # noqa: E402
 import lembretes  # noqa: E402
 import midia  # noqa: E402
+import pc  # noqa: E402
 import routinely  # noqa: E402
 import voz_fish  # noqa: E402
 import llm_nuvem  # noqa: E402
@@ -78,6 +79,9 @@ if TYPE_CHECKING:  # só para as anotações; tela.py é importado tarde em inic
 _HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 # Resposta local para texto que o Whisper transcreveu com confiança baixa ([filtro] min_logprob).
 NAO_ENTENDI = "Não entendi, senhor. Pode repetir?"
+# Desligar/reiniciar junto com outra pergunta ("desliga o pc e cancela todos os lembretes"):
+# um "sim" serviria às duas, então a de desligar é retirada e precisa vir sozinha.
+PC_UM_DE_CADA_VEZ = "Desligar ou reiniciar só num pedido sozinho, senhor. Peça de novo."
 
 
 # ---------------------------------------------------------------------------
@@ -103,11 +107,14 @@ def carregar_config(caminho: Path) -> dict:
                 extra = tomllib.load(f)
         except tomllib.TOMLDecodeError as e:
             raise ValueError(f"{local.name}: TOML inválido ({e})") from None
-        fora = [k for k in extra if k != "comandos"]
+        fora = [k for k in extra if k not in ("comandos", "pc")]
         if fora:
             raise ValueError(
-                f"{local.name} só aceita tabelas [comandos.*] (fora: {', '.join(fora)})"
+                f"{local.name} só aceita tabelas [comandos.*] e [pc.bluetooth] "
+                f"(fora: {', '.join(fora)})"
             )
+        if "pc" in extra:
+            _mesclar_pc_local(cfg, extra["pc"], local.name)
         cmds_local = extra.get("comandos")
         if cmds_local is not None:
             if not isinstance(cmds_local, dict):
@@ -122,6 +129,21 @@ def carregar_config(caminho: Path) -> dict:
                     print(f"  ⚠ {local.name} sobrescreve comando: {nome}")
                 comandos[nome] = tabela
     return cfg
+
+
+def _mesclar_pc_local(cfg: dict, pc_local: object, nome: str) -> None:
+    """Só [pc.bluetooth] fone = "<MAC>" (fica fora do git). As mensagens de erro nunca
+    mostram valores, só nomes de tabela fixos: o MAC não vai para log nem exceção."""
+    if (not isinstance(pc_local, dict) or set(pc_local) != {"bluetooth"}
+            or not isinstance(pc_local["bluetooth"], dict)):
+        raise ValueError(f"{nome}: [pc] só aceita a subtabela [pc.bluetooth]")
+    bt = pc_local["bluetooth"]
+    if set(bt) != {"fone"} or not isinstance(bt["fone"], str):
+        raise ValueError(f"{nome}: [pc.bluetooth] só aceita fone = \"<MAC>\" (texto)")
+    pc_cfg = cfg.setdefault("pc", {})
+    if not isinstance(pc_cfg, dict):
+        raise ValueError("[pc] no config precisa ser uma tabela")
+    pc_cfg["bluetooth"] = {"fone": bt["fone"]}
 
 
 def salvar_valores(caminho: Path, valores: dict[str, float]) -> None:
@@ -1225,6 +1247,55 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     fechar_pendente: list[tuple[str, str, str, tuple[int, ...]] | None] = [None]  # (tipo, alvo, rotulo, tab_ids)
     _verbos_fechar = frozenset({"fechar", "fecha", "feche"})
     cancelar_lembretes_pendente: list[bool] = [False]
+    cfg_pc = cfg.get("pc") if isinstance(cfg.get("pc"), dict) else {}
+    pc_ativo = bool(cfg_pc.get("ativo", False))
+    energia_pendente: list[str | None] = [None]  # "desligar"/"reiniciar" esperando o "sim"
+
+    def limpar_pendencias() -> None:
+        """Zera toda pergunta pendurada (memória, fechar, desligar, lembretes)."""
+        if confirmacao.cancelar():
+            print("  turno: memoria pendente descartada")
+        if fechar_pendente[0] is not None:
+            fechar_pendente[0] = None
+            print("  turno: fechar pendente descartado")
+        if energia_pendente[0] is not None:
+            energia_pendente[0] = None
+            print("  turno: pc pendente descartado")
+        if cancelar_lembretes_pendente[0]:
+            cancelar_lembretes_pendente[0] = False
+            print("  turno: cancelar lembretes descartado")
+
+    def cancelar_armado() -> bool:
+        """Com desligar/reiniciar armado: desarma, zera as outras pendências e avisa."""
+        acao_armada = pc.desligamento_pendente()
+        if acao_armada is None or not pc.cancelar_desligamento():
+            return False
+        print("  turno: pc desligamento cancelado")
+        limpar_pendencias()
+        dizer(pc.CANCELADO_ENERGIA[acao_armada])
+        ultimo[0] = time.monotonic()
+        return True
+
+    def fim_com_energia(aviso: str) -> str:
+        # O timer armado NÃO é cancelado ao fim da sessão (silêncio ou "tchau"): o senhor
+        # confirmou e ouviu o prazo. Só avisa; palmas, "cancela" ou "para" ainda desarmam.
+        acao_armada = pc.desligamento_pendente()
+        return f"{aviso} {pc.CONTINUA_ENERGIA[acao_armada]}" if acao_armada else aviso
+
+    def resolver_energia(texto: str) -> tuple[str, str, str | None] | None:
+        """(categoria, fala, ação a agendar ou None). Só "sim"/verbo da ação confirmam;
+        "não" cancela; outro assunto, ruído ou silêncio (None) também NÃO executa."""
+        if energia_pendente[0] is None:
+            return None
+        acao_e = energia_pendente[0]
+        energia_pendente[0] = None
+        decisao = pc.confirmacao_energia(texto, acao_e)
+        if decisao is True:
+            return f"pc {acao_e} confirmado", pc.aviso_desligamento(acao_e, cfg_pc), acao_e
+        if decisao is False:
+            return f"pc {acao_e} cancelado", f"Certo, não vou {acao_e}, senhor.", None
+        print(f"  turno: pc {acao_e} descartado")  # segue o fluxo normal com esse texto
+        return None
 
     def resolver_cancelar_lembretes(texto: str) -> tuple[str, str] | None:
         if not cancelar_lembretes_pendente[0]:
@@ -1492,6 +1563,12 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         musica = midia.pedido_tocar(parte)
         if musica is not None:
             return "midia tocar", midia.tocar_musica(cfg, musica, executar_comando), False
+        acao_pc = pc.intencao(parte) if pc_ativo else None  # frase inteira: não pega "desliga a música"
+        if acao_pc in ("desligar", "reiniciar"):
+            energia_pendente[0] = acao_pc  # nunca executa direto: pergunta e espera o "sim"
+            return f"pc {acao_pc} pendente", pc.PERGUNTAS_ENERGIA[acao_pc], False
+        if acao_pc is not None:
+            return f"pc {acao_pc}", pc.executar(acao_pc, cfg_pc), False
         if repo_lemb is not None:
             fuso_l = cfg["servidor"].get("fuso") or "America/Manaus"
             acao_l = lembretes.intencao_gerenciar(parte)
@@ -1594,10 +1671,19 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         print(f"  Você: {mascara if mascara is not None else texto}")
         if tela is not None:
             tela.mensagem("voce", texto)
+        # Desligamento armado: "cancela"/"para"/"pode parar" desarmam ANTES de tudo (até do
+        # encerramento e do eh_parar) e zeram as outras pendências.
+        if pc.desligamento_pendente() is not None and pc.eh_cancelar_desligamento(texto):
+            medidas["sem_llm"] = "pc"
+            medidas["t_resposta"] = time.monotonic()
+            if cancelar_armado():
+                if verboso:
+                    mostrar_turno(medidas, voz)
+                return False
         if eh_encerramento(cfg, texto):
             print("  turno: encerra")
             motivo[0] = "pedido"
-            dizer(s.get("despedida", "Até logo, senhor."), interrompivel=False)
+            dizer(fim_com_energia(s.get("despedida", "Até logo, senhor.")), interrompivel=False)
             return True
         if eh_desarmar(cfg, texto):
             print("  turno: desarmar")
@@ -1611,20 +1697,26 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             return False
         if eh_parar(texto):
             print("  turno: parar")  # "para", "chega", "espera": só volta a ouvir
-            if confirmacao.cancelar():
-                print("  turno: memoria pendente descartada")
-            if fechar_pendente[0] is not None:
-                fechar_pendente[0] = None
-                print("  turno: fechar pendente descartado")
-            if cancelar_lembretes_pendente[0]:
-                cancelar_lembretes_pendente[0] = False
-                print("  turno: cancelar lembretes descartado")
+            limpar_pendencias()
             ultimo[0] = time.monotonic()
             return False
         if eh_repetir(texto):
             print("  turno: repetir")
             ultimo[0] = time.monotonic()
             dizer(ultima_fala[0] or "Ainda não disse nada, senhor.", privado=ultima_privada[0])
+            return False
+        resolvido_e = resolver_energia(texto)
+        if resolvido_e is not None:
+            categoria_e, fala_e, agendar_e = resolvido_e
+            print(f"  turno: {categoria_e}")
+            medidas["sem_llm"] = "pc"
+            medidas["t_resposta"] = time.monotonic()
+            dizer(fala_e)
+            if agendar_e is not None:  # o prazo conta depois do aviso falado
+                pc.agendar_desligamento(agendar_e, cfg_pc)
+            if verboso:
+                mostrar_turno(medidas, voz)
+            ultimo[0] = time.monotonic()
             return False
         resolvido_f = resolver_fechar(texto)
         if resolvido_f is not None:
@@ -1677,12 +1769,15 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         resto: list[str] = []
         categorias: list[str] = []
         privada = False
+        i_energia: int | None = None  # índice da pergunta de desligar em `respostas`
         for parte in partes:
             feito = acao_local(parte)
             if feito is None:
                 resto.append(parte)
                 continue
             categoria, resposta, guardar = feito
+            if categoria in ("pc desligar pendente", "pc reiniciar pendente"):
+                i_energia = len(respostas)
             privada = privada or categoria in (
                 "memoria pendente", "memoria listar", "midia tocando", "midia tocar",
                 "lembrete listar",
@@ -1692,6 +1787,15 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             if guardar:  # o LLM vê a resposta (ou o texto dado) nos próximos turnos
                 memoria.registrar(parte, guardar if isinstance(guardar, str) else resposta)
             respostas.append(resposta)
+        # Uma pendência por vez: desligar/reiniciar junto com outra pergunta na mesma fala
+        # (fechar, lembretes, memória) é retirado; a outra pergunta fica.
+        if energia_pendente[0] is not None and (
+                fechar_pendente[0] is not None or cancelar_lembretes_pendente[0]
+                or confirmacao.pendente is not None):
+            energia_pendente[0] = None
+            print("  turno: pc pendente descartado (outra pergunta na mesma fala)")
+            if i_energia is not None:
+                respostas[i_energia] = PC_UM_DE_CADA_VEZ
         if "agenda" in categorias:
             agenda_no_turno[0] = turno_n[0]
         if resto:
@@ -1783,7 +1887,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 cpu_ini, t_janela = tela.cpu_janela_s(), time.monotonic()
             if inatividade - (time.monotonic() - ultimo[0]) <= 0:
                 motivo[0] = f"{inatividade:.0f} s sem fala"
-                dizer(aviso_fim, interrompivel=False)
+                dizer(fim_com_energia(aviso_fim), interrompivel=False)
                 break
             # Volta a ouvir: depois do eco da fala, do bipe (tocado com a escuta muda,
             # só avisa que pode falar) e do transitório de abertura, o que vier por último.
@@ -1808,6 +1912,8 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                               ao_nivel=nivel_mic, medidas=medidas)
             mic.silenciar()  # STT, LLM e a resposta falada não entram na próxima gravação
             if wav is PALMAS:
+                if cancelar_armado():  # palmas no prazo desarmam e a sessão continua
+                    continue
                 motivo[0] = "duas palmas"
                 dizer(aviso_fim, interrompivel=False)
                 break
@@ -1825,6 +1931,14 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             medidas["stt_s"] = time.monotonic() - t_stt
             texto = (r.get("text") or "").strip()
             recusa = filtro.avaliar(r)
+            if recusa or filtro.incerta(r):
+                # Ruído/STT incerto: nunca confirma desligar e, com o prazo correndo, cancela
+                # (pode ter sido um "cancela" mal ouvido).
+                if cancelar_armado():
+                    continue
+                if energia_pendente[0] is not None:
+                    energia_pendente[0] = None
+                    print("  turno: pc pendente descartado")
             if recusa:
                 print("  turno: filtrado")  # categoria sem o texto; o motivo só no -v
                 if verboso:

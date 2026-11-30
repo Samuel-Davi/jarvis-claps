@@ -1,5 +1,6 @@
 # Atalhos pessoais do jarvis-claps (copie para comandos.local.toml — fora do git).
-# Só tabelas [comandos.<nome>] são aceitas aqui; outras chaves geram erro ao iniciar.
+# Só tabelas [comandos.<nome>] e [pc.bluetooth] (só a chave fone) são aceitas aqui;
+# qualquer outra tabela ou chave gera erro ao iniciar (sem mostrar o valor).
 # Se o nome já existir no config.toml, a definição daqui tem prioridade.
 # "~" no início de um item de cmd vira a pasta pessoal. Sem shell.
 
@@ -12,3 +13,7 @@
 # frases = ["abrir minhas notas", "abre minhas notas"]
 # cmd = ["code", "~/Notas"]
 # resposta = "Abrindo suas notas, senhor."
+
+# Fone Bluetooth para "conecta o fone" / "desconecta o fone" (MAC do seu aparelho).
+# [pc.bluetooth]
+# fone = "AA:BB:CC:DD:EE:FF"
