@@ -187,6 +187,8 @@ class Microfone:
         return ""
 
     def abrir(self) -> None:
+        if os.environ.get("JARVIS_SEM_MICROFONE") == "1":
+            raise RuntimeError("microfone real bloqueado (JARVIS_SEM_MICROFONE=1)")
         cmd = ["pw-record", "--rate", str(self.taxa), "--channels", "1",
                "--format", "s16", "--raw"]
         self.alvo = self.escolher_alvo()

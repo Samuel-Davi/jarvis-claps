@@ -5,6 +5,7 @@ Rodar: .venv/bin/python -I -m unittest discover -s tests -v
 
 import copy
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -69,6 +70,15 @@ class TestEscolherAlvo(unittest.TestCase):
         self.cfg["audio"]["microfone_sem_fone"] = ""
         with _rodar(_dump("no")):
             self.assertEqual(claps.Microfone(self.cfg).escolher_alvo(), "")
+
+
+class TestTravaMicrofone(unittest.TestCase):
+    def test_variavel_bloqueia_antes_de_qualquer_processo(self):
+        with mock.patch.dict(os.environ, {"JARVIS_SEM_MICROFONE": "1"}), \
+                mock.patch.object(claps.subprocess, "Popen") as popen:
+            with self.assertRaises(RuntimeError):
+                claps.Microfone(CFG).abrir()
+            popen.assert_not_called()
 
 
 if __name__ == "__main__":

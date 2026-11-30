@@ -1,0 +1,33 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      JARVIS_SEM_MICROFONE: "1"
+      HF_HUB_OFFLINE: "1"          # garante que nada baixa modelo do Whisper
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt   # inclui o STT; sem CUDA
+      - run: python -m unittest discover -s tests -v
+      - run: python evals/eval_roteador.py     # determinístico, sem LLM
+      - run: pip install .                     # valida o pyproject.toml
+      - run: jarvis-claps --help
+      - run: jarvis-voz-mcp --help
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install ruff==0.17.6
+      - run: ruff check .

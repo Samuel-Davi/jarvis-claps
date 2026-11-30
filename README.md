@@ -1,5 +1,7 @@
 # jarvis-claps
 
+[![ci](https://github.com/Samuel-Davi/jarvis-claps/actions/workflows/ci.yml/badge.svg)](https://github.com/Samuel-Davi/jarvis-claps/actions/workflows/ci.yml)
+
 > **EN —** A local-first, Portuguese (pt-BR) voice assistant for Linux. Two claps (or saying "Jarvis") open a hands-free session: speech is transcribed locally with faster-whisper, frequent intents (reminders, math, schedule, apps, media) are handled deterministically without an LLM, and everything else goes to Gemini with automatic fallback to a local Qwen model through OpenJarvis/Ollama. Answers are spoken back (Fish Audio, falling back to local Piper TTS) while a fullscreen canvas shows the state. Also exposes an MCP server so other AI agents can talk through it. Pure-stdlib networking, 4 pip dependencies, ~310 unit tests with a fake microphone. Linux/PipeWire only. Documentation is in Portuguese.
 
 Assistente de voz em português, local-first, para Linux/GNOME. Duas palmas (ou "Jarvis") abrem uma conversa contínua: a fala é transcrita na própria máquina, pedidos frequentes são resolvidos sem LLM, e o resto vai a um modelo de linguagem com reserva local, falado de volta enquanto uma tela mostra o estado em tempo real.
@@ -208,7 +210,7 @@ O Routinely (`ROUTINELY_API`, `ROUTINELY_TOKEN`) é um app pessoal do autor; dei
 
 ```bash
 ~/.openjarvis/src/.venv/bin/jarvis start          # sobe a API em 127.0.0.1:8000
-.venv/bin/python -m unittest discover -s tests    # ~310 testes, sem microfone
+JARVIS_SEM_MICROFONE=1 .venv/bin/python -m unittest discover -s tests    # ~310 testes, sem microfone
 .venv/bin/python claps.py --testar-servidor       # API e modelo
 .venv/bin/python claps.py --testar-voz "Olá, eu sou o Jarvis."
 .venv/bin/python claps.py --testar-nuvem          # só com GEMINI_API_KEY
