@@ -186,6 +186,8 @@ cp comandos.local.exemplo.toml comandos.local.toml # opcional: atalhos pessoais
 
 Baixe as vozes do Piper (não vêm no repositório) conforme [`docs/contexto.md`](docs/contexto.md), seção "Baixar as vozes do Piper"; os comandos conferem o SHA-256.
 
+O `pyproject.toml` declara os mesmos pins dos `requirements*.txt` (ao mudar uma versão, mude nos dois). `pip install .` instala os comandos `jarvis-claps` e `jarvis-voz-mcp`, mas o serviço roda da pasta (o `tela.html` não vai no wheel nesta fase).
+
 No `config.toml`, revise o que depende da sua máquina: `[audio] microfone_sem_fone` (nome do nó em `wpctl status` / `wpctl inspect <id>`, ou `""`), os programas de `[comandos.*]` (`ptyxis`, `nautilus`...) e os atalhos `github`/`projeto`.
 
 ### 5. Serviços na nuvem (opcionais)

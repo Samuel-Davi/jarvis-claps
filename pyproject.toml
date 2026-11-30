@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jarvis-claps"
+version = "0.1.0"
+description = "Ativador por palmas e voz para um assistente local (OpenJarvis/Ollama), em Linux/PipeWire."
+readme = "README.md"
+license = "GPL-3.0-or-later"          # mesma do LICENSE; piper-tts é GPL (README.md)
+requires-python = ">=3.13"            # .venv atual: Python 3.13; o código usa tomllib
+# Espelha requirements.txt (já inclui o STT local). Ao mudar uma versão, mudar nos dois.
+dependencies = [
+  "numpy==2.5.4",
+  "piper-tts==1.8.0",
+  "faster-whisper==1.2.1",
+  "ctranslate2==4.7.1",
+  "av==18.1.0",
+]
+
+[project.optional-dependencies]
+# Espelha requirements-stt-cuda.txt (Whisper na GPU: CUDA 12 + cuDNN 9).
+cuda = [
+  "nvidia-cublas-cu12==12.9.2.10",
+  "nvidia-cudnn-cu12==9.27.0.42",
+]
+
+[project.scripts]
+jarvis-claps = "claps:main"            # claps.py: def main() -> None
+jarvis-voz-mcp = "mcp_voz:main"        # mcp_voz.py: def main(argv=None) -> int (o wrapper faz sys.exit)
+
+[tool.setuptools]
+py-modules = ["claps", "sessao", "acoes", "agenda", "ferramentas", "lembretes", "llm_nuvem",
+              "mcp_voz", "memoria_fatos", "midia", "rag_fts", "routinely", "skills",
+              "stt_local", "tela", "voz_fish"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 110
+extend-exclude = [".venv*", "graphify-out", "extensao-musica"]
+
+[tool.ruff.lint]
+select = ["E9", "F63", "F7", "F82"]   # começo estrito só em erros reais; ampliar depois
