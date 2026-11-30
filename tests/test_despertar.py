@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import claps  # noqa: E402
 import mcp_voz  # noqa: E402
-from microfone_falso import MicrofoneFalso  # noqa: E402
+from microfone_falso import MicrofoneFalso, trocar  # noqa: E402
 from sessao import eh_desarmar, eh_despertar  # noqa: E402
 
 CFG = tomllib.loads((PASTA / "config.toml").read_text(encoding="utf-8"))
@@ -125,11 +125,11 @@ class TestExecutarSessaoDespertar(unittest.TestCase):
                 return False
 
         saida = io.StringIO()
-        with mock.patch.object(claps, "Microfone", lambda c: MicrofoneFalso(c, ritmo=0.05)), \
-                mock.patch.object(claps, "tocar_bipe", lambda c: None), \
-                mock.patch.object(claps, "transcrever", transcrever), \
-                mock.patch.object(claps, "conversar", conversar), \
-                mock.patch.object(claps, "fone_conectado", lambda: False), \
+        with trocar("Microfone", lambda c: MicrofoneFalso(c, ritmo=0.05)), \
+                trocar("tocar_bipe", lambda c: None), \
+                trocar("transcrever", transcrever), \
+                trocar("conversar", conversar), \
+                trocar("fone_conectado", lambda: False), \
                 mock.patch.dict(os.environ, {}, clear=False), \
                 contextlib.redirect_stdout(saida):
             os.environ.pop("INVOCATION_ID", None)
@@ -184,11 +184,11 @@ class TestModoEscutaDespertar(unittest.TestCase):
             chamadas_stt.append(True)
             return {"text": "jarvis que horas são", "language": "pt", "confidence": 1.0}
 
-        with mock.patch.object(claps, "Microfone",
+        with trocar("Microfone",
                                lambda c: _MicFalaLimitada(c, silencio_s=0.3, fala_s=0.5, max_blocos=120)), \
                 mock.patch.object(claps.mcp_voz, "iniciar_servidor", lambda *a: None), \
-                mock.patch.object(claps, "transcrever", fake_stt), \
-                mock.patch.object(claps, "executar_sessao", lambda *a, **kw: sessoes.append(kw)), \
+                trocar("transcrever", fake_stt), \
+                trocar("executar_sessao", lambda *a, **kw: sessoes.append(kw)), \
                 contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaises(KeyboardInterrupt):
                 claps.modo_escuta(cfg, False)
@@ -208,11 +208,11 @@ class TestModoEscutaDespertar(unittest.TestCase):
             pedidos.append(kw.get("pedido_inicial"))
             raise KeyboardInterrupt
 
-        with mock.patch.object(claps, "Microfone",
+        with trocar("Microfone",
                                lambda c: _MicFalaLimitada(c, silencio_s=0.3, fala_s=0.25, max_blocos=200)), \
                 mock.patch.object(claps.mcp_voz, "iniciar_servidor", lambda *a: None), \
-                mock.patch.object(claps, "transcrever", fake_stt), \
-                mock.patch.object(claps, "executar_sessao", fake_sessao), \
+                trocar("transcrever", fake_stt), \
+                trocar("executar_sessao", fake_sessao), \
                 contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaises(KeyboardInterrupt):
                 claps.modo_escuta(cfg, False)
@@ -226,11 +226,11 @@ class TestModoEscutaDespertar(unittest.TestCase):
         def fake_stt(_cfg, _wav):
             return {"text": "conversa secreta privada", "language": "pt", "confidence": 1.0}
 
-        with mock.patch.object(claps, "Microfone",
+        with trocar("Microfone",
                                lambda c: _MicFalaLimitada(c, silencio_s=0.3, fala_s=0.5, max_blocos=120)), \
                 mock.patch.object(claps.mcp_voz, "iniciar_servidor", lambda *a: None), \
-                mock.patch.object(claps, "transcrever", fake_stt), \
-                mock.patch.object(claps, "executar_sessao", lambda *a, **kw: sessoes.append(kw)), \
+                trocar("transcrever", fake_stt), \
+                trocar("executar_sessao", lambda *a, **kw: sessoes.append(kw)), \
                 contextlib.redirect_stdout(saida):
             with self.assertRaises(KeyboardInterrupt):
                 claps.modo_escuta(cfg, True)
@@ -247,10 +247,10 @@ class TestModoEscutaDespertar(unittest.TestCase):
             return {"text": "jarvis", "language": "pt", "confidence": 1.0}
 
         with mcp_voz.TRAVA_FALA, \
-                mock.patch.object(claps, "Microfone",
+                trocar("Microfone",
                                   lambda c: _MicFalaLimitada(c, silencio_s=0.3, fala_s=0.5, max_blocos=120)), \
                 mock.patch.object(claps.mcp_voz, "iniciar_servidor", lambda *a: None), \
-                mock.patch.object(claps, "transcrever", fake_stt), \
+                trocar("transcrever", fake_stt), \
                 contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaises(KeyboardInterrupt):
                 claps.modo_escuta(cfg, False)
@@ -262,10 +262,10 @@ class TestModoEscutaDespertar(unittest.TestCase):
         chamadas_stt = []
         saida = io.StringIO()
 
-        with mock.patch.object(claps, "Microfone",
+        with trocar("Microfone",
                                lambda c: _MicFalaLimitada(c, silencio_s=0.3, fala_s=0.3, max_blocos=100)), \
                 mock.patch.object(claps.mcp_voz, "iniciar_servidor", lambda *a: None), \
-                mock.patch.object(claps, "transcrever", lambda *a: chamadas_stt.append(True)), \
+                trocar("transcrever", lambda *a: chamadas_stt.append(True)), \
                 contextlib.redirect_stdout(saida):
             with self.assertRaises(KeyboardInterrupt):
                 claps.modo_escuta(cfg, True)
@@ -278,11 +278,11 @@ class TestModoEscutaDespertar(unittest.TestCase):
         saida = io.StringIO()
         fake_transcritor = SimpleNamespace(atual=("small", "cpu", "int8"))
 
-        with mock.patch.object(claps, "_TRANSCRITOR", fake_transcritor), \
-                mock.patch.object(claps, "Microfone",
+        with trocar("_TRANSCRITOR", fake_transcritor), \
+                trocar("Microfone",
                                   lambda c: _MicFalaLimitada(c, silencio_s=0.3, fala_s=0.5, max_blocos=120)), \
                 mock.patch.object(claps.mcp_voz, "iniciar_servidor", lambda *a: None), \
-                mock.patch.object(claps, "transcrever", lambda *a: chamadas_stt.append(True)), \
+                trocar("transcrever", lambda *a: chamadas_stt.append(True)), \
                 contextlib.redirect_stdout(saida):
             with self.assertRaises(KeyboardInterrupt):
                 claps.modo_escuta(cfg, False)
@@ -318,12 +318,12 @@ class TestModoEscutaDespertar(unittest.TestCase):
                 return False  # 1ª sessão por palmas -> arma despertar
             return True  # 2ª sessão por voz pediu desarmar
 
-        with mock.patch.object(claps, "Microfone",
+        with trocar("Microfone",
                                lambda c: _MicFalaLimitada(c, silencio_s=0.3, fala_s=0.5, max_blocos=150)), \
-                mock.patch.object(claps, "DetectorPalmas", UmaPalmaDepoisNada), \
+                trocar("DetectorPalmas", UmaPalmaDepoisNada), \
                 mock.patch.object(claps.mcp_voz, "iniciar_servidor", lambda *a: None), \
-                mock.patch.object(claps, "transcrever", fake_stt), \
-                mock.patch.object(claps, "executar_sessao", fake_sessao), \
+                trocar("transcrever", fake_stt), \
+                trocar("executar_sessao", fake_sessao), \
                 contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaises(KeyboardInterrupt):
                 claps.modo_escuta(cfg, False)

@@ -29,7 +29,7 @@ import eval_roteador  # noqa: E402
 import llm_nuvem  # noqa: E402
 import mcp_voz  # noqa: E402
 import memoria_fatos  # noqa: E402
-from microfone_falso import MicrofoneFalso  # noqa: E402
+from microfone_falso import MicrofoneFalso, trocar  # noqa: E402
 from test_sessao_fluxo import CFG, rodar_sessao  # noqa: E402
 
 COMPOSTA = "anota que amanhã eu preciso pesquisar o edital e abrir o relatório"
@@ -211,10 +211,10 @@ class TestFalaSerializada(unittest.TestCase):  # 4
         cfg["interrupcao"] = {"ativo": False}
 
         def sessao():
-            with mock.patch.object(claps, "Microfone",
+            with trocar("Microfone",
                                    lambda c: MicrofoneFalso(c, ritmo=0.05)), \
-                    mock.patch.object(claps, "tocar_bipe", lambda c: None), \
-                    mock.patch.object(claps, "transcrever",
+                    trocar("tocar_bipe", lambda c: None), \
+                    trocar("transcrever",
                                       lambda c, w: {"text": "tchau", "language": "pt",
                                                     "confidence": 1.0}):
                 claps.executar_sessao(cfg, voz=self.voz, tela=None)
@@ -231,8 +231,8 @@ class TestFalaSerializada(unittest.TestCase):  # 4
 
     def test_modo_antigo_espera_o_aviso(self):
         self._aviso_em_curso()
-        with mock.patch.object(claps, "transcrever", lambda c, w: {"text": "oi"}), \
-                mock.patch.object(claps, "conversar", lambda c, t: "resposta"), \
+        with trocar("transcrever", lambda c, w: {"text": "oi"}), \
+                trocar("conversar", lambda c, t: "resposta"), \
                 contextlib.redirect_stdout(io.StringIO()):
             t = self._em_thread(lambda: claps.responder(CFG, b"wav", self.voz))
             time.sleep(0.2)
@@ -288,12 +288,12 @@ class TestFalaSerializada(unittest.TestCase):  # 4
             vistos.append(estado["em"]())
             return trabalho()
 
-        with mock.patch.object(claps, "Microfone", _MicEscuta), \
-                mock.patch.object(claps, "DetectorPalmas", UmaPalma), \
+        with trocar("Microfone", _MicEscuta), \
+                trocar("DetectorPalmas", UmaPalma), \
                 mock.patch.object(claps.mcp_voz, "iniciar_servidor", iniciar), \
-                mock.patch.object(claps, "posicionar_apos_bipe", lambda c, m: None), \
-                mock.patch.object(claps, "gravar_fala", gravar or (lambda *a: b"wav")), \
-                mock.patch.object(claps, "responder" if not em_sessao else "executar_sessao",
+                trocar("posicionar_apos_bipe", lambda c, m: None), \
+                trocar("gravar_fala", gravar or (lambda *a: b"wav")), \
+                trocar("responder" if not em_sessao else "executar_sessao",
                                   marcar), \
                 contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaises(KeyboardInterrupt):

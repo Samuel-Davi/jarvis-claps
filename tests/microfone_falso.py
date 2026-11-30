@@ -8,9 +8,15 @@ cada bloco (simula o tempo real, mais rápido); 0 = sem espera.
 
 from __future__ import annotations
 
+import contextlib
+import sys
 import time
+from pathlib import Path
+from unittest import mock
 
 import numpy as np
+
+_RAIZ = Path(__file__).resolve().parent.parent
 
 
 class MicrofoneFalso:
@@ -63,3 +69,49 @@ class MicrofoneFalso:
 
     def __exit__(self, *exc):
         self.fechar()
+
+
+def _modulos_do_projeto():
+    """Módulos carregados cujo arquivo está na raiz do repo (ou em <raiz>/src/)."""
+    achados = []
+    for mod in list(sys.modules.values()):
+        arq = getattr(mod, "__file__", None)
+        if not arq:
+            continue
+        try:
+            pai = Path(arq).resolve().parent
+        except (OSError, ValueError):
+            continue
+        if pai == _RAIZ or pai == _RAIZ / "src":
+            achados.append(mod)
+    return achados
+
+
+@contextlib.contextmanager
+def trocar(nome, valor=mock.DEFAULT, **kw):
+    """Troca `nome` em todos os módulos do projeto que usam o mesmo objeto (Fase R3).
+
+    Com as funções movidas de claps.py para módulos próprios, `patch.object(claps, X)`
+    não alcançaria quem usa X. Aqui a referência é `claps.<nome>` (ou o primeiro módulo
+    do projeto que o tenha) e só são trocados os módulos cujo atributo é esse MESMO
+    objeto, para não pegar um homônimo diferente. Sem `valor`, cria um MagicMock
+    (aceita `side_effect`, `return_value`...), compartilhado entre os módulos.
+    Levanta AttributeError se nenhum módulo do projeto tiver o nome.
+    """
+    mods = _modulos_do_projeto()
+    claps = sys.modules.get("claps")
+    if claps is not None and hasattr(claps, nome):
+        ref = getattr(claps, nome)
+    else:
+        for m in mods:
+            if hasattr(m, nome):
+                ref = getattr(m, nome)
+                break
+        else:
+            raise AttributeError(f"nenhum módulo do projeto tem {nome!r}")
+    novo = mock.MagicMock(**kw) if valor is mock.DEFAULT else valor
+    alvos = [m for m in mods if getattr(m, nome, mock.sentinel.ausente) is ref]
+    with contextlib.ExitStack() as pilha:
+        for m in alvos:
+            pilha.enter_context(mock.patch.object(m, nome, novo))
+        yield novo

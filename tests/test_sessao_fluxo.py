@@ -23,7 +23,7 @@ sys.path.insert(0, str(PASTA))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import claps  # noqa: E402
-from microfone_falso import MicrofoneFalso  # noqa: E402
+from microfone_falso import MicrofoneFalso, trocar  # noqa: E402
 
 CFG = tomllib.loads((PASTA / "config.toml").read_text(encoding="utf-8"))
 
@@ -63,12 +63,12 @@ def rodar_sessao(cfg: dict, falas: list[str], ritmo: float = 0.05,
         executar_real(cmd)  # Popen de verdade com ["true"]
 
     saida = io.StringIO()
-    with mock.patch.object(claps, "Microfone", lambda c: MicrofoneFalso(c, ritmo=ritmo)), \
-            mock.patch.object(claps, "tocar_bipe", lambda c: None), \
-            mock.patch.object(claps, "transcrever", transcrever), \
-            mock.patch.object(claps, "conversar", conversar), \
-            mock.patch.object(claps, "executar_comando", executar), \
-            mock.patch.object(claps, "fone_conectado", lambda: False), \
+    with trocar("Microfone", lambda c: MicrofoneFalso(c, ritmo=ritmo)), \
+            trocar("tocar_bipe", lambda c: None), \
+            trocar("transcrever", transcrever), \
+            trocar("conversar", conversar), \
+            trocar("executar_comando", executar), \
+            trocar("fone_conectado", lambda: False), \
             mock.patch.dict(os.environ, {}, clear=False), \
             contextlib.redirect_stdout(saida):
         os.environ.pop("INVOCATION_ID", None)  # sem systemd-run no teste

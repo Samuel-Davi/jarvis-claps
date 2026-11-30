@@ -21,7 +21,7 @@ sys.path.insert(0, str(PASTA))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import claps  # noqa: E402
-from microfone_falso import MicrofoneFalso  # noqa: E402
+from microfone_falso import MicrofoneFalso, trocar  # noqa: E402
 from sessao import eh_parar  # noqa: E402
 
 CFG = tomllib.loads((PASTA / "config.toml").read_text(encoding="utf-8"))
@@ -140,12 +140,12 @@ def rodar(cfg, falas, voz, conversar_s=0.0):
         return "Resposta longa do modelo."
 
     saida = io.StringIO()
-    with mock.patch.object(claps, "Microfone",
+    with trocar("Microfone",
                            lambda c: MicrofoneFalso(c, silencio_s=1.0, fala_s=0.8, ritmo=0.05)), \
-            mock.patch.object(claps, "tocar_bipe", lambda c: None), \
-            mock.patch.object(claps, "transcrever", transcrever), \
-            mock.patch.object(claps, "conversar", conversar), \
-            mock.patch.object(claps, "fone_conectado", lambda: True), \
+            trocar("tocar_bipe", lambda c: None), \
+            trocar("transcrever", transcrever), \
+            trocar("conversar", conversar), \
+            trocar("fone_conectado", lambda: True), \
             contextlib.redirect_stdout(saida):
         claps.executar_sessao(cfg, voz=voz, tela=None)
     return saida.getvalue(), ao_llm

@@ -25,6 +25,7 @@ import acoes  # noqa: E402
 import claps  # noqa: E402
 import lembretes  # noqa: E402
 import mcp_voz  # noqa: E402
+from microfone_falso import trocar  # noqa: E402
 from test_sessao_fluxo import CFG, rodar_sessao  # noqa: E402
 
 FUSO = ZoneInfo("America/Manaus")
@@ -426,7 +427,7 @@ class TestLembretesNaSessao(unittest.TestCase):
             cfg["lembretes"] = {"ativo": True, "arquivo": str(arq)}
             agora_fixo = datetime(2026, 11, 25, 14, 0, 0, tzinfo=FUSO)
 
-            with mock.patch.object(claps, "agora_no_fuso", return_value=agora_fixo):
+            with trocar("agora_no_fuso", return_value=agora_fixo):
                 saida, _, ao_llm = rodar_sessao(
                     cfg,
                     [
@@ -467,7 +468,7 @@ class TestLembretesNaSessao(unittest.TestCase):
             cfg["lembretes"] = {"ativo": True, "arquivo": str(arq), "max_pendentes": 2}
             agora_fixo = datetime(2026, 11, 25, 14, 0, 0, tzinfo=FUSO)
 
-            with mock.patch.object(claps, "agora_no_fuso", return_value=agora_fixo):
+            with trocar("agora_no_fuso", return_value=agora_fixo):
                 saida, _, ao_llm = rodar_sessao(
                     cfg,
                     [
@@ -511,7 +512,7 @@ class TestLembretesNaSessao(unittest.TestCase):
 
             # 1) Frase composta com lembrete incompleto e transcrição incerta (logprob baixo)
             #    NÃO vazam o texto do lembrete no log!
-            with mock.patch.object(claps, "agora_no_fuso", return_value=agora_fixo):
+            with trocar("agora_no_fuso", return_value=agora_fixo):
                 saida, _, _ = rodar_sessao(
                     cfg,
                     [
@@ -532,11 +533,11 @@ class TestLembretesNaSessao(unittest.TestCase):
             cfg_m["gravacao"]["descartar_abertura_s"] = 0.1
             restantes = ["timer de 5 minutos", "tchau"]
             buf2 = io.StringIO()
-            with (mock.patch.object(claps, "agora_no_fuso", return_value=agora_fixo),
-                  mock.patch.object(claps, "Microfone", lambda c: MicrofoneFalso(c, ritmo=0.05)),
-                  mock.patch.object(claps, "tocar_bipe", lambda _c: None),
-                  mock.patch.object(claps, "fone_conectado", lambda: False),
-                  mock.patch.object(claps, "transcrever",
+            with (trocar("agora_no_fuso", return_value=agora_fixo),
+                  trocar("Microfone", lambda c: MicrofoneFalso(c, ritmo=0.05)),
+                  trocar("tocar_bipe", lambda _c: None),
+                  trocar("fone_conectado", lambda: False),
+                  trocar("transcrever",
                                     lambda *_a: {"text": restantes.pop(0) if restantes else "tchau",
                                                  "language": "pt", "confidence": 1.0}),
                   redirect_stdout(buf2)):

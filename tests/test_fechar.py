@@ -20,6 +20,7 @@ sys.path.insert(0, str(PASTA))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import claps  # noqa: E402
+from microfone_falso import trocar  # noqa: E402
 import memoria_fatos  # noqa: E402
 import midia  # noqa: E402
 import sessao  # noqa: E402
@@ -194,9 +195,9 @@ class TestFluxoFecharNaSessao(unittest.TestCase):
                 return True
             return False
 
-        with (mock.patch.object(claps, "em_servico", return_value=True),
-              mock.patch.object(claps, "escopos_ativos", side_effect=fake_ativos),
-              mock.patch.object(claps, "fechar_escopos", side_effect=fake_fechar)):
+        with (trocar("em_servico", return_value=True),
+              trocar("escopos_ativos", side_effect=fake_ativos),
+              trocar("fechar_escopos", side_effect=fake_fechar)):
             saida, executados, ao_llm = rodar_sessao(self.cfg, falas)
         return saida, executados, ao_llm, parados
 
@@ -242,7 +243,7 @@ class TestFluxoFecharNaSessao(unittest.TestCase):
         self.assertIn("Jarvis: Esse eu não fecho por voz, senhor.", saida)
         self.assertIn("Jarvis: Não fui eu que abri a calculadora, ou ele já foi fechado, senhor.", saida)
 
-        with mock.patch.object(claps, "em_servico", return_value=False):
+        with trocar("em_servico", return_value=False):
             saida_fora, _, ao_llm_fora = rodar_sessao(self.cfg, ["fecha a calculadora", "tchau"])
         self.assertEqual(ao_llm_fora, [])
         self.assertIn("Jarvis: Só consigo fechar rodando como serviço, senhor.", saida_fora)

@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import agenda  # noqa: E402
 import claps  # noqa: E402
+from microfone_falso import trocar  # noqa: E402
 from test_sessao_fluxo import CFG, rodar_sessao  # noqa: E402
 
 MANAUS = ZoneInfo("America/Manaus")
@@ -153,7 +154,7 @@ class TestAgendaNaSessao(unittest.TestCase):
     def test_pergunta_respondida_sem_llm(self):
         cfg = copy.deepcopy(CFG)
         cfg["agenda"] = {"arquivo": "agenda.exemplo.toml"}
-        with mock.patch.object(claps, "agora_no_fuso", lambda fuso: QUARTA_15H):
+        with trocar("agora_no_fuso", lambda fuso: QUARTA_15H):
             saida, executados, ao_llm = rodar_sessao(cfg, ["Jarvis, qual minha próxima aula?",
                                                            "tchau"])
         self.assertEqual((executados, ao_llm), ([], []))

@@ -14,8 +14,10 @@ from zoneinfo import ZoneInfo
 
 PASTA = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "tests"))
 
 import claps  # noqa: E402
+from microfone_falso import trocar  # noqa: E402
 import llm_nuvem  # noqa: E402
 
 CFG_N = {"modelo": "gemini-3.5-flash-lite", "reasoning_effort": "minimal", "timeout_s": 4,
@@ -174,8 +176,8 @@ class TestConversar(unittest.TestCase):
             locais.append(json.loads(req.data))
             return {"choices": [{"message": {"content": "local", "tool_calls": []}}]}
 
-        with mock.patch.object(claps, "_NUVEM", nuvem), \
-                mock.patch.object(claps, "_requisitar", requisitar), mock.patch("builtins.print"):
+        with trocar("_NUVEM", nuvem), \
+                trocar("_requisitar", requisitar), mock.patch("builtins.print"):
             return claps.conversar(CFG, "oi", **kw), locais
 
     def test_sem_nuvem_vai_ao_local(self):
