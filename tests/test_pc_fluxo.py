@@ -109,7 +109,7 @@ class TestConfirmacaoEnergia(unittest.TestCase):
 
     def test_neutros_ambiguos_e_ruido_nao_confirmam(self):
         for frase in ("ok", "beleza", "pode", "claro", "isso", "tá", "que horas são?",
-                      "", "hã", "sim?", "desliga a música", "fechar", "guarda"):
+                      "", "hã", "ah, sim?", "é sério?", "desliga a música", "fechar", "guarda"):
             with self.subTest(frase=frase):
                 self.assertIsNot(pc.confirmacao_energia(frase, "desligar"), True)
 
@@ -117,6 +117,47 @@ class TestConfirmacaoEnergia(unittest.TestCase):
         for frase in ("não", "cancela", "não desliga", "sim, não desliga", "nem pensar"):
             with self.subTest(frase=frase):
                 self.assertIs(pc.confirmacao_energia(frase, "desligar"), False)
+
+    def test_outro_alvo_nao_confirma(self):  # F1.7: "sim" + verbo com outro alvo NÃO desliga
+        for frase in ("Sim, desliga a música", "sim, desliga a música e o pc",
+                      "sim, desliga o pc e a música", "Sim, desliga a máquina de lavar",
+                      "sim, desliga o vídeo", "pode desligar a luz", "sim, desliga a tv",
+                      "sim, desliga o notebook depois", "sim, desliga isso"):
+            with self.subTest(frase=frase):
+                self.assertIsNone(pc.confirmacao_energia(frase, "desligar"))
+        for frase in ("sim, reinicia o roteador", "Sim, reinicia a máquina de lavar"):
+            with self.subTest(frase=frase):
+                self.assertIsNone(pc.confirmacao_energia(frase, "reiniciar"))
+
+    def test_so_alvo_do_pc_cortesia_e_vocativo_confirmam(self):  # F1.7: não pode regredir
+        for frase in ("sim, desliga o notebook", "desliga", "sim", "Sim?",
+                      "Jarvis, sim, pode desligar", "Sim, desliga a máquina",
+                      "sim, desliga o computador, por favor", "sim, senhor, desliga o pc",
+                      "sim, com certeza", "sim, desliga meu notebook"):
+            with self.subTest(frase=frase):
+                self.assertIs(pc.confirmacao_energia(frase, "desligar"), True)
+        for frase in ("sim, reinicia o computador", "Jarvis, pode reiniciar a máquina"):
+            with self.subTest(frase=frase):
+                self.assertIs(pc.confirmacao_energia(frase, "reiniciar"), True)
+
+
+class TestMaquinaSoComoAlvoFinal(unittest.TestCase):
+    """F1.8: "máquina" só é o PC no fim da frase. pc.intencao já exige a frase inteira
+    (só extras em volta), então "máquina de lavar" nunca casa; estes testes travam isso."""
+
+    def test_maquina_de_lavar_nao_e_o_pc(self):
+        for frase in ("desliga a máquina de lavar", "reinicia a máquina de lavar",
+                      "bloqueia a máquina de lavar", "desliga a máquina de café",
+                      "Jarvis, desliga a máquina de lavar, por favor"):
+            with self.subTest(frase=frase):
+                self.assertIsNone(pc.intencao(frase))
+
+    def test_maquina_no_fim_e_o_pc(self):
+        for frase, acao in (("desliga a máquina", "desligar"), ("reinicia a máquina", "reiniciar"),
+                            ("bloqueia a máquina", "bloquear"),
+                            ("Jarvis, desliga a máquina, por favor", "desligar")):
+            with self.subTest(frase=frase):
+                self.assertEqual(pc.intencao(frase), acao)
 
 
 class TestReconheceCancelamento(unittest.TestCase):
@@ -131,7 +172,21 @@ class TestReconheceCancelamento(unittest.TestCase):
                 self.assertTrue(pc.eh_cancelar_desligamento(frase))
 
     def test_negativos(self):
-        for frase in ("sim", "que horas são", "tchau", "abre o chrome", "", "desliga"):
+        # "que horas são" saiu daqui na revisão F1: "que" no prazo agora cancela (na dúvida).
+        for frase in ("sim", "tchau", "abre o chrome", "", "desliga"):
+            with self.subTest(frase=frase):
+                self.assertFalse(pc.eh_cancelar_desligamento(frase))
+
+
+class TestCancelaComDuvidaNoAtraso(unittest.TestCase):  # revisão F1: na dúvida cancela
+    def test_pergunta_ou_espanto_cancela(self):
+        for frase in ("O quê?", "Hã?", "Que?", "Como?", "Hein", "Oi", "ha", "tudo certo?",
+                      "que horas são"):
+            with self.subTest(frase=frase):
+                self.assertTrue(pc.eh_cancelar_desligamento(frase))
+
+    def test_sem_duvida_nao_cancela(self):
+        for frase in ("sim", "tchau", "valeu"):
             with self.subTest(frase=frase):
                 self.assertFalse(pc.eh_cancelar_desligamento(frase))
 
@@ -285,6 +340,18 @@ class TestFluxoSessao(BaseEnergia):
                 self.assertNotIn("Desligando em", saida)
         self.run.assert_not_called()
 
+    def test_sim_com_outro_alvo_nao_agenda(self):  # F1.7 (log 2026-11-30)
+        for resposta in ("sim, desliga a música", "sim, desliga a música e o pc",
+                         "sim, desliga a máquina de lavar"):
+            with self.subTest(resposta=resposta):
+                TimerFalso.criados = []
+                saida, _ = self._rodar(["desliga o notebook", resposta, "tchau"])
+                self.assertIn("turno: pc desligar descartado", saida)
+                self.assertNotIn("turno: pc desligar confirmado", saida)
+                self.assertNotIn("Desligando em", saida)
+                self.assertEqual(TimerFalso.criados, [])
+        self.run.assert_not_called()
+
     def test_sim_com_stt_incerto_nao_confirma(self):
         saida, _ = self._rodar(["desliga o notebook", {"text": "sim", "logprob": -9.0}, "sim",
                                 "tchau"])
@@ -307,6 +374,16 @@ class TestFluxoSessao(BaseEnergia):
                 self.assertNotIn("turno: parar", saida)  # o cancelamento vem antes do "para"
                 self.assertIn("Jarvis: Cancelado, não vou desligar, senhor.", saida)
                 self.assertEqual(ao_llm, [])
+        self.run.assert_not_called()
+
+    def test_pergunta_no_atraso_cancela(self):  # revisão F1 (e2e)
+        for duvida in ("O quê?", "Hã?"):
+            with self.subTest(duvida=duvida):
+                TimerFalso.criados = []
+                saida, _ = self._rodar(["desliga o notebook", "Sim?", duvida, "tchau"])
+                self.assertIn("turno: pc desligar confirmado", saida)
+                self.assertIn("turno: pc desligamento cancelado", saida)
+                self.assertIn("Jarvis: Cancelado, não vou desligar, senhor.", saida)
         self.run.assert_not_called()
 
     def test_fala_filtrada_ou_incerta_no_atraso_cancela(self):
@@ -405,8 +482,8 @@ class TestFluxoSessao(BaseEnergia):
         self.assertNotIn("turno: pc", saida)
         self.assertEqual(TimerFalso.criados, [])
         self.assertIn("turno: midia", saida)  # "pausa a música" segue na mídia
-        m_exec.assert_called_once()
-        self.assertEqual(ao_llm, ["desliga a música"])  # como antes: não é ação de PC
+        self.assertEqual(m_exec.call_count, 2)  # F1.6: "desliga a música" agora pausa (mídia)
+        self.assertEqual(ao_llm, [])  # e não vai ao LLM nem é ação de PC
         self.run.assert_not_called()
 
     def test_pc_inativo_nao_intercepta(self):

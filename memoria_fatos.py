@@ -304,8 +304,7 @@ def resposta_confirmacao(texto: str, *, verbos: frozenset[str] = _VERBOS_CONF) -
     `verbos` restringe os verbos específicos aceitos além do vocabulário neutro (sim/não/pode),
     evitando que verbos de outro domínio (ex.: fechar app) confirmem uma memória ou vice-versa.
     """
-    if texto.rstrip().endswith("?"):
-        return None
+    pergunta = texto.rstrip().endswith("?")  # o STT põe "?" à toa em "Sim?"; ver abaixo
     t = " " + normalizar(texto) + " "
     for extra in _EXTRAS_CONF:
         t = t.replace(extra, " ")
@@ -313,6 +312,10 @@ def resposta_confirmacao(texto: str, *, verbos: frozenset[str] = _VERBOS_CONF) -
     if not limpo:
         return None
     palavras = limpo.split()
+    # Com "?", só valem "Sim?", "Pode?" e uma palavra de _NAO ("Não?"); "Tá?", "Ok?",
+    # "Ah, sim?" e "É sério?" continuam sendo outro assunto.
+    if pergunta and not (len(palavras) == 1 and (limpo in ("sim", "pode") or limpo in _NAO)):
+        return None
     # "sim não guarda" (o STT costuma tirar as vírgulas): com negação, nunca confirma.
     if palavras[0] in ("sim", "pode") and _NEGACOES_CONF & set(palavras):
         return False

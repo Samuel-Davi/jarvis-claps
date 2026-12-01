@@ -108,6 +108,21 @@ class TestIntencaoEConfirmacao(unittest.TestCase):
         self.assertIsNone(memoria_fatos.resposta_confirmacao("Que horas são?"))
         self.assertIsNone(memoria_fatos.resposta_confirmacao("Sim, mas que horas são?"))
 
+    def test_interrogacao_so_aceita_sim_pode_e_nao_exatos(self):  # revisão F1.3
+        for frase, esperado in (("Sim?", True), ("Pode?", True), ("Não?", False),
+                                ("Cancela?", False), ("Tá?", None), ("Ok?", None),
+                                ("Beleza?", None), ("Isso?", None), ("Claro?", None),
+                                ("Ah, sim?", None)):
+            with self.subTest(frase=frase):
+                self.assertIs(memoria_fatos.resposta_confirmacao(frase), esperado)
+
+    def test_interrogacao_na_confirmacao_de_fechar(self):  # mesma função, verbos de fechar
+        fechar = frozenset({"fechar", "fecha", "feche"})
+        for frase, esperado in (("Sim?", True), ("Pode?", True), ("Não?", False),
+                                ("Ok?", None), ("Tá?", None), ("Fecha?", None)):
+            with self.subTest(frase=frase):
+                self.assertIs(memoria_fatos.resposta_confirmacao(frase, verbos=fechar), esperado)
+
     def test_confirmacao_e_despachar(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = memoria_fatos.RepositorioFatos(Path(tmp) / "m.jsonl")

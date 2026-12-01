@@ -139,7 +139,8 @@ aviso_encerramento = "Encerrando a sessão, senhor."
 # "encerra"/"encerre" = "encerrar"). Antes dela vale qualquer coisa, menos "não"/"nunca"/"nem"
 # ou palavra de pergunta; texto terminado em "?" não encerra.
 # "valeu" e "obrigado" sozinhos não encerram (agradecer e seguir conversando é comum).
-frases_encerrar = ["encerrar", "encerrar sessão", "pode encerrar", "pode parar", "pode desligar",
+frases_encerrar = ["encerrar", "encerrar sessão", "encerrar já", "encerra", "pode encerrar já",
+                   "pode encerrar", "pode parar", "pode desligar",
                    "pode descansar", "dispensado", "tchau", "até logo", "até mais", "até amanhã",
                    "valeu jarvis", "obrigado jarvis", "obrigada jarvis", "brigado jarvis",
                    "falou jarvis", "só isso", "só isso mesmo", "só isso valeu", "só isso obrigado",

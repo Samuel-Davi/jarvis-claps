@@ -305,6 +305,14 @@ def dividir_pedidos(texto: str) -> list[str]:
             continue
         juntas.append(f"{pendente}, {p}" if pendente else p)
         pendente = ""
+    # "Abre, abre o GitHub" / "Jarvis, abre, abre o GitHub": trecho que, sem muletas e
+    # vocativos, é só o verbo do trecho seguinte (gagueira do STT).
+    def _sem_muleta(t: str) -> list[str]:
+        return [w for w in _sem_acentos(t).replace(",", " ").replace(".", " ").split()
+                if w not in _SO_MULETA]
+    juntas = [p for i, p in enumerate(juntas)
+              if not (i + 1 < len(juntas) and len(_sem_muleta(p)) == 1
+                      and _sem_muleta(juntas[i + 1])[0:1] == _sem_muleta(p))]
     if pendente and juntas:
         juntas[-1] = f"{juntas[-1]}, {pendente}"
     return juntas or [original]

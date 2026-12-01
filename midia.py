@@ -55,6 +55,8 @@ _FRASES_BRUTAS: dict[str, tuple[str, ...]] = {
         "para a musica", "pare a musica", "parar a musica",
         "para o video", "pare o video", "parar o video",
         "para de tocar", "pare de tocar", "parar de tocar",
+        "desliga a musica", "desligue a musica", "desligar a musica",
+        "desliga o video", "desligue o video", "desligar o video",
     ),
     "continuar": (
         "continua a musica", "continue a musica", "continuar a musica",
@@ -69,6 +71,8 @@ _FRASES_BRUTAS: dict[str, tuple[str, ...]] = {
         "da play na musica", "dar play na musica", "da o play na musica", "dar o play na musica",
         "da play no video", "dar play no video",
         "solta o som", "solta a musica", "toca a musica", "toca",
+        "liga a musica", "ligue a musica", "ligar a musica",
+        "liga o video", "ligue o video", "ligar o video",
     ),
     "proxima": (
         "proxima", "proxima musica", "proxima faixa", "proximo video",

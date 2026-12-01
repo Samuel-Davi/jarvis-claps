@@ -76,6 +76,8 @@ def _tokens(texto: str) -> tuple[str, ...]:
     # STT: "perturba" por "perturbe" e "ou" por "o" logo antes ("desativa ou não perturba").
     n = re.sub(r"\bou (?=nao perturb[ae]\b)", "o ", n)
     n = re.sub(r"\bnao perturb[ae]\b", _NP, n)
+    # STT corta o "perturbe": "desativa o modo não" / "ativa o não" (só com "não" por último).
+    n = re.sub(rf"\b({'|'.join(_V_ON + _V_OFF)}) (?:o (?:modo )?|modo )nao$", rf"\1 {_NP}", n)
     return tuple(p for p in n.split() if p not in _ARTIGOS)
 
 
@@ -205,6 +207,8 @@ CONTINUA_ENERGIA = {  # aviso de fim de sessão com o prazo ainda correndo
 _CANCELAR_PALAVRAS = frozenset({"cancela", "cancelar", "cancele", "para", "pare", "parar",
                                 "espera", "espere", "pera", "perai", "nao", "chega", "esquece"})
 _CANCELAR_EXPRESSOES = ("mudei de ideia", "melhor nao")
+# Dúvida ou espanto ("O quê?", "Hã?", "Como?") durante o prazo também cancela.
+_DUVIDA_PALAVRAS = frozenset({"que", "como", "hein", "ha", "oi"})
 
 _criar_timer = threading.Timer  # trocado nos testes por um timer falso
 _ambiente = os.environ  # trava de defesa; os testes injetam {} para provar o argv
@@ -212,14 +216,25 @@ _trava = threading.Lock()
 _pendente: dict | None = None  # {"acao", "timer", "id", "simulado"}
 
 
+# Na confirmação de energia, além de "sim" e dos verbos da própria ação, só estas palavras
+# podem aparecer; qualquer outra (um alvo como "música", "de lavar", "e", "isso", "depois")
+# faz o True virar None: na dúvida não desliga (custa pedir de novo).
+_CORTESIA_CONFIRMAR = frozenset({"sim", "pode", "ok", "jarvis", "senhor", "por", "favor",
+                                 "com", "certeza", "claro"})
+_PERMITIDAS_CONFIRMAR = _CORTESIA_CONFIRMAR | _ARTIGOS | frozenset(_ALVOS_PC)
+
+
 def confirmacao_energia(texto: str, acao: str) -> bool | None:
-    """True só com "sim" ou o verbo da PRÓPRIA ação ("desliga" não confirma reiniciar);
+    """True só com "sim" ou o verbo da PRÓPRIA ação ("desliga" não confirma reiniciar) e
+    nenhuma palavra fora de _PERMITIDAS_CONFIRMAR ("sim, desliga a música" -> None);
     False com negação; None (= não executa) para neutros ("ok", "pode"), ruído e outro assunto."""
     verbos = VERBOS_CONFIRMAR[acao]
     decisao = memoria_fatos.resposta_confirmacao(texto, verbos=verbos)
     if decisao is True:
         palavras = set(normalizar(texto).split())
         if "sim" not in palavras and not palavras & verbos:
+            return None
+        if palavras - _PERMITIDAS_CONFIRMAR - verbos:
             return None
     return decisao
 
@@ -228,6 +243,8 @@ def eh_cancelar_desligamento(texto: str) -> bool:
     """'cancela', 'pode parar', 'desliga não', 'mudei de ideia'... (só com algo armado).
     Generoso de propósito: cancelar à toa custa pedir de novo; não cancelar desliga o PC."""
     n = normalizar(texto)
+    if texto.rstrip().endswith("?") or _DUVIDA_PALAVRAS & set(n.split()):
+        return True
     return bool(_CANCELAR_PALAVRAS & set(n.split())) or any(
         f" {e} " in f" {n} " for e in _CANCELAR_EXPRESSOES)
 
