@@ -81,7 +81,7 @@ _HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 NAO_ENTENDI = "Não entendi, senhor. Pode repetir?"
 # Desligar/reiniciar junto com outra pergunta ("desliga o pc e cancela todos os lembretes"):
 # um "sim" serviria às duas, então a de desligar é retirada e precisa vir sozinha.
-PC_UM_DE_CADA_VEZ = "Desligar ou reiniciar só num pedido sozinho, senhor. Peça de novo."
+PC_UM_DE_CADA_VEZ = ferramentas.ENERGIA_SOZINHA
 
 
 # ---------------------------------------------------------------------------
@@ -1225,13 +1225,15 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     ultima_privada = [False]
     comandos = carregar_comandos(cfg)
     pesquisa = bool(cfg.get("pesquisa", {}).get("ativo", False))
-    tools = ferramentas.definicoes(cfg) if ferramentas.ativas(cfg) else None
+    lemb_local = repo_lembretes is None
+    repo_lemb = repo_lembretes if repo_lembretes is not None else lembretes.abrir(cfg, PASTA)
+    # Ferramentas de lembrete só com o repositório e o disparador (sem ele o lembrete nunca avisa).
+    repo_ferr = repo_lemb if lembretes_disparador_ativo else None
+    tools = ferramentas.definicoes(cfg, repo_ferr) if ferramentas.ativas(cfg) else None
     # Com ferramentas, o prompt é o de [ferramentas] (o de [servidor] manda falar "abre ...").
     prompt_base = (cfg["ferramentas"].get("system_prompt") if tools else None) or \
         cfg["servidor"].get("system_prompt", "")
     fatos = memoria_fatos.carregar(cfg, PASTA)
-    lemb_local = repo_lembretes is None
-    repo_lemb = repo_lembretes if repo_lembretes is not None else lembretes.abrir(cfg, PASTA)
     try:
         indice_rag = rag_fts.carregar(cfg, PASTA, indexar=False)  # a thread de main() indexa
     except (OSError, sqlite3.Error) as e:
@@ -1248,7 +1250,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     _verbos_fechar = frozenset({"fechar", "fecha", "feche"})
     cancelar_lembretes_pendente: list[bool] = [False]
     cfg_pc = cfg.get("pc") if isinstance(cfg.get("pc"), dict) else {}
-    pc_ativo = bool(cfg_pc.get("ativo", False))
+    pc_ativo = pc.ativo(cfg)  # a mesma checagem de ferramentas.py
     energia_pendente: list[str | None] = [None]  # "desligar"/"reiniciar" esperando o "sim"
 
     def limpar_pendencias() -> None:
@@ -1281,6 +1283,26 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         # confirmou e ouviu o prazo. Só avisa; palmas, "cancela" ou "para" ainda desarmam.
         acao_armada = pc.desligamento_pendente()
         return f"{aviso} {pc.CONTINUA_ENERGIA[acao_armada]}" if acao_armada else aviso
+
+    def pedir_energia(acao: str, fala: str) -> str:
+        """`pedir_confirmacao` da ferramenta energia: só guarda a pendência e devolve a
+        pergunta, como o parser; o agendamento continua só em resolver_energia (o "sim").
+        `fala` é o que o senhor disse neste turno (a parte enviada ao LLM)."""
+        armada = pc.desligamento_pendente()
+        if armada is not None:  # já armado: o LLM não troca nem reagenda
+            print("  turno: pc pedido do LLM ignorado (já armado)")
+            return f"{pc.CONTINUA_ENERGIA[armada]} Diga cancelar para desarmar."
+        if energia_pendente[0] is not None:  # o parser já perguntou nesta fala
+            return ""
+        if not pc.pede_energia(fala):  # o LLM pediu sem o senhor pedir: não pergunta
+            print("  turno: pc pedido do LLM recusado (fala sem desligar/reiniciar o PC)")
+            return ferramentas.NAO_CONSIGO
+        if (fechar_pendente[0] is not None or cancelar_lembretes_pendente[0]
+                or confirmacao.pendente is not None):  # uma pendência por vez
+            print("  turno: pc pendente descartado (outra pergunta na mesma fala)")
+            return PC_UM_DE_CADA_VEZ
+        energia_pendente[0] = acao
+        return pc.PERGUNTAS_ENERGIA[acao]
 
     def resolver_energia(texto: str) -> tuple[str, str, str | None] | None:
         """(categoria, fala, ação a agendar ou None). Só "sim"/verbo da ação confirmam;
@@ -1660,6 +1682,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 return "(pedido de memória; fora do log)"
             if repo_lemb is not None and (
                 lembretes.intencao(p, agora_p) is not None or lembretes.parece_lembrete(p)
+                or lembretes.menciona_lembrete(p)
             ):
                 return "(pedido de lembrete; fora do log)"
         return None
@@ -1851,10 +1874,14 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 # O modelo escolheu; o código valida e executa (lista fechada). Fora da
                 # memória, como os comandos: o histórico com "Abrindo..." ensinava o
                 # modelo a responder em texto em vez de chamar a ferramenta.
-                for nome, fala in ferramentas.executar(cfg, chamadas, pergunta,
-                                                       abrir_comando):
+                for nome, fala in ferramentas.executar(cfg, chamadas, pergunta, abrir_comando,
+                                                       pedir_confirmacao=lambda a: pedir_energia(a, pergunta),
+                                                       repo_lembretes=repo_ferr):
                     print(f"  turno: ferramenta {nome}")  # o nome, nunca os argumentos
-                    respostas.append(fala)
+                    # título/artista e texto de lembrete fora do log, como no parser
+                    privada = privada or nome == "midia" or nome in ferramentas.NOMES_LEMBRETE
+                    if fala:  # "" = a pergunta de energia já foi feita nesta fala
+                        respostas.append(fala)
             else:
                 texto_llm = resposta.get("content", "") if isinstance(resposta, dict) else resposta
                 texto_llm = encurtar_resposta(texto_llm,

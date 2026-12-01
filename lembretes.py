@@ -658,6 +658,15 @@ def parece_lembrete(texto: str) -> bool:
     return bool(_RE_PARECE_LEMBRETE.match(norm))
 
 
+_PALAVRAS_LEMBRETE = frozenset({"lembrete", "lembretes", "lembra", "lembre", "lembrar"})
+
+
+def menciona_lembrete(texto: str) -> bool:
+    """Conservador, só para mascarar o log: a fala cita lembrete em qualquer lugar
+    ("Salva um lembrete pra mim...", "Tá, então eu quero um lembrete..."), mesmo sem o atalho."""
+    return bool(texto) and bool(_PALAVRAS_LEMBRETE & set(normalizar(texto).split()))
+
+
 def intencao_gerenciar(texto: str) -> str | None:
     """Reconhece 'listar', 'cancelar_todos' (plural), 'cancelar_um' ou 'cancelar_timer' (singular)."""
     if not texto:

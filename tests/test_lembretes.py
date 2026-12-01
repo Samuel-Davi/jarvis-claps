@@ -545,5 +545,74 @@ class TestLembretesNaSessao(unittest.TestCase):
             self.assertIn("Não consigo disparar lembretes sem voz ativa, senhor.", buf2.getvalue())
 
 
+class TestLembretesComoFerramentaDoLLM(unittest.TestCase):
+    """O atalho tem prioridade; o que ele não pega vai ao LLM, que chama criar_lembrete."""
+
+    FALAS = ("Tá, então eu quero um lembrete amanhã às 3h25 que vai ter jogo do Barcelona, por favor",
+             "Salva um lembrete pra mim amanhã às 4h25 do jogo do Barcelona, por favor")
+
+    def setUp(self):
+        warnings.simplefilter("ignore", ResourceWarning)
+
+    def _rodar(self, falas, quando, texto="jogo do Barcelona"):
+        import json
+        enviadas = []
+        retornos = []
+        real = claps.ferramentas.executar
+
+        def espiao(*a, **kw):
+            r = real(*a, **kw)
+            retornos.append(r)
+            return r
+
+        def llm(ferramentas):
+            enviadas.append([t["function"]["name"] for t in (ferramentas or [])])
+            if len(enviadas) > 1:
+                return "ok"
+            args = {"texto": texto, "quando": quando}
+            return {"content": "", "tool_calls": [{"id": "1", "type": "function", "function": {
+                "name": "criar_lembrete", "arguments": json.dumps(args)}}]}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            arq = Path(tmp) / "lembretes.db"
+            cfg = copy.deepcopy(CFG)
+            cfg["lembretes"] = {"ativo": True, "arquivo": str(arq)}
+            agora_fixo = datetime(2026, 12, 1, 20, 0, 0, tzinfo=FUSO)
+            with trocar("agora_no_fuso", return_value=agora_fixo), \
+                    mock.patch.object(claps.ferramentas, "executar", espiao):
+                saida, executados, ao_llm = rodar_sessao(cfg, list(falas) + ["tchau"],
+                                                         resposta_llm=llm)
+            repo = lembretes.RepositorioLembretes(arq)
+            try:
+                gravados = repo.listar_pendentes()
+            finally:
+                repo.fechar()
+        return saida, ao_llm, enviadas, retornos, gravados
+
+    def test_falas_reais_do_log_viram_lembrete_pela_ferramenta(self):
+        for fala, quando, hora in ((self.FALAS[0], "2026-12-02T03:25", "3h25"),
+                                   (self.FALAS[1], "2026-12-02T04:25", "4h25")):
+            with self.subTest(fala=fala):
+                saida, ao_llm, enviadas, retornos, gravados = self._rodar([fala], quando)
+                self.assertEqual(len(ao_llm), 1)  # o atalho não pegou: foi ao LLM
+                self.assertIn("criar_lembrete", enviadas[0])
+                self.assertEqual(retornos[0],
+                                 [("criar_lembrete", f"Lembrete para amanhã às {hora}, senhor.")])
+                self.assertEqual([g.texto for g in gravados], ["jogo do Barcelona"])
+                self.assertIn("turno: ferramenta criar_lembrete", saida)
+                # privacidade: nem a fala nem o texto do lembrete aparecem no log
+                self.assertIn("Você: (pedido de lembrete; fora do log)", saida)
+                self.assertNotIn("Barcelona", saida)
+
+    def test_me_lembra_de_desligar_o_computador_e_lembrete_e_nao_energia(self):
+        saida, ao_llm, _, _, gravados = self._rodar(
+            ["me lembra de desligar o computador às 22h"], "2026-12-01T22:00")
+        self.assertEqual(ao_llm, [])  # o atalho de lembretes resolve, sem LLM
+        self.assertEqual(len(gravados), 1)
+        self.assertIn("turno: lembrete criar", saida)
+        self.assertNotIn("pendente", saida)
+        self.assertNotIn("Desligar", saida)
+
+
 if __name__ == "__main__":
     unittest.main()

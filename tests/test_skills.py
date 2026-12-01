@@ -40,6 +40,111 @@ class TestRoteadorSkills(unittest.TestCase):
         self.assertIn("pesquisa", r_pesq.skills)
         self.assertIn("pesquisar_na_internet", [t["function"]["name"] for t in r_pesq.ferramentas])
 
+    def test_rotas_das_falas_do_log_pc_e_midia(self):
+        cfg = copy.deepcopy(self.cfg)
+        cfg["pc"] = {"ativo": True}
+        tools = ferramentas.definicoes(cfg)
+        casos = {
+            "Desativo não perturbe": ("sistema", "nao_perturbe"),
+            "Ativa o não": ("sistema", "nao_perturbe"),
+            "Liga a música": ("midia", "midia"),
+            "bloqueia a tela": ("sistema", "bloquear_tela"),
+            "conecta o fone": ("sistema", "fone_bluetooth"),
+            "desliga a música": ("midia", "midia"),
+        }
+        for fala, (skill, tool) in casos.items():
+            r = skills.rotear(cfg, fala, tools)
+            self.assertIn(skill, r.skills, fala)
+            self.assertIn(tool, [t["function"]["name"] for t in r.ferramentas], fala)
+
+    def test_max_skills_corta_de_verdade(self):
+        # Três skills empatadas (midia, sistema, energia, 2 pontos cada): só max_skills entram.
+        fala = "pausa a música, bloqueia a tela e desliga o computador"
+        cfg = copy.deepcopy(self.cfg)
+        cfg["pc"] = {"ativo": True}
+        tools = ferramentas.definicoes(cfg)
+        for maximo in (1, 2, 3):
+            with self.subTest(maximo=maximo):
+                cfg["skills"]["max_skills"] = maximo
+                r = skills.rotear(cfg, fala, tools)
+                self.assertEqual(len(r.skills), maximo)
+
+    def test_energia_so_com_alvo_do_pc(self):  # revisão F2, item 1a
+        cfg = copy.deepcopy(self.cfg)
+        cfg["pc"] = {"ativo": True}
+        tools = ferramentas.definicoes(cfg)
+        for fala in ("desliga a música", "desliga a luz", "desliga o alarme", "desliga a tv",
+                     "desliga o despertador", "reinicia o timer", "desliga o som",
+                     "reinicia a música", "desliga o youtube"):
+            with self.subTest(fala=fala):
+                r = skills.rotear(cfg, fala, tools)
+                self.assertNotIn("energia", r.skills)
+                self.assertNotIn("energia", [t["function"]["name"] for t in r.ferramentas])
+        for fala in ("desliga o computador e me conta uma piada", "reinicia o pc",
+                     "desliga a máquina", "desliga o notebook"):
+            with self.subTest(fala=fala):
+                r = skills.rotear(cfg, fala, tools)
+                self.assertIn("energia", [t["function"]["name"] for t in r.ferramentas])
+
+    def test_energia_envia_so_a_ferramenta_energia(self):  # F2.4
+        r = skills.rotear(self.cfg, "desliga o notebook", self.tools)
+        self.assertEqual(r.skills, ("energia",))
+        self.assertEqual([t["function"]["name"] for t in r.ferramentas], ["energia"])
+        self.assertIn("pede confirmação", r.instrucao)
+
+    def test_energia_sem_pc_ativo_nao_envia_nada(self):
+        cfg = copy.deepcopy(self.cfg)
+        cfg["pc"] = {"ativo": False}
+        r = skills.rotear(cfg, "desliga o notebook", ferramentas.definicoes(cfg))
+        self.assertEqual(r.ferramentas, [])
+
+    def test_lembretes_falas_reais_do_log(self):  # lembretes como ferramenta do LLM
+        import tempfile
+
+        import lembretes
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = lembretes.RepositorioLembretes(Path(tmp) / "l.db")
+            tools = ferramentas.definicoes(self.cfg, repo_lembretes=repo)
+            nomes_l = {"criar_lembrete", "listar_lembretes", "cancelar_lembrete"}
+            for fala in (
+                "Tá, então eu quero um lembrete amanhã às 3h25 que vai ter jogo do Barcelona, por favor",
+                "Salva um lembrete pra mim amanhã às 4h25 do jogo do Barcelona, por favor",
+                "quais lembretes eu tenho?", "cancela o último lembrete",
+            ):
+                with self.subTest(fala=fala):
+                    r = skills.rotear(self.cfg, fala, tools)
+                    self.assertEqual(r.skills, ("lembretes",))
+                    self.assertEqual({t["function"]["name"] for t in r.ferramentas}, nomes_l)
+                    self.assertIn("Lembrete não é compromisso da agenda", r.instrucao)
+
+    def test_me_lembra_de_desligar_o_computador_lembretes_ganha_de_energia(self):
+        import tempfile
+
+        import lembretes
+        cfg = copy.deepcopy(self.cfg)
+        cfg["pc"] = {"ativo": True}
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = lembretes.RepositorioLembretes(Path(tmp) / "l.db")
+            tools = ferramentas.definicoes(cfg, repo_lembretes=repo)
+            for fala in ("me lembra de desligar o computador às 22h",
+                         "cria um lembrete pra reiniciar o notebook amanhã às 8h"):
+                with self.subTest(fala=fala):
+                    r = skills.rotear(cfg, fala, tools)
+                    self.assertEqual(r.skills, ("lembretes",))
+                    self.assertNotIn("energia", [t["function"]["name"] for t in r.ferramentas])
+            # sem lembrete na fala, energia continua valendo
+            r = skills.rotear(cfg, "desliga o computador", tools)
+            self.assertIn("energia", r.skills)
+            self.assertNotIn("lembretes", r.skills)
+
+    def test_sem_repositorio_lembretes_nao_envia_ferramenta(self):
+        r = skills.rotear(self.cfg, "me lembra de ligar pro João amanhã", self.tools)
+        self.assertEqual(r.ferramentas, [])
+
+    def test_skills_citam_ferramentas_existentes(self):
+        for sk in skills.SKILLS_PADRAO:
+            self.assertTrue(set(sk.ferramentas) <= set(ferramentas.NOMES), sk.nome)
+
     def test_conversa_pura_envia_zero_ferramentas(self):
         for frase in ("me explica o que é DNS", "conta uma piada",
                       "qual a capital da França?", "obrigado pela ajuda"):

@@ -71,14 +71,18 @@ _FRASES_BRUTAS: dict[str, list[str]] = {
 }
 
 
-def _tokens(texto: str) -> tuple[str, ...]:
+def normalizar_np(texto: str) -> str:
+    """Texto normalizado com "não perturbe" (e as variações do STT) trocado por um token só."""
     n = normalizar(texto)
     # STT: "perturba" por "perturbe" e "ou" por "o" logo antes ("desativa ou não perturba").
     n = re.sub(r"\bou (?=nao perturb[ae]\b)", "o ", n)
     n = re.sub(r"\bnao perturb[ae]\b", _NP, n)
     # STT corta o "perturbe": "desativa o modo não" / "ativa o não" (só com "não" por último).
-    n = re.sub(rf"\b({'|'.join(_V_ON + _V_OFF)}) (?:o (?:modo )?|modo )nao$", rf"\1 {_NP}", n)
-    return tuple(p for p in n.split() if p not in _ARTIGOS)
+    return re.sub(rf"\b({'|'.join(_V_ON + _V_OFF)}) (?:o (?:modo )?|modo )nao$", rf"\1 {_NP}", n)
+
+
+def _tokens(texto: str) -> tuple[str, ...]:
+    return tuple(p for p in normalizar_np(texto).split() if p not in _ARTIGOS)
 
 
 def _so_extras(toks: tuple[str, ...]) -> bool:
@@ -100,6 +104,22 @@ _FRASES: tuple[tuple[tuple[str, ...], str], ...] = tuple(
         reverse=True,
     )
 )
+
+
+def ativo(cfg: dict) -> bool:
+    """[pc] ligado: só com `ativo = true` (bool) numa tabela. Única checagem (claps e
+    ferramentas); qualquer outra forma (string, lista, ausente) é desligado."""
+    cfg_pc = cfg.get("pc") if isinstance(cfg, dict) else None
+    return isinstance(cfg_pc, dict) and cfg_pc.get("ativo") is True
+
+
+def pede_energia(texto: str) -> bool:
+    """A fala do senhor pede desligar/reiniciar o PC: verbo deslig*/reinici* e um alvo
+    do PC ("notebook", "computador", "pc", "máquina"). Trava contra o LLM pedir energia
+    sozinho (alucinação, ou texto injetado da agenda, do RAG ou da memória)."""
+    palavras = normalizar(texto).split()
+    verbo = any(p.startswith(("deslig", "reinici")) for p in palavras)
+    return verbo and bool(set(palavras) & set(_ALVOS_PC))
 
 
 def intencao(texto: str) -> str | None:

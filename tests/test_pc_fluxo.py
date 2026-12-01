@@ -9,6 +9,7 @@ timer do atraso é falso (disparado à mão), exceto num teste com Timer real e 
 import contextlib
 import copy
 import io
+import json
 import sys
 import tempfile
 import time
@@ -487,10 +488,12 @@ class TestFluxoSessao(BaseEnergia):
         self.run.assert_not_called()
 
     def test_pc_inativo_nao_intercepta(self):
-        self.cfg["pc"]["ativo"] = False
-        saida, ao_llm = self._rodar(["desliga o notebook", "sim", "tchau"])
-        self.assertNotIn("turno: pc", saida)
-        self.assertEqual(ao_llm, ["desliga o notebook", "sim"])
+        for ativo in (False, "true"):  # item 4: mesma checagem estrita de ferramentas.py
+            with self.subTest(ativo=ativo):
+                self.cfg["pc"]["ativo"] = ativo
+                saida, ao_llm = self._rodar(["desliga o notebook", "sim", "tchau"])
+                self.assertNotIn("turno: pc", saida)
+                self.assertEqual(ao_llm, ["desliga o notebook", "sim"])
         self.run.assert_not_called()
 
     def test_acao_simples_usa_cfg_pc_e_nao_vaza_mac(self):
@@ -501,6 +504,175 @@ class TestFluxoSessao(BaseEnergia):
         self.assertEqual(self.run.call_args.args[0][1:], ["connect", MAC])
         self.assertNotIn(MAC, saida)
         self.assertNotIn(MAC.lower(), saida)
+
+
+def _chamada_energia(acao):
+    return {"id": "x", "type": "function",
+            "function": {"name": "energia", "arguments": json.dumps({"acao": acao})}}
+
+
+class TestEnergiaPeloLLM(BaseEnergia):
+    """F2.4: o LLM só PEDE energia; o claps pergunta e só agenda depois do "sim"."""
+    PEDIDO = "dá pra desligar o computador agora?"  # o parser não pega; vai ao LLM
+
+    def setUp(self):
+        super().setUp()
+        warnings.simplefilter("ignore", ResourceWarning)
+        self.cfg = copy.deepcopy(CFG)
+        self.cfg["pc"] = {"ativo": True, "atraso_desligar": 10, "simular_desligar": True}
+        self.midia = mock.patch.object(midia, "executar", return_value="Pausado, senhor.")
+        self.m_midia = self.midia.start()
+        self.addCleanup(self.midia.stop)
+        self.recebidas: list = []
+
+    def _rodar(self, falas, chamadas=None, extra=()):
+        def responder(ferramentas):
+            self.recebidas.append([t["function"]["name"] for t in ferramentas or []])
+            return {"content": "", "tool_calls": chamadas or [_chamada_energia("desligar")]}
+        with contextlib.ExitStack() as pilha:
+            for cm in extra:
+                pilha.enter_context(cm)
+            saida, _, ao_llm = rodar_sessao(self.cfg, falas, resposta_llm=responder)
+        saida += self.disparar_todos()
+        return saida, ao_llm
+
+    def test_pergunta_e_sim_agenda_simulado(self):
+        saida, ao_llm = self._rodar([self.PEDIDO, "sim", "tchau"])
+        self.assertEqual(ao_llm, [self.PEDIDO])  # o "sim" não vai ao LLM
+        self.assertIn("energia", self.recebidas[0])
+        self.assertIn("turno: ferramenta energia", saida)
+        self.assertNotIn("turno: pc desligar pendente", saida)  # não foi o parser
+        self.assertIn("Jarvis: Quer mesmo desligar o notebook, senhor?", saida)
+        self.assertIn("turno: pc desligar confirmado", saida)
+        self.assertIn("Jarvis: Desligando em 10 segundos, diga cancelar, senhor.", saida)
+        self.assertEqual(len(TimerFalso.criados), 1)
+        self.assertIn("pc: simulado: poweroff", saida)
+        self.assertNotIn(self.PEDIDO, saida.replace(f"Você: {self.PEDIDO}", ""))  # log sem a fala
+        self.run.assert_not_called()
+
+    def test_reiniciar_pelo_llm(self):
+        saida, _ = self._rodar(["dá pra reiniciar o computador?", "sim", "tchau"],
+                               [_chamada_energia("reiniciar")])
+        self.assertIn("Jarvis: Quer mesmo reiniciar o notebook, senhor?", saida)
+        self.assertIn("pc: simulado: reboot", saida)
+        self.run.assert_not_called()
+
+    def test_ferramenta_nunca_agenda_sozinha(self):
+        with mock.patch.object(pc, "agendar_desligamento") as ag:
+            saida, _ = self._rodar([self.PEDIDO, "tchau"])
+        self.assertIn("Quer mesmo desligar", saida)
+        ag.assert_not_called()
+
+    def test_nao_cancela(self):
+        saida, _ = self._rodar([self.PEDIDO, "não", "tchau"])
+        self.assertIn("turno: pc desligar cancelado", saida)
+        self.assertIn("Jarvis: Certo, não vou desligar, senhor.", saida)
+        self.assertEqual(TimerFalso.criados, [])
+
+    def test_silencio_ou_ruido_nada(self):
+        for falas in ([self.PEDIDO, "tchau"], [self.PEDIDO, "a", "sim", "tchau"],
+                      [self.PEDIDO, {"text": "sim", "logprob": -9.0}, "sim", "tchau"]):
+            with self.subTest(falas=falas):
+                TimerFalso.criados = []
+                saida, _ = self._rodar(falas)
+                self.assertIn("Quer mesmo desligar", saida)
+                self.assertNotIn("Desligando em", saida)
+                self.assertEqual(TimerFalso.criados, [])
+        self.run.assert_not_called()
+
+    def test_sim_desliga_a_musica_nada(self):
+        saida, _ = self._rodar([self.PEDIDO, "sim, desliga a música", "tchau"])
+        self.assertIn("turno: pc desligar descartado", saida)
+        self.assertNotIn("Desligando em", saida)
+        self.assertEqual(TimerFalso.criados, [])
+
+    def test_negacao_na_fala_nao_pergunta(self):
+        saida, _ = self._rodar(["não desliga o computador agora, tá?", "tchau"])
+        self.assertIn("turno: ferramenta energia", saida)
+        self.assertIn("Jarvis: Certo, senhor.", saida)
+        self.assertNotIn("Quer mesmo desligar", saida)
+        self.assertEqual(TimerFalso.criados, [])
+
+    def test_energia_junto_com_outra_ferramenta_nao_pergunta(self):
+        # (outra ferramenta que não midia: a resposta com midia sai fora do log, item 2)
+        chamadas = [{"id": "y", "type": "function",
+                     "function": {"name": "estado_do_pc", "arguments": '{"item": "disco"}'}},
+                    _chamada_energia("desligar")]
+        saida, _ = self._rodar(["dá pra ver o disco e desligar o computador?", "sim",
+                                "tchau"], chamadas)
+        self.assertIn(claps.PC_UM_DE_CADA_VEZ, saida)
+        self.assertNotIn("Quer mesmo desligar", saida)
+        self.assertEqual(TimerFalso.criados, [])
+
+    def test_com_desligamento_armado_nao_aceita_novo(self):
+        # (sem "?": dúvida no prazo cancela o armado, de propósito)
+        saida, _ = self._rodar(["desliga o notebook", "sim", "consegue reiniciar o computador agora",
+                                "sim", "tchau"], [_chamada_energia("reiniciar")])
+        self.assertIn("O desligamento continua, senhor. Diga cancelar para desarmar.", saida)
+        self.assertNotIn("Quer mesmo reiniciar", saida)
+        self.assertEqual(len(TimerFalso.criados), 1)  # só o desligar confirmado pelo parser
+        self.assertIn("pc: simulado: poweroff", saida)
+        self.run.assert_not_called()
+
+    def test_parser_ja_perguntou_na_mesma_fala_nao_repete(self):
+        saida, ao_llm = self._rodar(["desliga o notebook e abre o photoshop", "não", "tchau"])
+        self.assertEqual(ao_llm, ["abre o photoshop"])  # o LLM falso pede energia de novo
+        self.assertEqual(saida.count("Quer mesmo desligar o notebook, senhor?"), 1)
+        # a resposta "" do segundo pedido não entra na fala (nem como espaço sobrando)
+        self.assertIn("Jarvis: Quer mesmo desligar o notebook, senhor?\n", saida)
+        self.assertIn("turno: pc desligar cancelado", saida)
+        self.assertEqual(TimerFalso.criados, [])
+
+    def test_outra_pendencia_na_mesma_fala_retira_energia(self):
+        # "fecha o VS Code" pergunta também: um "sim" serviria às duas -> energia retirada.
+        extra = (trocar("em_servico", return_value=True),
+                 trocar("escopos_ativos", return_value=["jarvis-app-vscode-1"]),
+                 trocar("fechar_escopos", return_value=True))
+        # O LLM falso pede energia para a parte que sobrou ("abre o photoshop pra eu...").
+        saida, _ = self._rodar(["fecha o VS Code e abre o photoshop pra eu desligar o computador",
+                                "sim", "tchau"], extra=extra)
+        self.assertIn("turno: fechar vscode pendente", saida)
+        self.assertIn(claps.PC_UM_DE_CADA_VEZ, saida)
+        self.assertNotIn("Quer mesmo desligar", saida)
+        self.assertIn("turno: fechar vscode confirmado", saida)  # o "sim" foi do fechar
+        self.assertEqual(TimerFalso.criados, [])
+
+    def test_llm_pede_energia_sem_alvo_do_pc_na_fala_nada_fica_pendente(self):  # item 1b
+        # Alucinação ou injection (agenda/RAG/memória): a fala não pediu para desligar o PC.
+        for fala in ("me conta uma piada", "desliga a luz da sala por favor",
+                     "o que tem na minha agenda?"):
+            with self.subTest(fala=fala):
+                TimerFalso.criados = []
+                saida, _ = self._rodar([fala, "sim", "tchau"])
+                self.assertIn("turno: ferramenta energia", saida)
+                self.assertNotIn("Quer mesmo desligar", saida)
+                self.assertNotIn("turno: pc desligar confirmado", saida)
+                self.assertEqual(TimerFalso.criados, [])
+        self.run.assert_not_called()
+
+    def test_desliga_o_computador_e_piada_chega_a_energia(self):  # item 1, positivo
+        saida, ao_llm = self._rodar(["desliga o computador e me conta uma piada", "sim", "tchau"])
+        self.assertEqual(ao_llm, ["desliga o computador e me conta uma piada"])
+        self.assertIn("energia", self.recebidas[0])
+        self.assertIn("Jarvis: Quer mesmo desligar o notebook, senhor?", saida)
+        self.assertIn("pc: simulado: poweroff", saida)
+        self.run.assert_not_called()
+
+    def test_midia_tocando_pelo_llm_fica_fora_do_log(self):  # revisão F2, item 2
+        self.m_midia.return_value = "Tocando Cancao Secreta, de Artista Secreto, senhor."
+        tocando = [{"id": "z", "type": "function",
+                    "function": {"name": "midia", "arguments": '{"acao": "tocando"}'}}]
+        saida, _ = self._rodar(["sabe me dizer qual o nome dessa faixa?", "tchau"], tocando)
+        self.assertIn("turno: ferramenta midia", saida)
+        self.assertNotIn("Cancao Secreta", saida)
+        self.assertNotIn("Artista Secreto", saida)
+
+    def test_desliga_a_musica_vai_ao_atalho_de_midia_antes_do_llm(self):
+        saida, ao_llm = self._rodar(["desliga a música", "tchau"])
+        self.assertEqual(ao_llm, [])
+        self.assertIn("turno: midia", saida)
+        self.m_midia.assert_called_once()
+        self.assertEqual(TimerFalso.criados, [])
 
 
 class TestCarregadorLocal(unittest.TestCase):

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import pc
 from sessao import normalizar
 
 
@@ -83,6 +84,51 @@ SKILLS_PADRAO: tuple[Skill, ...] = (
         frases=("tira do mudo", "tirar do mudo", "muito alto", "muito baixo", "por cento"),
     ),
     Skill(
+        nome="sistema",
+        descricao="Não perturbe, bloquear a tela e conectar ou desconectar o fone Bluetooth.",
+        ferramentas=("nao_perturbe", "bloquear_tela", "fone_bluetooth"),
+        termos=frozenset({
+            "perturbe", "perturba", "notificacao", "notificacoes", "bloqueia", "bloquear",
+            "trava", "tela", "fone", "headset", "bluetooth", "ativa", "desativa", "desativo",
+            "conecta", "conectar", "desconecta", "desconectar",
+        }),
+        frases=("nao perturbe", "nao perturba"),
+    ),
+    Skill(
+        nome="midia",
+        descricao="Pausar, continuar, trocar de faixa ou saber o que está tocando (música, vídeo).",
+        ferramentas=("midia",),
+        termos=frozenset({
+            "musica", "video", "player", "pausa", "pausar", "toca", "tocar", "proxima",
+            "anterior", "faixa", "spotify", "youtube",
+        }),
+    ),
+    # A ferramenta "energia" só pergunta (o claps guarda a pendência e agenda depois do "sim");
+    # só existe com [pc] ativo — sem ela, rotear() não manda nada desta skill ao LLM.
+    Skill(
+        nome="energia",
+        descricao="Desligar ou reiniciar o computador/notebook (só o computador/notebook).",
+        ferramentas=("energia",),
+        termos=frozenset({"desliga", "desligar", "reinicia", "reiniciar", "notebook", "computador"}),
+        instrucao=("Para desligar ou reiniciar o computador, chame energia; o código pede "
+                   "confirmação. Só o computador/notebook."),
+    ),
+    # Só existem com o repositório de lembretes (definicoes(cfg, repo_lembretes=...)); o atalho
+    # lembretes.intencao_detalhada continua tendo prioridade, isto é o caminho reserva.
+    Skill(
+        nome="lembretes",
+        descricao="Criar, listar ou cancelar (o último) lembretes falados.",
+        ferramentas=("criar_lembrete", "listar_lembretes", "cancelar_lembrete"),
+        termos=frozenset({
+            "lembrete", "lembretes", "lembra", "lembrar", "lembre", "avisa", "avise",
+            "avisar", "alarme", "despertador", "timer",
+        }),
+        frases=("um lembrete", "me lembra", "me lembre", "me avisa", "me avise"),
+        instrucao=("Para lembretes, use criar_lembrete com a data e hora em ISO a partir da data "
+                   "da mensagem; para ver, listar_lembretes; para cancelar o último, "
+                   "cancelar_lembrete. Lembrete não é compromisso da agenda."),
+    ),
+    Skill(
         nome="notas",
         descricao="Consultar projetos, documentação e notas locais (RAG SQLite FTS5 / Obsidian).",
         ferramentas=(),
@@ -146,6 +192,9 @@ _ACOES_MEMORIA_FATOS = frozenset({"apaga", "apague", "apagar", "esquece", "esque
                                   "guarda", "guarde", "guardar", "lembra", "lembre", "lembrar"})
 
 
+_PALAVRAS_LEMBRETE = frozenset({"lembra", "lembre", "lembrar", "lembrete", "lembretes"})
+
+
 def _pontuar(skill: Skill, norm: str, palavras: set[str]) -> int:
     pontos = 0
     for frase in skill.frases:
@@ -155,6 +204,12 @@ def _pontuar(skill: Skill, norm: str, palavras: set[str]) -> int:
     # "apaga da memória" / "lembra na memória" é memória de fatos, não RAM do PC.
     if skill.nome == "pc" and "memoria" in comuns and (palavras & _ACOES_MEMORIA_FATOS):
         comuns = comuns - {"memoria"}
+    # Desligar/reiniciar sem alvo do PC ("desliga a luz", "reinicia o timer") não é energia.
+    if skill.nome == "energia" and not palavras & set(pc._ALVOS_PC):
+        return 0
+    # "me lembra de desligar o computador às 22h" é lembrete, não pedido de energia.
+    if skill.nome == "energia" and palavras & _PALAVRAS_LEMBRETE:
+        return 0
     pontos += len(comuns)
     return pontos
 
