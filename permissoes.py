@@ -1,0 +1,313 @@
+"""Aprovação por voz de pedidos de permissão do Claude Code e do Antigravity (Bloco C).
+
+Funções puras. O claps fala `resumo_falado(...)`, escuta e usa SÓ `decisao(...)`:
+"allow", "deny" ou "ask" (diálogo normal na tela).
+Princípio: NA DÚVIDA NUNCA APROVA. Ruído, pergunta, confiança baixa ou ausente -> "ask".
+Conflito: se a fala começa aprovando ("aprova não") -> "ask"; se começa negando
+("não, pode rodar") -> "deny" (o lado seguro: só custa pedir de novo).
+Pedido que não dá para conferir só ouvindo (comando composto/longo/com símbolos, arquivo
+oculto ou fora do projeto, MCP, host estranho) nunca é aprovado por voz: só negado.
+Nada aqui imprime ou loga: o texto do comando pode ter dados sensíveis.
+"""
+
+from __future__ import annotations
+
+import math
+import posixpath
+import re
+import unicodedata
+from urllib.parse import urlsplit
+
+from sessao import normalizar
+
+# Lista FECHADA. "sim", "pode", "ok"... sozinhos não aprovam: o Whisper alucina "Sim." no ruído.
+# "a prova": o Whisper separa "aprova" assim (teste por voz 2026-12-02); só a frase inteira.
+_VERBOS_APROVAR = ("aprova", "aprovo", "aprovado", "aprovar", "pode aprovar", "a prova",
+                   "pode rodar", "pode executar", "pode fazer", "pode seguir", "autoriza",
+                   "autorizo", "autorizado", "permite", "permito", "permitido")
+APROVAR_PADRAO: frozenset[str] = frozenset(
+    _VERBOS_APROVAR + tuple(f"sim {v}" for v in _VERBOS_APROVAR))
+
+# Palavras neutras: nunca aprovam sozinhas, nem vindas da config.
+_NEUTRAS = frozenset({"sim", "pode", "ok", "ta", "vai", "claro", "beleza", "bom", "isso"})
+# Alucinações típicas do Whisper em silêncio/ruído: nunca viram frase de aprovação.
+_PALAVRAS_ALUCINACAO = frozenset({"obrigado", "obrigada", "brigado", "valeu", "tchau", "uhum",
+                                  "hum", "hmm", "legendas", "legenda", "legendado", "amara",
+                                  "inscreva", "inscrevase"})
+_FRASES_ALUCINACAO = frozenset({"ate a proxima", "ate mais", "se inscreva no canal"})
+
+# Cortesias/vocativos removidos antes de comparar ("pode" NÃO: faz parte das frases).
+_CORTESIAS = (" por favor ", " jarvis ", " senhor ", " ai ", " ei ")
+
+# Frase de aprovação (padrão ou da config) nunca contém estas palavras.
+_NEGACOES = frozenset({"nao", "nunca", "nem", "nega", "negado", "nego", "cancela", "cancelar",
+                       "bloqueia", "recusa", "recuso", "mas"})
+_NEGAR_INICIO = frozenset({"nao", "nega", "negado", "nego", "cancela", "cancelar", "bloqueia",
+                           "recusa", "recuso"})
+# Únicas palavras aceitas depois da negação inicial ("não sei" e "não entendi" são dúvida).
+_NEGAR_PERMITIDAS = _NEGAR_INICIO | frozenset({
+    "aprova", "aprovo", "aprovado", "aprovar", "autoriza", "autorizo", "autorizado", "permite", "permito",
+    "permitido", "pode", "roda", "rodar", "executa", "executar", "faz", "fazer", "segue",
+    "seguir", "isso", "obrigado", "obrigada"})
+
+_LOGPROB_MIN_PADRAO = -0.8
+# Negar só bloqueia (custa pedir de novo) e palavras curtas como "Não" vêm com logprob baixo
+# (-0.79 no teste por voz): para negar, basta o piso do [filtro] do claps.
+_LOGPROB_PISO_NEGAR = -1.3
+
+
+def _limpar_fala(texto: str) -> str:
+    t = " " + normalizar(texto) + " "
+    for extra in _CORTESIAS:
+        while extra in t:
+            t = t.replace(extra, " ")
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _frases_validas(frases) -> frozenset[str]:
+    """Normaliza frases de aprovação; descarta vazias, curtas, só-neutras, com negação
+    e alucinações do Whisper."""
+    saida = set()
+    for f in frases or ():
+        if not isinstance(f, str):
+            continue
+        limpa = _limpar_fala(f)
+        palavras = set(limpa.split())
+        if (not palavras or palavras <= _NEUTRAS or palavras & _NEGACOES
+                or palavras & _PALAVRAS_ALUCINACAO or limpa in _FRASES_ALUCINACAO):
+            continue
+        if len(palavras) < 2 and len(limpa) < 5:
+            continue
+        saida.add(limpa)
+    return frozenset(saida)
+
+
+def _logprob(valor) -> float | None:
+    """Número finito ≤ 0 (não-bool) ou None."""
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return None
+    try:
+        f = float(valor)
+    except OverflowError:
+        return None
+    return f if math.isfinite(f) and f <= 0 else None
+
+
+def resposta(texto: str, logprob: float | None = None, *,
+             logprob_min: float = _LOGPROB_MIN_PADRAO,
+             frases_aprovar: frozenset[str] | None = None) -> bool | None:
+    """True = aprova, False = nega, None = na dúvida.
+
+    Aprovar exige logprob numérico válido ≥ logprob_min; sem ele, só dá para negar.
+    Negar aceita logprob ≥ min(logprob_min, _LOGPROB_PISO_NEGAR).
+    """
+    if not isinstance(texto, str):
+        return None
+    t = unicodedata.normalize("NFKC", texto)
+    final = t.rstrip()
+    if "?" in t or "¿" in t or final.endswith("…") or final.endswith("..."):
+        return None
+    minimo = _logprob(logprob_min)
+    if minimo is None or minimo < -5:
+        minimo = _LOGPROB_MIN_PADRAO
+    lp = _logprob(logprob)
+    if lp is not None and lp < min(minimo, _LOGPROB_PISO_NEGAR):
+        return None
+    limpo = _limpar_fala(t)
+    if not limpo:
+        return None
+    palavras = limpo.split()
+    frases = APROVAR_PADRAO if frases_aprovar is None else _frases_validas(frases_aprovar)
+    if limpo in frases:
+        return True if lp is not None and lp >= minimo else None
+    if (palavras[0] in _NEGAR_INICIO and len(palavras) <= 5
+            and set(palavras[1:]) <= _NEGAR_PERMITIDAS):
+        return False
+    return None
+
+
+def decisao(texto: str, logprob: float | None, *, aprovavel: bool,
+            logprob_min: float = _LOGPROB_MIN_PADRAO,
+            frases_aprovar: frozenset[str] | None = None) -> str:
+    """'allow' | 'deny' | 'ask'. Único ponto que o claps consulta."""
+    r = resposta(texto, logprob, logprob_min=logprob_min, frases_aprovar=frases_aprovar)
+    if r is True:
+        return "allow" if aprovavel is True else "ask"
+    if r is False:
+        return "deny"
+    return "ask"
+
+
+def rotulo_agente(origem: str) -> str:
+    return {"claude": "Claude Code", "antigravity": "Antigravity"}.get(
+        origem if isinstance(origem, str) else "", "Um agente")
+
+
+_FERR_COMANDO = frozenset({"Bash", "run_command"})
+_FERR_EDICAO = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit", "write_to_file",
+                          "replace_file_content"})
+_FERR_WEB = frozenset({"WebFetch"})
+_CHAVES_COMANDO = ("command", "CommandLine")
+_CHAVES_ARQUIVO = ("file_path", "notebook_path", "TargetFile", "path", "AbsolutePath")
+_MAX_TRECHO = 60
+# Separadores, redirecionamentos, expansões e escapes: a parte perigosa pode se esconder.
+# "?" também: o comando não pode forjar um "Aprova? Sim." na fala.
+_PROIBIDOS_COMANDO = frozenset(";&|`<>#\\$?")
+_RE_HOST = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)*$")
+_SUFIXO_APROVAR = ". Aprova?"
+_SUFIXO_NEGAR = ". Confira na tela; por voz, só dá para negar. Nega?"
+
+
+def categoria(ferramenta: str) -> str:
+    """Só para logs (nunca o texto do comando)."""
+    if ferramenta in _FERR_COMANDO:
+        return "comando"
+    if ferramenta in _FERR_EDICAO:
+        return "edicao"
+    if ferramenta in _FERR_WEB:
+        return "web"
+    return "outra"
+
+
+def _ascii_imprimivel(s: str) -> bool:
+    return all(" " <= c <= "~" for c in s)
+
+
+def _primeiro(entrada, chaves: tuple[str, ...]) -> str:
+    if not isinstance(entrada, dict):
+        return ""
+    for chave in chaves:
+        v = entrada.get(chave)
+        if isinstance(v, str) and v.strip():
+            return v
+    return ""
+
+
+def _comando_ok(cmd: str) -> bool:
+    return (bool(cmd.strip()) and len(cmd) <= _MAX_TRECHO and _ascii_imprimivel(cmd)
+            and not _PROIBIDOS_COMANDO & set(cmd))
+
+
+def _arquivo_ok(caminho: str, cwd) -> bool:
+    if not caminho or not _ascii_imprimivel(caminho) or "\\" in caminho:
+        return False
+    partes = caminho.split("/")
+    if not partes[-1] or any(p.startswith(".") for p in partes):
+        return False
+    if cwd is None:
+        return True
+    if not isinstance(cwd, str) or not cwd.startswith("/"):
+        return False
+    base = posixpath.normpath(cwd)
+    alvo = posixpath.normpath(posixpath.join(base, caminho))
+    return alvo == base or alvo.startswith(base.rstrip("/") + "/")
+
+
+def _host(url: str) -> str:
+    """Host ASCII simples de uma URL http(s), ou ''."""
+    try:
+        partes = urlsplit(url.strip())
+        host = partes.hostname or ""
+    except ValueError:
+        return ""
+    if partes.scheme not in ("http", "https") or not _RE_HOST.match(host):
+        return ""
+    if any(rotulo.startswith("xn--") for rotulo in host.split(".")):  # punycode = homóglifo
+        return ""
+    return host
+
+
+def aprovavel_por_voz(ferramenta: str, entrada: dict | None, cwd: str | None = None) -> bool:
+    """True só quando ouvir o resumo basta para decidir. Senão, por voz só dá para negar."""
+    cat = categoria(ferramenta)
+    if cat == "comando":
+        return _comando_ok(_primeiro(entrada, _CHAVES_COMANDO))
+    if cat == "edicao":
+        return _arquivo_ok(_primeiro(entrada, _CHAVES_ARQUIVO), cwd)
+    if cat == "web":
+        return bool(_host(_primeiro(entrada, ("url",))))
+    return False
+
+
+def _nome_falado(valor, limite: int = 30, *, so_ascii: bool = False) -> str:
+    """Só letras/dígitos e espaços, cortado no limite de palavra (nada de '?', '.', '\\n')."""
+    if not isinstance(valor, str):
+        return ""
+    if so_ascii:
+        s = re.sub(r"[^0-9A-Za-z]+", " ", valor)
+    else:
+        s = "".join(c if c.isalnum() else " " for c in valor)
+    s = " ".join(s.split())
+    if len(s) > limite:
+        corte = s[:limite]
+        s = corte.rsplit(" ", 1)[0] if s[limite] != " " and " " in corte else corte
+    return s.strip()
+
+
+def _acao_nao_aprovavel(ferramenta, entrada) -> str:
+    cat = categoria(ferramenta)
+    if cat == "comando" and _primeiro(entrada, _CHAVES_COMANDO):
+        return "quer rodar um comando composto, longo ou com símbolos"
+    if cat == "edicao" and _primeiro(entrada, _CHAVES_ARQUIVO):
+        return "quer editar um arquivo protegido ou fora da pasta do projeto"
+    if cat == "web" and _primeiro(entrada, ("url",)):
+        return "quer acessar um endereço incomum"
+    nome = ferramenta if isinstance(ferramenta, str) else ""
+    partes = nome.split("__")
+    if nome.startswith("mcp__") and len(partes) >= 3:
+        servidor = _nome_falado(partes[1], so_ascii=True)
+        ferr = _nome_falado("__".join(partes[2:]), so_ascii=True)
+        if servidor and ferr:
+            return f"quer usar {servidor} {ferr}"
+    return f"quer usar a ferramenta {_nome_falado(nome, so_ascii=True) or 'desconhecida'}"
+
+
+def resumo_falado(agente: str, ferramenta: str, entrada: dict | None, *,
+                  cwd: str | None = None) -> str:
+    """'Claude Code quer rodar: git status. Aprova?' quando dá para aprovar por voz;
+    senão um resumo sem o texto do pedido, terminando em 'Nega?'. ≤ 200 caracteres."""
+    try:
+        quem = _nome_falado(agente) or "Um agente"
+        if aprovavel_por_voz(ferramenta, entrada, cwd):
+            cat = categoria(ferramenta)
+            if cat == "comando":
+                acao = "quer rodar: " + " ".join(_primeiro(entrada, _CHAVES_COMANDO).split())
+            elif cat == "edicao":
+                acao = "quer editar o arquivo " + _primeiro(entrada, _CHAVES_ARQUIVO).split("/")[-1]
+            else:
+                acao = "quer acessar " + _host(_primeiro(entrada, ("url",)))
+            frase = f"{quem} {acao}{_SUFIXO_APROVAR}"
+        else:
+            frase = f"{quem} {_acao_nao_aprovavel(ferramenta, entrada)}{_SUFIXO_NEGAR}"
+    except Exception:  # entrada malformada não pode derrubar o pedido
+        frase = ""
+    if not frase or len(frase) > 200:
+        frase = f"Um agente quer usar uma ferramenta{_SUFIXO_NEGAR}"
+    return frase
+
+
+def _numero(valor, minimo: float, maximo: float, padrao):
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return padrao
+    try:
+        if math.isfinite(valor) and minimo <= valor <= maximo:
+            return valor
+    except OverflowError:
+        pass
+    return padrao
+
+
+def ler_config(cfg: dict | None) -> dict:
+    """Seção [permissoes] com padrões; valor inválido -> padrão. Desligado por padrão."""
+    sec = cfg.get("permissoes") if isinstance(cfg, dict) else None
+    if not isinstance(sec, dict):
+        sec = {}
+    frases = sec.get("frases_aprovar")
+    frases = _frases_validas(frases) if isinstance(frases, (list, tuple)) else frozenset()
+    return {
+        "ativo": sec.get("ativo") is True,
+        "timeout_hook": _numero(sec.get("timeout_hook"), 5, 60, 20),
+        "janela_escuta": _numero(sec.get("janela_escuta"), 3, 20, 8),
+        "logprob_min": float(_numero(sec.get("logprob_min"), -5, 0, _LOGPROB_MIN_PADRAO)),
+        "frases_aprovar": frases or APROVAR_PADRAO,
+    }
