@@ -24,9 +24,10 @@ class _VozFalsa:
         self.falas: list[str] = []
         self.evento = threading.Event()
 
-    def falar(self, texto: str) -> None:
+    def falar(self, texto: str, ao_nivel=None, parar=None) -> bool:
         self.falas.append(texto)
         self.evento.set()
+        return False
 
 
 class TestServidorAvisos(unittest.TestCase):
@@ -131,11 +132,12 @@ class TestServidorAvisos(unittest.TestCase):
                 self.comecou = threading.Event()
                 self.liberar = threading.Event()
 
-            def falar(self, texto: str) -> None:
+            def falar(self, texto: str, ao_nivel=None, parar=None) -> bool:
                 self.falas.append(texto)
                 if texto == "A":
                     self.comecou.set()
                     self.liberar.wait(timeout=3.0)
+                return False
 
         voz = _VozBloqueante()
         em_sessao = [False]

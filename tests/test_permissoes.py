@@ -208,6 +208,24 @@ class TestAprovavelPorVoz(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertFalse(aprovavel_por_voz("WebFetch", {"url": url}))
 
+    def test_web_userinfo_porta_e_url_inteira(self):
+        # URL cortada (C2): "github.com:<600 dígitos>@evil.example" não pode virar github.com.
+        longa = "https://github.com:" + "1" * 600 + "@evil.example/x"
+        cortada = longa[:511] + "…"
+        for url in (longa, cortada, longa[:512],
+                    "https://github.com@evil.example/", "https://user:senha@github.com/",
+                    "https://github.com:abc/", "https://github.com:99999/",
+                    "https://github.com:0/", "https://github.com:/",
+                    "https://github.com/ação", "https://github.com/\x01",
+                    "https://github.com/x\n"):
+            with self.subTest(url=url[:80]):
+                self.assertFalse(aprovavel_por_voz("WebFetch", {"url": url}))
+                r = permissoes.resumo_falado("Claude Code", "WebFetch", {"url": url})
+                self.assertTrue(r.endswith("Nega?"))
+        for url in ("https://github.com:8443/x", "http://localhost:8000/", "https://github.com/x?a=1"):
+            with self.subTest(url=url):
+                self.assertTrue(aprovavel_por_voz("WebFetch", {"url": url}))
+
 
 class TestDecisao(unittest.TestCase):
     def test_combinacoes(self):
@@ -371,6 +389,15 @@ class TestLerConfig(unittest.TestCase):
                 self.assertEqual(c["janela_escuta"], 8)
                 self.assertEqual(c["logprob_min"], -0.8)
                 self.assertEqual(c["frases_aprovar"], permissoes.APROVAR_PADRAO)
+                self.assertIs(c["voz_nuvem"], False)
+
+    def test_voz_nuvem_so_com_true_literal(self):
+        c = permissoes.ler_config({"permissoes": {"voz_nuvem": True}})
+        self.assertIs(c["voz_nuvem"], True)
+        for v in ("true", 1, "sim", None, [True]):
+            with self.subTest(v=v):
+                c = permissoes.ler_config({"permissoes": {"voz_nuvem": v}})
+                self.assertIs(c["voz_nuvem"], False)
 
     def test_validos(self):
         c = permissoes.ler_config({"permissoes": {

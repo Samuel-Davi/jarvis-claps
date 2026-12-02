@@ -154,6 +154,7 @@ _MAX_TRECHO = 60
 # "?" também: o comando não pode forjar um "Aprova? Sim." na fala.
 _PROIBIDOS_COMANDO = frozenset(";&|`<>#\\$?")
 _RE_HOST = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)*$")
+_RE_NETLOC = re.compile(r"^([a-z0-9.-]+)(?::([0-9]{1,5}))?$")
 _SUFIXO_APROVAR = ". Aprova?"
 _SUFIXO_NEGAR = ". Confira na tela; por voz, só dá para negar. Nega?"
 
@@ -204,13 +205,22 @@ def _arquivo_ok(caminho: str, cwd) -> bool:
 
 
 def _host(url: str) -> str:
-    """Host ASCII simples de uma URL http(s), ou ''."""
+    """Host ASCII simples de uma URL http(s), ou ''.
+    A URL INTEIRA tem de ser ASCII imprimível (um valor cortado com "…" falha), sem userinfo
+    ("@": "github.com:1…@evil.example" seria lido como github.com) e com porta ausente ou
+    numérica válida."""
+    if not isinstance(url, str) or not _ascii_imprimivel(url) or "@" in url:
+        return ""
     try:
         partes = urlsplit(url.strip())
         host = partes.hostname or ""
+        netloc = partes.netloc.lower()
     except ValueError:
         return ""
     if partes.scheme not in ("http", "https") or not _RE_HOST.match(host):
+        return ""
+    m = _RE_NETLOC.match(netloc)
+    if not m or m.group(1) != host or (m.group(2) and not 0 < int(m.group(2)) <= 65535):
         return ""
     if any(rotulo.startswith("xn--") for rotulo in host.split(".")):  # punycode = homóglifo
         return ""
@@ -298,7 +308,11 @@ def _numero(valor, minimo: float, maximo: float, padrao):
 
 
 def ler_config(cfg: dict | None) -> dict:
-    """Seção [permissoes] com padrões; valor inválido -> padrão. Desligado por padrão."""
+    """Seção [permissoes] com padrões; valor inválido -> padrão. Desligado por padrão.
+
+    `voz_nuvem` (só `true` literal; padrão False): as frases de permissão vão pela voz
+    normal (Fish Audio, com reserva local) em vez de sempre pela local (Piper). Com
+    true, o texto do comando vai ao Fish Audio (escolha do usuário)."""
     sec = cfg.get("permissoes") if isinstance(cfg, dict) else None
     if not isinstance(sec, dict):
         sec = {}
@@ -310,4 +324,5 @@ def ler_config(cfg: dict | None) -> dict:
         "janela_escuta": _numero(sec.get("janela_escuta"), 3, 20, 8),
         "logprob_min": float(_numero(sec.get("logprob_min"), -5, 0, _LOGPROB_MIN_PADRAO)),
         "frases_aprovar": frases or APROVAR_PADRAO,
+        "voz_nuvem": sec.get("voz_nuvem") is True,
     }

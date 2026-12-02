@@ -258,9 +258,10 @@ class TestDisparadorEAvisos(unittest.TestCase):
             sessao_ativa.set()  # sessão aberta: lembrete NÃO pode interromper!
 
             class VozFalsa:
-                def falar(self, texto: str):
+                def falar(self, texto: str, ao_nivel=None, parar=None):
                     falados.append(texto)
                     falou_ev.set()
+                    return False
 
             avisos = mcp_voz.ServidorAvisos(VozFalsa(), porta=0, em_sessao=sessao_ativa.is_set)
             agora = [5000.0]
