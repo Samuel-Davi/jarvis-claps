@@ -18,7 +18,7 @@ sys.path.insert(0, str(PASTA))
 import claps  # noqa: E402
 import ferramentas  # noqa: E402
 import skills  # noqa: E402
-from sessao import achar_comando, carregar_comandos, eh_encerramento, tokens  # noqa: E402
+from sessao import achar_comando, afirma_acao, carregar_comandos, eh_encerramento, tokens  # noqa: E402
 
 CFG = tomllib.loads((PASTA / "config.toml").read_text(encoding="utf-8"))
 
@@ -148,6 +148,63 @@ class TestComandosLocais(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "dois comandos"):
             carregar_comandos(cfg)
+
+
+class TestAfirmaAcao(unittest.TestCase):
+    """F3: resposta do LLM SEM tool_calls que afirma ter feito uma ação é mentira."""
+
+    def test_afirmacoes_de_acao(self):
+        for t in ("Modo não perturbe ativado, senhor.", "Música pausada, senhor.",
+                  "Abrindo o player de música, senhor.", "Fechando o player de música, senhor.",
+                  "Tela bloqueada.", "Lembrete criado para amanhã, senhor.",
+                  "Desligando o computador, senhor.", "Fone desconectado.",
+                  "Vou te lembrar às 8h, senhor.", "Anotei, senhor.", "Agendei para as 9h.",
+                  "Pesquisando no Google, senhor.", "Comando ativado.", "Tocando agora, senhor.",
+                  "Feito, senhor.", "Pronto, senhor.", "Feito.", "Pronto!"):
+            with self.subTest(t=t):
+                self.assertTrue(afirma_acao(t))
+
+    def test_mentiras_da_revisao(self):
+        for t in ("Pronto, senhor, desativei o não perturbe.", "Certo, senhor, o volume foi aumentado.",
+                  "Coloquei um lembrete para amanhã.", "Vou abrir o Chrome, senhor.",
+                  "Já fechei o player.", "Senhor, desliguei o bluetooth.", "Música retomada.",
+                  "Pesquisa feita.", "Deixei o volume em 50%.", "Feito, senhor. Mais algo?",
+                  "Tudo pronto, senhor.", "Volume aumentado e música pausada.",
+                  "Tocando Coldplay agora, senhor.", "Liguei o Wi-Fi.", "Abaixei o volume.",
+                  "O volume foi diminuído.", "Certo, abrindo o Chrome.", "Silenciei, senhor.",
+                  "Reiniciei o computador.", "Vou pausar a música."):
+            with self.subTest(t=t):
+                self.assertTrue(afirma_acao(t))
+
+    def test_falsos_positivos_da_revisao(self):
+        for t in ("O Bluetooth precisa estar ligado.", "Deixe o Wi-Fi ligado.",
+                  "Pode deixar ligado.", "Você tem cálculo amanhã, agendado às 10h.",
+                  "Abrindo parênteses, isso é curioso.",
+                  "Pesquisando rapidamente: Paris é a capital da França.",
+                  "A conta foi bloqueada pelo banco.", "Neymar foi ligado ao PSG.",
+                  "A música não foi pausada.", "Vou ver, senhor.", "O Wi-Fi não foi ativado."):
+            with self.subTest(t=t):
+                self.assertFalse(afirma_acao(t))
+
+    def test_limites_conhecidos(self):
+        # Escapa de propósito: "está" explicativo (conservador com conversa).
+        self.assertFalse(afirma_acao("O modo não perturbe está ativado, senhor."))
+        # Falso positivo aceito: "Fechando o ano" no começo da frase parece ação.
+        self.assertTrue(afirma_acao("Fechando o ano, o PIB cresceu."))
+        # A conjunção "e" (sem acento) não é explicação; "é" (com acento) é.
+        self.assertTrue(afirma_acao("Tela bloqueada e música pausada."))
+        self.assertFalse(afirma_acao("O Chrome é ativado pelo menu."))
+
+    def test_conversa_e_explicacao_passam(self):
+        for t in ("O GitHub é uma plataforma de hospedagem de código.", "De nada, senhor.",
+                  "Pois não, senhor.", "O modo avião deixa o celular desligado.",
+                  "Quando a tela fica bloqueada, as notificações somem.",
+                  "Senhor, ainda não sei fazer isso.",
+                  "O modo não perturbe silencia as notificações.",
+                  "Senhor, não consigo adicionar compromissos à agenda.",
+                  "Feito de madeira, senhor.", "Pronto para ajudar, senhor.", ""):
+            with self.subTest(t=t):
+                self.assertFalse(afirma_acao(t))
 
 
 class TestEncurtarResposta(unittest.TestCase):

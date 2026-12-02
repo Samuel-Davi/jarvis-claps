@@ -550,6 +550,17 @@ class TestEnergiaPeloLLM(BaseEnergia):
         self.assertNotIn(self.PEDIDO, saida.replace(f"Você: {self.PEDIDO}", ""))  # log sem a fala
         self.run.assert_not_called()
 
+    def test_mentira_do_llm_nao_vira_pergunta_ambigua(self):
+        # Pedido composto: desliga (pergunta de energia) + não perturbe, que o LLM só "diz".
+        saida, _, _ = rodar_sessao(self.cfg, ["desliga o pc e ativa o não perturbe", "tchau"],
+                                   resposta_llm=lambda f: "Modo não perturbe ativado, senhor.")
+        self.assertIn("turno: LLM sem ferramenta", saida)
+        self.assertIn("Tente pedir de outro jeito.", saida)
+        fala = [l for l in saida.splitlines() if l.startswith("Jarvis: Não consegui")]
+        self.assertEqual(len(fala), 1)
+        self.assertNotIn("?", fala[0])  # sem pergunta: um "sim" não fica ambíguo
+        self.assertNotIn("Pode pedir", saida)
+
     def test_reiniciar_pelo_llm(self):
         saida, _ = self._rodar(["dá pra reiniciar o computador?", "sim", "tchau"],
                                [_chamada_energia("reiniciar")])

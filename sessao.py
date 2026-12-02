@@ -527,6 +527,66 @@ def eh_repetir(texto: str) -> bool:
     return t in _REPETIR or normalizar(texto) in _REPETIR
 
 
+# F3: o LLM respondeu em texto (sem tool_calls) como se tivesse feito algo. Cada frase é
+# vista em duas formas: palavras normalizadas (sem acento) para casar, e minúsculas COM acento
+# para o contexto ("é" verbo != "e" conjunção).
+_PARTICIPIOS = (r"ativad|desativad|pausad|bloquead|ligad|desligad|conectad|desconectad|"
+                r"retomad|aumentad|diminuid|silenciad")
+_ACAO_FEITA = re.compile(
+    rf"\b(?:(?:foi|foram) (?:{_PARTICIPIOS}|fechad|abert)[oa]s?|(?:{_PARTICIPIOS})[oa]s?|"
+    r"pausando|desligando|reiniciando|tocando (?:\w+ ){0,3}agora|comando ativado|"
+    r"lembrete (?:criado|marcado|salvo|anotado)|vou te lembrar|anotei|agendei|marquei|"
+    r"pesquisa feita|"
+    r"(?:ativei|desativei|liguei|desliguei|pausei|retomei|abri|fechei|bloqueei|conectei|"
+    r"desconectei|aumentei|abaixei|baixei|coloquei|silenciei|reiniciei|deixei o volume)|"
+    r"vou (?:abrir|fechar|pausar|tocar|ligar|desligar|ativar|desativar|colocar|aumentar|"
+    r"baixar))\b")
+# Começo de frase: "Abrindo o player", "Pesquisando Paris" (não "Pesquisando rapidamente:"),
+# "Feito,", "Pronto!". "Fechando o ano, ..." também casa (falso positivo aceito).
+_INICIO_ACAO = re.compile(
+    r"^(?:(?:certo|ok|senhor) )*(?:(?:abrindo|fechando) (?:o|a|os|as|um|uma|no|na|nos|nas|seu|sua)\b|"
+    r"pesquisando (?!\w+mente\b)\w+)")
+_FEITO = re.compile(r"^\W*(?:feito|pronto|tudo pronto)\s*(?:[,.!]|$)")
+# Antes da ação, na mesma frase, indicam explicação ("o modo avião deixa o celular desligado",
+# "quando a tela fica bloqueada", "o Bluetooth precisa estar ligado", "deixe ligado").
+_EXPLICATIVO = frozenset({"deixa", "deixam", "fica", "ficam", "quando", "é", "está", "estão",
+                          "estar", "deixe", "deixar", "precisa", "precisam", "mantenha",
+                          "manter", "ser", "seja", "são"})
+# Logo depois do particípio: passiva com agente ("foi bloqueada pelo banco") ou "ligado ao PSG".
+_AGENTE = frozenset({"pelo", "pela", "pelos", "pelas", "ao", "aos", "à", "às"})
+_E_PARTICIPIO = re.compile(rf"(?:{_PARTICIPIOS}|fechad|abert)[oa]s?$")
+_COPULAS = frozenset({"foi", "foram", "é", "está", "estava", "ficou"})
+
+
+def _frase_afirma(frase: str) -> bool:
+    pares = [(w, normalizar(w)) for w in re.findall(r"\w+", frase.lower())]
+    pares = [(a, n) for a, n in pares if n]
+    if not pares:
+        return False
+    acc = [a for a, _ in pares]
+    joined = " ".join(n for _, n in pares)
+    if _FEITO.match(frase.lower()) or _INICIO_ACAO.match(joined):
+        return True
+    for m in _ACAO_FEITA.finditer(joined):
+        i = joined.count(" ", 0, m.start())
+        j = i + len(m.group().split())
+        antes = acc[:i]
+        if _EXPLICATIVO & set(antes):
+            continue
+        if antes[-1:] == ["não"] or (len(antes) >= 2 and antes[-2] == "não"
+                                     and antes[-1] in _COPULAS):
+            continue
+        if acc[j:j + 1] and acc[j] in _AGENTE and _E_PARTICIPIO.search(m.group()):
+            continue
+        return True
+    return False
+
+
+def afirma_acao(texto: str) -> bool:
+    """True se a resposta do LLM afirma ter feito (ou estar fazendo) uma ação."""
+    return any(_frase_afirma(f) for f in re.split(r"(?<=[.!?…])\s+", texto))
+
+
 _FIM_DE_FRASE = re.compile(r"(?<=[.!?…])\s+")
 
 

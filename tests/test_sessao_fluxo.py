@@ -148,5 +148,48 @@ class TestEscutaContinua(unittest.TestCase):
         self.assertFalse(falso.aberto)
 
 
+class TestTravaDeMentira(unittest.TestCase):
+    """F3: resposta de ação do LLM sem tool_calls é trocada e fica fora da memória."""
+    TROCA = "Não consegui fazer isso, senhor. Tente pedir de outro jeito."
+
+    def test_mentira_trocada_e_fora_da_memoria(self):
+        respostas = iter(["Modo não perturbe ativado, senhor.", "Boa tarde, senhor."])
+        registradas: list = []
+        real = claps.Memoria.registrar
+
+        def registrar(self_, pergunta, resposta):
+            registradas.append(resposta)
+            return real(self_, pergunta, resposta)
+
+        with mock.patch.object(claps.Memoria, "registrar", registrar):
+            saida, _, ao_llm = rodar_sessao(CFG, ["ative o modo", "e agora", "tchau"],
+                                            resposta_llm=lambda f: next(respostas))
+        self.assertEqual(len(ao_llm), 2)
+        self.assertIn(self.TROCA, saida)
+        self.assertIn("turno: LLM sem ferramenta", saida)
+        self.assertNotIn("Jarvis: Modo não perturbe ativado", saida)
+        self.assertEqual(registradas, ["Boa tarde, senhor."])  # a mentira não entrou
+
+    def test_conversa_normal_passa_intacta(self):
+        saida, _, _ = rodar_sessao(CFG, ["o que é github", "tchau"],
+                                   resposta_llm=lambda f: "O GitHub é uma plataforma.")
+        self.assertIn("Jarvis: O GitHub é uma plataforma.", saida)
+        self.assertNotIn("LLM sem ferramenta", saida)
+
+    def test_com_tool_calls_nao_e_afetada(self):
+        chamada = {"id": "1", "type": "function", "function": {
+            "name": "estado_do_pc", "arguments": "{}"}}
+
+        def llm(f):
+            return {"content": "Modo não perturbe ativado, senhor.", "tool_calls": [chamada]}
+
+        with mock.patch.object(claps.ferramentas, "executar",
+                               return_value=[("estado_do_pc", "CPU em 10%, senhor.")]):
+            saida, _, _ = rodar_sessao(CFG, ["como está o pc", "tchau"], resposta_llm=llm)
+        self.assertIn("turno: ferramenta estado_do_pc", saida)
+        self.assertNotIn("LLM sem ferramenta", saida)
+        self.assertNotIn(self.TROCA, saida)
+
+
 if __name__ == "__main__":
     unittest.main()

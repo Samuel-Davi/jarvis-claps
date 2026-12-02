@@ -53,7 +53,7 @@ CONFIG_PADRAO = PASTA / "config.toml"
 # Módulos irmãos (sessao.py, tela.py), mesmo com `python -I` (que não põe a pasta do script no path).
 if str(PASTA) not in sys.path:
     sys.path.insert(0, str(PASTA))
-from sessao import (FiltroTranscricao, Memoria, achar_comando, agora_no_fuso,  # noqa: E402
+from sessao import (FiltroTranscricao, Memoria, achar_comando, afirma_acao, agora_no_fuso,  # noqa: E402
                     carregar_comandos, com_data, eh_desarmar, eh_despertar, eh_encerramento,
                     eh_parar, eh_repetir, em_servico, escopos_ativos, executar_comando,
                     encurtar_resposta, expandir_abrir, fechar_escopos, pedido_fechar,
@@ -1396,7 +1396,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         if texto != NAO_ENTENDI:  # "repete" depois do "não entendi" repete a resposta de antes
             ultima_fala[0] = texto
             ultima_privada[0] = privado
-        print(f"\nJarvis: {'(resposta com fatos da memória; fora do log)' if privado else texto}\n")
+        print(f"\nJarvis: {'(resposta privada; fora do log)' if privado else texto}\n")
         if tela is not None:
             tela.mensagem("jarvis", texto)
             tela.estado("falando")
@@ -1886,8 +1886,14 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 texto_llm = resposta.get("content", "") if isinstance(resposta, dict) else resposta
                 texto_llm = encurtar_resposta(texto_llm,
                                               int(cfg["servidor"].get("max_frases", 2)))
-                memoria.registrar(pergunta, texto_llm)
-                respostas.append(texto_llm or "Desculpe, senhor, não tenho resposta para isso.")
+                if afirma_acao(texto_llm):
+                    # Mentira: afirma uma ação sem ter chamado ferramenta. Fala trocada e fora
+                    # da memória (o histórico com a mentira ensinaria o modelo a repeti-la).
+                    print("  turno: LLM sem ferramenta")
+                    respostas.append("Não consegui fazer isso, senhor. Tente pedir de outro jeito.")
+                else:
+                    memoria.registrar(pergunta, texto_llm)
+                    respostas.append(texto_llm or "Desculpe, senhor, não tenho resposta para isso.")
         else:
             medidas["sem_llm"] = "+".join(categorias)
         medidas["t_resposta"] = time.monotonic()

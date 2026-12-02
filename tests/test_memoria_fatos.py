@@ -185,7 +185,7 @@ class TestMemoriaNaSessao(unittest.TestCase):
             )
             self.assertEqual(ao_llm, [])
             self.assertIn("turno: memoria pendente", saida)
-            self.assertIn("(resposta com fatos da memória; fora do log)", saida)
+            self.assertIn("(resposta privada; fora do log)", saida)
             self.assertIn("Guardado na memória, senhor.", saida)
             self.assertNotIn("eu prefiro café sem açúcar", saida)
             self.assertIn("turno: memoria guardar confirmada", saida)
