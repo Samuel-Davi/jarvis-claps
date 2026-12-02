@@ -197,6 +197,54 @@ class TestResetHorarioDeVerao(unittest.TestCase):
         self.assertEqual(llm_nuvem.segundos_ate_reset(agora), 22.5 * 3600 + 60)
 
 
+class TestCotaCompartilhada(unittest.TestCase):
+    """Serviço e eval usam o mesmo cota_nuvem.json: cada um vê o que o outro gastou."""
+
+    def test_tem_cota_rele_o_arquivo_de_outro_processo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            arq = Path(tmp) / "cota_nuvem.json"
+            dia = lambda: date(2026, 12, 2)  # noqa: E731
+            servico = llm_nuvem.ControladorCota(max_por_minuto=0, max_por_dia=2,
+                                                arquivo=arq, hoje=dia)
+            evalp = llm_nuvem.ControladorCota(max_por_minuto=0, max_por_dia=2,
+                                              arquivo=arq, hoje=dia)
+            self.assertTrue(servico.tem_cota())
+            evalp.registrar()
+            evalp.registrar()  # o outro processo esgotou a cota do dia
+            self.assertFalse(servico.tem_cota())
+            self.assertEqual(servico.resumo()["usados_dia"], 2)
+
+    def test_virada_de_dia_nao_apaga_o_gasto_do_outro_processo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            arq = Path(tmp) / "cota_nuvem.json"
+            dia = [date(2026, 12, 1)]
+            servico = llm_nuvem.ControladorCota(max_por_minuto=0, max_por_dia=2,
+                                                arquivo=arq, hoje=lambda: dia[0])
+            dia[0] = date(2026, 12, 2)  # virou o dia; o eval já gastou a cota do dia novo
+            evalp = llm_nuvem.ControladorCota(max_por_minuto=0, max_por_dia=2,
+                                              arquivo=arq, hoje=lambda: dia[0])
+            evalp.registrar()
+            evalp.registrar()
+            self.assertFalse(servico.tem_cota())
+            self.assertEqual(json.loads(arq.read_text(encoding="utf-8"))["usados"], 2)
+
+    def test_json_que_nao_e_objeto_nao_derruba(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            arq = Path(tmp) / "cota_nuvem.json"
+            c = llm_nuvem.ControladorCota(max_por_minuto=0, max_por_dia=2, arquivo=arq,
+                                          hoje=lambda: date(2026, 12, 2))
+            arq.write_text("[]", encoding="utf-8")
+            self.assertTrue(c.tem_cota())
+
+    def test_arquivo_de_outro_dia_nao_conta(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            arq = Path(tmp) / "cota_nuvem.json"
+            arq.write_text(json.dumps({"dia": "2026-12-01", "usados": 9}), encoding="utf-8")
+            c = llm_nuvem.ControladorCota(max_por_minuto=0, max_por_dia=2, arquivo=arq,
+                                          hoje=lambda: date(2026, 12, 2))
+            self.assertTrue(c.tem_cota())
+
+
 class TestConversar(unittest.TestCase):
     """claps.conversar: nuvem primeiro, local (OpenJarvis falso) quando ela falha."""
 

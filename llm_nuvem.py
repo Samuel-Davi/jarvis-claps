@@ -100,7 +100,7 @@ class ControladorCota:
             return
         try:
             dados = json.loads(self.arquivo.read_text(encoding="utf-8"))
-            if dados.get("dia") == self._dia:
+            if isinstance(dados, dict) and dados.get("dia") == self._dia:
                 self._usados_dia = max(self._usados_dia, int(dados.get("usados", 0)))
         except (OSError, ValueError, TypeError):
             pass
@@ -122,8 +122,11 @@ class ControladorCota:
         hoje_str = self._hoje().isoformat()
         if hoje_str != self._dia:
             self._dia = hoje_str
-            self._usados_dia = 0
-            self._salvar_travado()
+            self._usados_dia = 0  # sem salvar: apagaria o que o outro processo já gastou hoje
+        # Relê o arquivo: serviço e eval usam o mesmo cota_nuvem.json, e a decisão de ir à
+        # nuvem (tem_cota) precisa ver o que o outro processo gastou. Sem trava entre
+        # processos: dois registros no mesmo instante podem contar como um.
+        self._carregar()
         agora = self._relogio()
         while self._recentes and agora - self._recentes[0] >= 60.0:
             self._recentes.popleft()
@@ -139,10 +142,7 @@ class ControladorCota:
 
     def registrar(self) -> None:
         with self._lock:
-            self._atualizar_travado()
-            # Relê antes de somar: serviço e eval usam o mesmo arquivo. Sem trava entre
-            # processos: dois registros no mesmo instante podem contar como um.
-            self._carregar()
+            self._atualizar_travado()  # relê o arquivo antes de somar
             self._recentes.append(self._relogio())
             self._usados_dia += 1
             self._salvar_travado()
