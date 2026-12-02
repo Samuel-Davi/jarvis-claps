@@ -121,8 +121,8 @@ SKILLS_PADRAO: tuple[Skill, ...] = (
         ferramentas=("criar_lembrete", "listar_lembretes", "cancelar_lembrete"),
         termos=frozenset({
             "lembrete", "lembretes", "lembra", "lembrar", "lembre", "avisa", "avise",
-            "avisar", "alarme", "despertador", "timer",
-        }),
+            "avisar",
+        }),  # sem "alarme"/"despertador"/"timer": "desliga o alarme" virava lembrete de 7 dias (eval F4)
         frases=("um lembrete", "me lembra", "me lembre", "me avisa", "me avise"),
         instrucao=("Para lembretes, use criar_lembrete com a data e hora em ISO a partir da data "
                    "da mensagem; para ver, listar_lembretes; para cancelar o último, "

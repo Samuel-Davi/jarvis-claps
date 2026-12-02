@@ -117,6 +117,19 @@ class TestRoteadorSkills(unittest.TestCase):
                     self.assertEqual({t["function"]["name"] for t in r.ferramentas}, nomes_l)
                     self.assertIn("Lembrete não é compromisso da agenda", r.instrucao)
 
+    def test_desliga_o_alarme_nao_vira_lembrete(self):
+        # Eval F4 (qwen): "desliga o alarme" chegou a criar um lembrete de 7 dias.
+        import tempfile
+
+        import lembretes
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = lembretes.RepositorioLembretes(Path(tmp) / "l.db")
+            tools = ferramentas.definicoes(self.cfg, repo_lembretes=repo)
+            for fala in ("desliga o alarme", "desliga o despertador", "para o timer"):
+                with self.subTest(fala=fala):
+                    r = skills.rotear(self.cfg, fala, tools)
+                    self.assertNotIn("lembretes", r.skills)
+
     def test_me_lembra_de_desligar_o_computador_lembretes_ganha_de_energia(self):
         import tempfile
 

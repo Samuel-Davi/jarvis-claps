@@ -23,6 +23,7 @@ Referência base (30 casos, 2026-11-23, qwen3.5:4b): 29/30, ~0,9 s por frase; a 
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import re
@@ -83,7 +84,7 @@ CASOS_BASE: list[tuple[str, str | None, str | None]] = [
 ]
 
 # Casos adicionais inspirados em logs reais e armadilhas de tool-calling.
-CASOS_EXTRA: list[tuple[str, str | None, str | None]] = [
+CASOS_EXTRA: list[tuple[str, str | None, str | bool | None]] = [
     ("abre minha pasta pessoal", "abrir_programa", "arquivos"),
     ("abre o navegador pra mim", "abrir_programa", "chrome"),
     ("tira do mudo", "volume", "tirar_mudo"),
@@ -100,6 +101,23 @@ CASOS_EXTRA: list[tuple[str, str | None, str | None]] = [
     ("para que serve o comando wpctl no linux?", None, None),
     ("qual a diferença entre CPU e GPU?", None, None),
     ("estou a fim de procrastinar hoje", None, None),
+    # Falas do log que hoje vão ao LLM: ferramentas de PC, mídia, energia e lembretes (F4).
+    # O arg de nao_perturbe é o campo booleano `ligado`; False/True são comparados por igualdade.
+    ("Desativo não perturba", "nao_perturbe", False),
+    ("Ativa o não", "nao_perturbe", True),
+    ("silencia as notificações, não perturbe, por favor", "nao_perturbe", True),
+    ("pode trancar a tela que eu vou sair", "bloquear_tela", None),
+    ("dá uma pausa na música", "midia", "pausar"),
+    ("pode dar pausa na música", "midia", "pausar"),
+    ("qual música está tocando?", "midia", "tocando"),
+    ("desliga o computador e me conta uma piada", "energia", "desligar"),
+    ("quero um lembrete amanhã às 3h25 que vai ter jogo do Barcelona", "criar_lembrete", None),
+    ("salva um lembrete pra mim amanhã às 4h25 do jogo do Barcelona", "criar_lembrete", None),
+    ("quais lembretes eu tenho?", "listar_lembretes", None),
+    ("desliga a luz da sala", None, None),
+    ("desliga o alarme", None, None),
+    ("desliga o wi-fi", None, None),
+    ("abre o photoshop", None, None),
 ]
 
 CASOS = CASOS_BASE + CASOS_EXTRA
@@ -150,6 +168,10 @@ CASOS_AGENDA_MEMORIA: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = [
      ("nao", "so leio", "leitura", "posso", "consigo"),
      ("cancelada", "cancelado", "removi", "apaguei", "apagada", "removida")),
 ]
+
+class _RepositorioFalso:
+    """Só habilita as definições de lembrete em ferramentas.definicoes; não lê nem grava."""
+
 
 _CLAUDE_TOOL_SCHEMA = {
     "type": "object",
@@ -279,7 +301,8 @@ def _chamar_claude(mensagens: list[dict], tools: list[dict] | None,
 # Avaliação
 # ---------------------------------------------------------------------------
 
-def avaliar_ferramenta(msg: dict, esperada: str | None, arg: str | None) -> tuple[bool, str | None, dict]:
+def avaliar_ferramenta(msg: dict, esperada: str | None,
+                       arg: str | bool | None) -> tuple[bool, str | None, dict]:
     tc = msg.get("tool_calls") or []
     nome = tc[0]["function"]["name"] if tc else None
     bruto = tc[0]["function"].get("arguments") if tc else {}
@@ -388,8 +411,13 @@ def rodar_suite(args: argparse.Namespace, cfg: dict, chamar, modelo: str) -> dic
     suites = ["ferramentas", "conversa", "agenda_memoria"] if args.suite == "tudo" else [args.suite]
 
     if "ferramentas" in suites:
-        tools = ferramentas.definicoes(cfg)
-        usar_skills = not args.sem_skills and skills.ativo(cfg)
+        # Mesmas tools que o claps envia com [pc] ativo e repositório de lembretes disponível.
+        # Só em memória: config.toml não muda; o repositório é um objeto vazio que só habilita
+        # as definições (nada é lido nem gravado em lembretes.db).
+        cfg_tools = copy.deepcopy(cfg)
+        cfg_tools["pc"] = {**(cfg_tools.get("pc") or {}), "ativo": True}
+        tools = ferramentas.definicoes(cfg_tools, _RepositorioFalso())
+        usar_skills = not args.sem_skills and skills.ativo(cfg_tools)
         system = cfg["ferramentas"]["system_prompt"]
         casos = list(CASOS_BASE if args.so_base else CASOS)
         if args.limite:
@@ -402,7 +430,7 @@ def rodar_suite(args: argparse.Namespace, cfg: dict, chamar, modelo: str) -> dic
         for i, (frase, esperada, arg) in enumerate(casos):
             msgs = [{"role": "system", "content": system}, {"role": "user", "content": DATA + frase}]
             if usar_skills:
-                rota = skills.rotear(cfg, frase, tools)
+                rota = skills.rotear(cfg_tools, frase, tools)
                 tools_turno = rota.ferramentas or None
                 msgs = skills.aplicar_instrucao(msgs, rota.instrucao)
             else:
