@@ -98,7 +98,9 @@ Chrome), `vocabulario.txt`, e, quando existirem, `.venv-stt/`, `debug_audio/`
   paga, em PCM por stream (`voz_fish.py`), enquanto houver crédito; o Piper
   continua carregado e assume por fala: 402 (crédito acabou) pausa o Fish por
   `reverificar_h`; chave/voz errada desliga até reiniciar; rede/429/5xx pausa
-  `pausa_falha_s`. O texto das respostas vai para o Fish Audio. Chave em
+  `pausa_falha_s`. O texto das respostas vai para o Fish Audio. As frases de
+  permissão (com o comando do agente) vão pelo Piper, salvo `[permissoes]
+  voz_nuvem = true` (escolha do usuário): aí também vão ao Fish Audio. Chave em
   `FISH_API_KEY` no `.env`; `--testar-fish` mostra o crédito sem gastar.
 - **Modo sessão.** Duas palmas abrem uma conversa contínua. Ela encerra por
   frase ("encerrar", "tchau", "até logo"), por duas palmas ou por

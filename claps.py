@@ -70,6 +70,7 @@ import llm_nuvem  # noqa: E402
 import memoria_fatos  # noqa: E402
 import skills  # noqa: E402
 import mcp_voz  # noqa: E402
+import permissoes  # noqa: E402
 import rag_fts  # noqa: E402
 
 if TYPE_CHECKING:  # só para as anotações; tela.py é importado tarde em iniciar_tela
@@ -855,6 +856,7 @@ def posicionar_apos_bipe(cfg: dict, mic: Microfone) -> None:
 
 
 PALMAS = object()  # sentinela de gravar_fala: duas palmas durante a espera pela fala
+PEDIDO = object()  # sentinela de gravar_fala: `interromper` (pedido de permissão) antes da fala
 
 
 class CapturaFala:
@@ -974,10 +976,13 @@ def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False,
                 espera_fala_s: float | None = None,
                 detector: "DetectorPalmas | None" = None,
                 ao_nivel: Callable[[float], None] | None = None,
-                medidas: dict | None = None) -> "bytes | None | object":
+                medidas: dict | None = None,
+                interromper: Callable[[], bool] | None = None) -> "bytes | None | object":
     """Grava na memória até o silêncio. Retorna um WAV (bytes) ou None se ninguém falou.
 
-    Com `detector`, duas palmas antes de a fala começar retornam PALMAS.
+    Com `detector`, duas palmas antes de a fala começar retornam PALMAS. Com `interromper`,
+    conferido a cada bloco só enquanto ninguém fala (não corta a fala no meio): True
+    retorna PEDIDO.
 
     Decisões usam o RMS suavizado (mediana móvel de `suavizacao_blocos`). A fala
     começa após `inicio_fala_blocos` blocos suavizados seguidos acima de
@@ -992,6 +997,8 @@ def gravar_fala(cfg: dict, mic: Microfone, verboso: bool = False,
     wav: bytes | None = None
 
     while True:
+        if interromper is not None and not cap.falando and interromper():
+            return PEDIDO
         bloco = mic.ler_bloco()
         t = mic.tempo
         pico, rms = medir(bloco)
@@ -1201,12 +1208,144 @@ def responder(cfg: dict, wav: bytes | None, voz: "Voz | None" = None) -> None:
             print(f"  ⚠ Voz falhou: {e}. Seguindo só com texto.")
 
 
+CONFIRMACAO_PERMISSAO = {"allow": "Aprovado, senhor.", "deny": "Negado, senhor.",
+                         "ask": "Deixei para confirmar na tela, senhor."}
+PERMISSAO_EXPIROU = "O pedido expirou; ficou na tela, senhor."
+MIN_APOS_BIPE_PERMISSAO_S = 0.8  # o eco do "Aprova?" não pode virar resposta
+
+
+def voz_local(voz):
+    """A voz local (Piper) de uma VozComReserva; a própria voz nos outros casos."""
+    return getattr(voz, "local", None) or voz
+
+
+def voz_permissao(voz, pcfg: dict | None):
+    """A voz das frases de permissão (pedido, confirmações, "expirou"). Padrão: a local,
+    para o comando não ir à nuvem. Com [permissoes] voz_nuvem = true, a voz normal (Fish
+    com reserva local): o texto do comando vai ao Fish Audio, por escolha do usuário."""
+    return voz if pcfg and pcfg.get("voz_nuvem") is True else voz_local(voz)
+
+
+def _ouvir_apos_fala(cfg: dict, mic) -> None:
+    """Depois de o Jarvis falar: toca o bipe e aceita só o que vier `minimo` s depois dele
+    (maior entre eco_s, descartar_apos_bipe_s e MIN_APOS_BIPE_PERMISSAO_S).
+
+    EscutaContinua (sessão): já está muda; bipe e ouvir(agora + mínimo). Microfone cru
+    (modo_escuta): o pipe acumulou a própria fala; reabre, descarta o transitório, toca o
+    bipe e descarta pelo relógio de amostras (como posicionar_apos_bipe)."""
+    g = cfg["gravacao"]
+    eco = float(cfg.get("sessao", {}).get("eco_s", 0.4))
+    minimo = max(eco, float(g["descartar_apos_bipe_s"]), MIN_APOS_BIPE_PERMISSAO_S)
+    if hasattr(mic, "ouvir"):
+        tocar_bipe(cfg)
+        mic.ouvir(time.monotonic() + minimo)
+        return
+    abertura = float(g["descartar_abertura_s"])
+    mic.fechar()
+    mic.abrir()
+    mic.descartar(abertura)
+    t_stream = mic.tempo
+    t0 = time.monotonic()
+    tocar_bipe(cfg)
+    decorrido = time.monotonic() - t0
+    if decorrido > float(g["bipe_max_s"]):  # pipe perto de encher: reabre de novo
+        mic.fechar()
+        mic.abrir()
+        mic.descartar(max(abertura, minimo))
+        return
+    mic.descartar(max(0.0, t_stream + decorrido + minimo - mic.tempo))
+
+
+def atender_permissao(cfg: dict, srv: "mcp_voz.ServidorAvisos", mic, voz, pcfg: dict,
+                      falar: Callable[[str], "bool | None"], verboso: bool = False, *,
+                      antes: Callable[[], None] | None = None,
+                      ao_ouvir: Callable[[], None] | None = None) -> str | None:
+    """Atende o pedido de permissão pendente por voz: fala a frase, escuta uma janela de
+    `janela_escuta` s e responde allow/deny/ask ao servidor.
+
+    `falar` fala sem pegar TRAVA_FALA (quem chama decide a trava). `voz` não é usada aqui
+    (a fala vai por `falar`). Na dúvida (silêncio, palmas, filtro, erro no STT/gravação)
+    responde "ask", nunca "allow". Retorna a decisão, "expirado" (respondido/timeout no
+    servidor enquanto ouvia: avisa só que expirou) ou None sem pedido. O log tem só
+    categoria e decisão: nunca a frase (tem o comando) nem o que o senhor disse.
+
+    Com desligar/reiniciar armado, responde "ask" na hora e não fala nada (o "cancela"
+    continua livre). `antes` roda só com pedido confirmado (ex.: descartar pendências da
+    sessão); `ao_ouvir`, logo antes da janela. Se `falar` levantar ou devolver False na
+    frase do pedido, responde "ask" sem abrir a janela."""
+    pedido = srv.pedido_pendente()
+    if pedido is None:
+        return None
+    pid = pedido.id
+    cat = pedido.categoria
+
+    def expirou() -> bool:
+        return srv.expirado(pid)
+
+    def dizer_seguro(texto: str) -> bool:
+        try:
+            return falar(texto) is not False
+        except Exception as e:  # nunca o texto: a frase tem o comando
+            print(f"  ⚠ permissão: voz falhou ({type(e).__name__})")
+            return False
+
+    if pc.desligamento_pendente() is not None:
+        srv.responder(pid, "ask")
+        print(f"  🔐 permissão {cat}: ask (desligamento armado)")
+        return "ask"
+    if antes is not None:
+        antes()
+    silenciar = getattr(mic, "silenciar", None)
+    if silenciar is not None:
+        silenciar()
+    if not dizer_seguro(pedido.frase):
+        if not srv.responder(pid, "ask"):
+            print(f"  🔐 permissão {cat}: expirado")
+            return "expirado"
+        print(f"  🔐 permissão {cat}: ask (voz falhou)")
+        return "ask"
+    decisao = "ask"
+    if not expirou():
+        try:
+            if ao_ouvir is not None:
+                ao_ouvir()
+            _ouvir_apos_fala(cfg, mic)
+            wav = gravar_fala(cfg, mic, verboso, espera_fala_s=float(pcfg["janela_escuta"]),
+                              interromper=expirou)
+            if silenciar is not None:
+                silenciar()
+            if isinstance(wav, bytes) and not expirou():
+                r = transcrever(cfg, wav)
+                if not FiltroTranscricao(cfg).avaliar(r):
+                    decisao = permissoes.decisao(
+                        r.get("text") or "", r.get("logprob"), aprovavel=pedido.aprovavel,
+                        logprob_min=pcfg["logprob_min"], frases_aprovar=pcfg["frases_aprovar"])
+        except Exception as e:  # microfone/STT: na dúvida, a tela decide
+            print(f"  ⚠ permissão: falha ao ouvir ({type(e).__name__}); fica para a tela")
+            decisao = "ask"
+        finally:
+            if silenciar is not None:
+                silenciar()
+    if expirou() or not srv.responder(pid, decisao):
+        print(f"  🔐 permissão {cat}: expirado")
+        dizer_seguro(PERMISSAO_EXPIROU)
+        return "expirado"
+    print(f"  🔐 permissão {cat}: {decisao}")
+    dizer_seguro(CONFIRMACAO_PERMISSAO.get(decisao, CONFIRMACAO_PERMISSAO["ask"]))
+    return decisao
+
+
 def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                     verboso: bool = False, salvar_audio: bool = False,
                     pedido_inicial: str | None = None,
                     repo_lembretes: "lembretes.RepositorioLembretes | None" = None,
-                    lembretes_disparador_ativo: bool = True) -> bool:
+                    lembretes_disparador_ativo: bool = True,
+                    avisos: "mcp_voz.ServidorAvisos | None" = None,
+                    pcfg: dict | None = None) -> bool:
     """Sessão aberta por duas palmas ou despertar por voz: conversa até encerrar.
+
+    Com `avisos` e `pcfg` (permissoes.ler_config) ativo, um pedido de permissão que
+    chegue é atendido entre os turnos: a próxima fala do senhor é a resposta.
 
     Encerra com uma frase de [sessao] frases_encerrar, duas palmas enquanto ouve,
     ou `inatividade_s` sem fala aceita. O microfone fica aberto a sessão inteira
@@ -1392,7 +1531,11 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         if tela is not None:
             tela.estado("ouvindo")
 
-    def dizer(texto: str, interrompivel: bool = True, privado: bool = False) -> None:
+    def dizer(texto: str, interrompivel: bool = True, privado: bool = False,
+              permissao: bool = False) -> bool:
+        """Fala (e mostra) `texto`. False só se a voz falhou. `permissao`: frase de
+        permissão, pela voz de voz_permissao (local, ou a normal com voz_nuvem)."""
+        ok = True
         if texto != NAO_ENTENDI:  # "repete" depois do "não entendi" repete a resposta de antes
             ultima_fala[0] = texto
             ultima_privada[0] = privado
@@ -1406,9 +1549,11 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 if vigia is not None:
                     mic.vigiar(vigia, pre_fala_s)
                 try:
-                    voz.falar(texto, ao_nivel=nivel_voz,  # bloqueia; a escuta só vigia
-                              parar=mic.interrompido if vigia is not None else None)
+                    (voz_permissao(voz, pcfg) if permissao else voz).falar(
+                        texto, ao_nivel=nivel_voz,  # bloqueia; a escuta só vigia
+                        parar=mic.interrompido if vigia is not None else None)
                 except Exception as e:
+                    ok = False
                     print(f"  ⚠ Voz falhou: {e}. Seguindo só com texto.")
                 if vigia is not None:
                     motivo = mic.parar_vigia()
@@ -1419,6 +1564,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                         interrupcao[0] = motivo
                         avisar_interrupcao(motivo, "falando")
         fim_fala[0] = time.monotonic()
+        return ok
 
     def pensar(funcao: Callable[[], str]) -> str | None:
         """Roda `funcao` (o LLM) vigiando o microfone; None se o senhor interromper (a
@@ -1910,6 +2056,20 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         return False
 
     # Aberto já mudo: o transitório de abertura do pw-record cai durante a saudação.
+    perm_ativa = avisos is not None and bool(pcfg and pcfg.get("ativo"))
+
+    def atender_pedido() -> None:
+        """Pedido de permissão entre turnos: descarta perguntas da sessão (o "sim" de uma
+        não vai para a outra), atende e renova a inatividade."""
+        mic.silenciar()
+        ao_ouvir = ((lambda: tela.estado("ouvindo", "aprovar ou negar"))
+                    if tela is not None else None)
+        atender_permissao(cfg, avisos, mic, voz, pcfg,
+                          lambda t: dizer(t, interrompivel=False, privado=True,
+                                          permissao=True),
+                          verboso, antes=limpar_pendencias, ao_ouvir=ao_ouvir)
+        ultimo[0] = time.monotonic()
+
     mic = EscutaContinua(Microfone(cfg), float(s.get("fila_max_s", 2.0)))
     fim_transitorio = time.monotonic() + float(g["descartar_abertura_s"])
     try:
@@ -1924,6 +2084,9 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         while not encerrar:
             if verboso and tela is not None and cpu_ini is None:
                 cpu_ini, t_janela = tela.cpu_janela_s(), time.monotonic()
+            # Interrompido por voz: a escuta já grava o novo pedido; o de permissão espera.
+            if perm_ativa and interrupcao[0] != "voz" and avisos.tem_pedido.is_set():
+                atender_pedido()
             if inatividade - (time.monotonic() - ultimo[0]) <= 0:
                 motivo[0] = f"{inatividade:.0f} s sem fala"
                 dizer(fim_com_energia(aviso_fim), interrompivel=False)
@@ -1940,16 +2103,20 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                     aceitar_em = max(aceitar_em,
                                      time.monotonic() + float(g["descartar_apos_bipe_s"]))
                 mic.ouvir(aceitar_em)
-            interrupcao[0] = None
+            interrupcao_antes, interrupcao[0] = interrupcao[0], None
             restante = max(0.5, inatividade - (time.monotonic() - ultimo[0]))
             if tela is not None:
                 tela.estado("ouvindo", f"encerra em {restante:.0f} s sem fala")
             medidas: dict = {"ouvir_s": max(aceitar_em, time.monotonic()) - fim_fala[0]}
             print("🎙  Ouvindo…")
             det.reiniciar()
+            espera_pedido = (avisos.tem_pedido.is_set
+                             if perm_ativa and interrupcao_antes != "voz" else None)
             wav = gravar_fala(cfg, mic, verboso, espera_fala_s=restante, detector=det,
-                              ao_nivel=nivel_mic, medidas=medidas)
+                              ao_nivel=nivel_mic, medidas=medidas, interromper=espera_pedido)
             mic.silenciar()  # STT, LLM e a resposta falada não entram na próxima gravação
+            if wav is PEDIDO:
+                continue  # o começo do laço atende o pedido de permissão
             if wav is PALMAS:
                 if cancelar_armado():  # palmas no prazo desarmam e a sessão continua
                     continue
@@ -2147,6 +2314,11 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
 
     sessao_ativa = threading.Event()
     avisos = mcp_voz.iniciar_servidor(cfg, voz, sessao_ativa.is_set)
+    # Pedidos de permissão por voz (Bloco C): só com [permissoes] ativo e o servidor no ar.
+    pcfg = permissoes.ler_config(cfg)
+    perm_ativa = avisos is not None and pcfg["ativo"]
+    if perm_ativa:
+        avisos.registrar_consumidor(True)
     entregador_lemb: lembretes.EntregadorVoz | None = None
     repo_lemb = lembretes.abrir(cfg, PASTA)
     disparador_lemb: lembretes.Disparador | None = None
@@ -2169,6 +2341,16 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
         print(f"Escutando… diga 'Jarvis' ou bata duas palmas (limiar {det.limiar:.2f}). Ctrl+C para sair.")
     else:
         print(f"Escutando… bata duas palmas (limiar {det.limiar:.2f}). Ctrl+C para sair.")
+
+    def falar_sem_trava(texto: str) -> bool:
+        """Para atender_permissao fora da sessão: quem chama já segura TRAVA_FALA. Voz de
+        voz_permissao (local; a normal, Fish, com voz_nuvem). False se a voz falhou."""
+        try:
+            voz_permissao(voz, pcfg).falar(texto)
+        except Exception as e:  # nunca o texto: a frase do pedido tem o comando
+            print(f"  ⚠ Voz falhou ({type(e).__name__}).")
+            return False
+        return True
 
     def liberar_avisos() -> None:
         if sessao_ativa.is_set():
@@ -2204,6 +2386,7 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
                     proxima_tentativa = 0.0
                     pos_aviso_ate = 0.0
                     trocou = False
+                    pedido_perm = False
                     while True:
                         t = mic.tempo
                         # Fone conectado/desconectado: reabre no microfone certo.
@@ -2212,6 +2395,9 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
                             if mic.escolher_alvo() != mic.alvo:
                                 trocou = True
                                 break
+                        if perm_ativa and avisos.tem_pedido.is_set():
+                            pedido_perm = True
+                            break
                         bloco = mic.ler_bloco()
                         pico, rms = medir(bloco)
                         if verboso and t >= proximo_medidor:
@@ -2288,6 +2474,20 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
                                     proxima_tentativa = t + intervalo_min_s
                     if trocou:
                         continue  # reabre o Microfone com o novo alvo
+                    if pedido_perm:
+                        # Sem sessão: fala o pedido e ouve a janela curta sob TRAVA_FALA (avisos
+                        # esperam). Depois reabre o Microfone: palmas e despertar recomeçam do
+                        # zero, sem a própria fala nem a resposta do senhor.
+                        if verboso:
+                            print()
+                        sessao_ativa.set()
+                        try:
+                            with mcp_voz.TRAVA_FALA:
+                                atender_permissao(cfg, avisos, mic, voz, pcfg,
+                                                  falar_sem_trava, verboso)
+                        finally:
+                            liberar_avisos()
+                        continue
                     if verboso:
                         print()
                     print("🎙  Despertado por voz!" if ativou_por_voz else "👏👏 Ativado!")
@@ -2317,6 +2517,8 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
                         pedido_inicial=pedido_despertar,
                         repo_lembretes=repo_lemb,
                         lembretes_disparador_ativo=(disparador_lemb is not None),
+                        avisos=avisos if perm_ativa else None,
+                        pcfg=pcfg if perm_ativa else None,
                     ))
                 except (RuntimeError, OSError) as e:
                     print(f"  Erro na sessão: {e}")
@@ -2359,6 +2561,8 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
         if repo_lemb is not None:
             repo_lemb.fechar()
         if avisos is not None:
+            if perm_ativa:
+                avisos.registrar_consumidor(False)  # libera um pendente com ask
             avisos.parar()
         midia.parar_ponte()
 
