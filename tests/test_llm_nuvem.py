@@ -166,6 +166,37 @@ class TestGemini(unittest.TestCase):
         self.assertTrue(g.disponivel())
 
 
+class TestResetHorarioDeVerao(unittest.TestCase):
+    """O reset é à meia-noite do Pacífico; em dia de virada o dia tem 23 h ou 25 h reais."""
+
+    def test_dia_normal(self):
+        agora = datetime(2026, 6, 10, 12, 0, tzinfo=llm_nuvem.FUSO_COTA)
+        self.assertEqual(llm_nuvem.segundos_ate_reset(agora), 12 * 3600 + 60)
+
+    def test_dia_de_inicio_do_horario_de_verao_tem_23h(self):
+        # 2026-03-08: 02:00 vira 03:00; de 00:30 à meia-noite são 22h30 reais
+        agora = datetime(2026, 3, 8, 0, 30, tzinfo=llm_nuvem.FUSO_COTA)
+        self.assertEqual(llm_nuvem.segundos_ate_reset(agora), 22.5 * 3600 + 60)
+
+    def test_dia_de_fim_do_horario_de_verao_tem_25h(self):
+        # 2026-11-01: 02:00 volta a 01:00; de 00:30 à meia-noite são 24h30 reais
+        agora = datetime(2026, 11, 1, 0, 30, tzinfo=llm_nuvem.FUSO_COTA)
+        self.assertEqual(llm_nuvem.segundos_ate_reset(agora), 24.5 * 3600 + 60)
+
+    def test_segunda_01h30_do_dia_de_25h(self):
+        agora = datetime(2026, 11, 1, 1, 30, fold=1, tzinfo=llm_nuvem.FUSO_COTA)
+        self.assertEqual(llm_nuvem.segundos_ate_reset(agora), 22.5 * 3600 + 60)
+
+    def test_meia_noite_exata_no_dia_de_23h(self):
+        agora = datetime(2026, 3, 8, 0, 0, tzinfo=llm_nuvem.FUSO_COTA)
+        self.assertEqual(llm_nuvem.segundos_ate_reset(agora), 23 * 3600 + 60)
+
+    def test_instante_em_outro_fuso(self):
+        # 2026-03-08 08:30 UTC = 00:30 PST no Pacífico
+        agora = datetime(2026, 3, 8, 8, 30, tzinfo=ZoneInfo("UTC"))
+        self.assertEqual(llm_nuvem.segundos_ate_reset(agora), 22.5 * 3600 + 60)
+
+
 class TestConversar(unittest.TestCase):
     """claps.conversar: nuvem primeiro, local (OpenJarvis falso) quando ela falha."""
 

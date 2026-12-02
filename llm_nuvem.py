@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from collections import deque
 from collections.abc import Callable
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -58,7 +58,9 @@ def segundos_ate_reset(agora: datetime | None = None) -> float:
     agora = agora or datetime.now(FUSO_COTA)
     amanha = (agora.astimezone(FUSO_COTA) + timedelta(days=1)).date()
     meia_noite = datetime(amanha.year, amanha.month, amanha.day, tzinfo=FUSO_COTA)
-    return max(60.0, (meia_noite - agora).total_seconds() + 60)
+    # em UTC: subtrair dois datetimes com o mesmo tzinfo ignora a virada do horário de verão
+    utc = timezone.utc
+    return max(60.0, (meia_noite.astimezone(utc) - agora.astimezone(utc)).total_seconds() + 60)
 
 
 def pausa_429(corpo: str, padrao: float, agora: datetime | None = None) -> tuple[float, str]:
