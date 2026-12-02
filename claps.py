@@ -1893,6 +1893,12 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                     respostas.append("Não consegui fazer isso, senhor. Tente pedir de outro jeito.")
                 else:
                     memoria.registrar(pergunta, texto_llm)
+                    fato_usado = fatos.fato_reutilizado(texto_llm) if fatos is not None and texto_llm else None
+                    if fato_usado is not None:
+                        # a resposta repete um fato guardado: o log mostra só categoria e tamanho
+                        privada = True
+                        print(f"  (resposta com fato da memória, categoria {fato_usado.categoria}; "
+                              f"{len(texto_llm)} caracteres)")
                     respostas.append(texto_llm or "Desculpe, senhor, não tenho resposta para isso.")
         else:
             medidas["sem_llm"] = "+".join(categorias)

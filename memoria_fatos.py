@@ -157,6 +157,33 @@ class RepositorioFatos:
                 self._salvar_travado()
             return qtd
 
+    def fato_reutilizado(self, resposta: str) -> Fato | None:
+        """O fato guardado que a resposta repete, ou None (para mascarar o log).
+
+        Basta um termo do fato (4+ letras, sem stopwords, sem acentos) aparecer na resposta:
+        uma resposta curta como "Em Manaus, senhor." também revela o fato. Errar para o lado
+        de mascarar só esconde uma linha de log.
+        """
+        def radical(w: str) -> str:  # "moro"/"mora", "gato"/"gatos": plural e pessoa do verbo
+            if len(w) >= 4 and w.endswith("s"):
+                w = w[:-1]
+            return w[:-1] if len(w) >= 4 else w
+
+        palavras = {radical(w) for w in normalizar(resposta).split()}
+        if not palavras:
+            return None
+        with self._lock:
+            fatos = list(self._fatos)
+        for fato in fatos:
+            termos = {radical(t) for t in normalizar(fato.texto).split()
+                      if len(t) >= 4 and t not in STOPWORDS}
+            if termos & palavras:
+                return fato
+        return None
+
+    def reutiliza(self, resposta: str) -> bool:
+        return self.fato_reutilizado(resposta) is not None
+
     def bloco_prompt(self, max_itens: int = 30) -> str:
         """Trecho pronto para acrescentar ao system_prompt; vazio se não houver fatos."""
         with self._lock:

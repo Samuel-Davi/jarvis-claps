@@ -257,5 +257,52 @@ class TestMemoriaNaSessao(unittest.TestCase):
             self.assertEqual(len(repo.listar()), 1)
 
 
+class TestRespostaReusaFato(unittest.TestCase):
+    def _repo(self, tmp):
+        repo = memoria_fatos.RepositorioFatos(Path(tmp) / "memoria.jsonl")
+        repo.adicionar("eu moro em Manaus")
+        repo.adicionar("minha cor favorita é verde")
+        repo.adicionar("tenho dois gatos")
+        return repo
+
+    def test_detecta_reuso_so_quando_o_fato_aparece(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo(tmp)
+            self.assertTrue(repo.reutiliza("O senhor mora em Manaus, certo?"))
+            self.assertTrue(repo.reutiliza("Sua cor favorita é o verde."))
+            # resposta curta só com o dado sensível também é mascarada
+            self.assertTrue(repo.reutiliza("Em Manaus, senhor."))
+            self.assertTrue(repo.reutiliza("O senhor tem gato."))  # singular/plural
+            self.assertTrue(repo.reutiliza("Gosta dos verdes."))
+            self.assertEqual(repo.fato_reutilizado("Em Manaus, senhor.").categoria, "geral")
+            self.assertFalse(repo.reutiliza("Está calor hoje, senhor."))
+            self.assertFalse(repo.reutiliza(""))
+
+    def test_log_nao_mostra_resposta_que_reusa_fato(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = copy.deepcopy(CFG)
+            cfg["memoria"] = {"ativo": True, "arquivo": str(Path(tmp) / "memoria.jsonl"),
+                              "max_fatos": 100, "max_no_prompt": 10, "confirmar": True}
+            self._repo(tmp)
+            resposta = "O senhor mora em Manaus, certo?"
+            saida, _, ao_llm = rodar_sessao(
+                cfg, ["Jarvis, em que cidade fica o meu escritório", "tchau"],
+                resposta_llm=lambda _f: resposta)
+            self.assertEqual(len(ao_llm), 1)
+            self.assertNotIn("Manaus", saida)
+            self.assertIn(f"resposta com fato da memória, categoria geral; {len(resposta)} caracteres", saida)
+
+    def test_resposta_sem_fato_continua_no_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = copy.deepcopy(CFG)
+            cfg["memoria"] = {"ativo": True, "arquivo": str(Path(tmp) / "memoria.jsonl"),
+                              "max_fatos": 100, "max_no_prompt": 10, "confirmar": True}
+            self._repo(tmp)
+            saida, _, _ = rodar_sessao(
+                cfg, ["Jarvis, me explica o que é DNS", "tchau"],
+                resposta_llm=lambda _f: "DNS traduz nomes em endereços.")
+            self.assertIn("DNS traduz nomes em endereços.", saida)
+
+
 if __name__ == "__main__":
     unittest.main()
