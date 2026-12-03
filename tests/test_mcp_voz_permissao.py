@@ -216,7 +216,7 @@ class TestFluxo(_Base):
 
     def test_pedido_nao_aprovavel(self):
         self.srv.registrar_consumidor()
-        t, _ = _em_thread(_post, self.srv.porta, _pedido("rm -rf / ; echo " + MARCADOR))
+        t, _ = _em_thread(_post, self.srv.porta, _pedido("rm -rf / | echo " + MARCADOR))
         p = self._esperar_pendente()
         self.assertFalse(p.aprovavel)
         self.assertTrue(p.frase.endswith("Nega?"))
@@ -234,15 +234,15 @@ class TestFluxo(_Base):
         return p, res["v"]
 
     def test_allow_em_nao_aprovavel_vira_ask(self):  # item 2
-        p, r = self._resposta_para(_pedido("rm -rf / ; echo x"), "allow")
+        p, r = self._resposta_para(_pedido("rm -rf / | echo x"), "allow")
         self.assertFalse(p.aprovavel)
         self.assertEqual(r, (200, {"decisao": "ask", "motivo": "voz"}))
-        _, r = self._resposta_para(_pedido("rm -rf / ; echo x"), "deny")
+        _, r = self._resposta_para(_pedido("rm -rf / | echo x"), "deny")
         self.assertEqual(r[1]["decisao"], "deny")
 
     def test_visao_imutavel_nao_muda_resposta(self):  # item 3
         self.srv.registrar_consumidor()
-        t, res = _em_thread(_post, self.srv.porta, _pedido("rm -rf / ; echo x"))
+        t, res = _em_thread(_post, self.srv.porta, _pedido("rm -rf / | echo x"))
         p = self._esperar_pendente()
         with self.assertRaises(Exception):
             p.aprovavel = True
@@ -562,6 +562,12 @@ class TestClientePedirPermissao(unittest.TestCase):
             self.assertTrue(v.startswith("…") and v.endswith("…"))
         # Cortado continua NÃO aprovável por voz (comando, arquivo e url).
         self.assertFalse(permissoes.aprovavel_por_voz("Bash", {"command": e["command"]}))
+        # Cadeia "&&" cortada também não: a MARCA_CORTE reprova o comando inteiro.
+        for cadeia in ("ls && " + "a" * 600, "git status && " + "b" * 600 + " && pwd"):
+            corte = mcp_voz.filtrar_entrada({"command": cadeia})["command"]
+            self.assertIn("…", corte)
+            self.assertFalse(permissoes.aprovavel_por_voz("Bash", {"command": corte}))
+        self.assertFalse(permissoes.aprovavel_por_voz("Bash", {"command": "ls && echo a…"}))
         # Caminho de arquivo não tem limite de tamanho em permissoes: é a MARCA_CORTE
         # (não-ASCII) que reprova o caminho cortado.
         self.assertTrue(permissoes.aprovavel_por_voz(

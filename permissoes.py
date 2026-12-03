@@ -5,8 +5,11 @@ Funções puras. O claps fala `resumo_falado(...)`, escuta e usa SÓ `decisao(..
 Princípio: NA DÚVIDA NUNCA APROVA. Ruído, pergunta, confiança baixa ou ausente -> "ask".
 Conflito: se a fala começa aprovando ("aprova não") -> "ask"; se começa negando
 ("não, pode rodar") -> "deny" (o lado seguro: só custa pedir de novo).
-Pedido que não dá para conferir só ouvindo (comando composto/longo/com símbolos, arquivo
-oculto ou fora do projeto, MCP, host estranho) nunca é aprovado por voz: só negado.
+Pedido que não dá para conferir só ouvindo (comando longo/com símbolos/pipe, cadeia com
+mais de 3 partes ou com bloco/palavra reservada do shell, arquivo oculto ou fora do projeto,
+MCP, host estranho) nunca é aprovado por voz: só negado. Cadeia de 2 a 3 comandos simples
+por "&&" é aprovável, e a frase falada lê todas as partes ("e se der certo"). Qualquer ";" é
+só negável (decisão do usuário, 2026-12-03): a parte seguinte rodaria mesmo com erro.
 Nada aqui imprime ou loga: o texto do comando pode ter dados sensíveis.
 """
 
@@ -150,6 +153,26 @@ _FERR_WEB = frozenset({"WebFetch"})
 _CHAVES_COMANDO = ("command", "CommandLine")
 _CHAVES_ARQUIVO = ("file_path", "notebook_path", "TargetFile", "path", "AbsolutePath")
 _MAX_TRECHO = 60
+# Cadeia "a && b && c": até 3 partes simples, comando inteiro ≤ 120. ";" segue proibido.
+_MAX_PARTES = 3
+_MAX_CADEIA = 120
+_RE_SEPARADOR = re.compile(r"(&&)")
+_CONECTORES = {"&&": ", e se der certo, "}
+# Em cadeia, bloco/função/subshell ou palavra reservada escondem o que roda de fato.
+_PROIBIDOS_CADEIA = frozenset("(){}")
+_RESERVADAS_SHELL = frozenset({"if", "then", "else", "elif", "fi", "case", "esac", "for",
+                               "while", "until", "do", "done", "select", "function", "time",
+                               "coproc", "in", "[[", "]]"})
+# O TTS engole "~", "*", ".." e "/" ("cd ../.. && rm -rf src" soaria "cd, rm rf src"):
+# só a fala muda, o comando não. ".." antes de "/"; "." isolado (a.txt) fica.
+_FALA_SIMBOLOS = (("~", " til "), ("*", " asterisco "), ("..", " ponto ponto "),
+                  ("/", " barra "))
+_MAX_NOME_FALADO = 30  # limite padrão de _nome_falado
+# Pior frase de aprovação sem til/asterisco: nome (30) + " quer rodar: " + partes (116, com
+# dois "&&") + 2 x ", e se der certo, " + ". Aprova?" = 204. Fala mais longa (muito
+# til/asterisco) não é aprovável: a frase nunca é cortada.
+_LIMITE_FRASE_APROVAR = 204
+_LIMITE_FRASE = 200  # demais frases (negar)
 # Separadores, redirecionamentos, expansões e escapes: a parte perigosa pode se esconder.
 # "?" também: o comando não pode forjar um "Aprova? Sim." na fala.
 _PROIBIDOS_COMANDO = frozenset(";&|`<>#\\$?")
@@ -187,6 +210,48 @@ def _primeiro(entrada, chaves: tuple[str, ...]) -> str:
 def _comando_ok(cmd: str) -> bool:
     return (bool(cmd.strip()) and len(cmd) <= _MAX_TRECHO and _ascii_imprimivel(cmd)
             and not _PROIBIDOS_COMANDO & set(cmd))
+
+
+def _parte_cadeia_ok(parte: str) -> bool:
+    if not _comando_ok(parte) or _PROIBIDOS_CADEIA & set(parte):
+        return False
+    primeira = parte.split()[0]
+    return primeira not in _RESERVADAS_SHELL and not primeira.startswith("!")
+
+
+def _partes_comando(cmd: str) -> list[str] | None:
+    """[parte, separador, parte, ...] do comando aprovável (só [cmd] se simples; cadeia de
+    2-3 partes por '&&'), ou None. Corta só em '&&': qualquer '&', '|' ou ';' que sobre
+    ('&&&', '||', '&' solto, ';') fica numa parte e a regra simples a reprova; parte vazia
+    ('a &&') também."""
+    if _comando_ok(cmd):
+        return [cmd]
+    if len(cmd) > _MAX_CADEIA or not _ascii_imprimivel(cmd):
+        return None
+    itens = [p.strip() for p in _RE_SEPARADOR.split(cmd)]
+    partes = itens[::2]
+    if not 2 <= len(partes) <= _MAX_PARTES or not all(_parte_cadeia_ok(p) for p in partes):
+        return None
+    return itens
+
+
+def _falar_parte(parte: str) -> str:
+    for simbolo, falado in _FALA_SIMBOLOS:
+        parte = parte.replace(simbolo, falado)
+    return " ".join(parte.split())
+
+
+def _acao_comando(cmd: str) -> str | None:
+    """'quer rodar: a, e se der certo, b' lendo o comando inteiro, ou None se não for
+    aprovável ou se a frase (com nome de até 30) passar de _LIMITE_FRASE_APROVAR."""
+    itens = _partes_comando(cmd)
+    if itens is None:
+        return None
+    acao = "quer rodar: " + "".join(
+        _CONECTORES[x] if i % 2 else _falar_parte(x) for i, x in enumerate(itens))
+    if _MAX_NOME_FALADO + 1 + len(acao) + len(_SUFIXO_APROVAR) > _LIMITE_FRASE_APROVAR:
+        return None
+    return acao
 
 
 def _arquivo_ok(caminho: str, cwd) -> bool:
@@ -231,7 +296,7 @@ def aprovavel_por_voz(ferramenta: str, entrada: dict | None, cwd: str | None = N
     """True só quando ouvir o resumo basta para decidir. Senão, por voz só dá para negar."""
     cat = categoria(ferramenta)
     if cat == "comando":
-        return _comando_ok(_primeiro(entrada, _CHAVES_COMANDO))
+        return _acao_comando(_primeiro(entrada, _CHAVES_COMANDO)) is not None
     if cat == "edicao":
         return _arquivo_ok(_primeiro(entrada, _CHAVES_ARQUIVO), cwd)
     if cat == "web":
@@ -239,7 +304,7 @@ def aprovavel_por_voz(ferramenta: str, entrada: dict | None, cwd: str | None = N
     return False
 
 
-def _nome_falado(valor, limite: int = 30, *, so_ascii: bool = False) -> str:
+def _nome_falado(valor, limite: int = _MAX_NOME_FALADO, *, so_ascii: bool = False) -> str:
     """Só letras/dígitos e espaços, cortado no limite de palavra (nada de '?', '.', '\\n')."""
     if not isinstance(valor, str):
         return ""
@@ -274,24 +339,29 @@ def _acao_nao_aprovavel(ferramenta, entrada) -> str:
 
 def resumo_falado(agente: str, ferramenta: str, entrada: dict | None, *,
                   cwd: str | None = None) -> str:
-    """'Claude Code quer rodar: git status. Aprova?' quando dá para aprovar por voz;
-    senão um resumo sem o texto do pedido, terminando em 'Nega?'. ≤ 200 caracteres."""
+    """'Claude Code quer rodar: git status. Aprova?' quando dá para aprovar por voz (cadeia:
+    'quer rodar: touch a.txt, e se der certo, ls -l a.txt. Aprova?', todas as partes; '~' e
+    '*' falados como 'til' e 'asterisco'); senão um resumo sem o texto do pedido, terminando
+    em 'Nega?'. Aprovação ≤ _LIMITE_FRASE_APROVAR (204) caracteres, garantido por
+    _acao_comando para comandos; demais ≤ 200."""
     try:
         quem = _nome_falado(agente) or "Um agente"
         if aprovavel_por_voz(ferramenta, entrada, cwd):
             cat = categoria(ferramenta)
             if cat == "comando":
-                acao = "quer rodar: " + " ".join(_primeiro(entrada, _CHAVES_COMANDO).split())
+                acao = _acao_comando(_primeiro(entrada, _CHAVES_COMANDO)) or ""
             elif cat == "edicao":
                 acao = "quer editar o arquivo " + _primeiro(entrada, _CHAVES_ARQUIVO).split("/")[-1]
             else:
                 acao = "quer acessar " + _host(_primeiro(entrada, ("url",)))
             frase = f"{quem} {acao}{_SUFIXO_APROVAR}"
+            limite = _LIMITE_FRASE_APROVAR
         else:
             frase = f"{quem} {_acao_nao_aprovavel(ferramenta, entrada)}{_SUFIXO_NEGAR}"
+            limite = _LIMITE_FRASE
     except Exception:  # entrada malformada não pode derrubar o pedido
-        frase = ""
-    if not frase or len(frase) > 200:
+        frase, limite = "", _LIMITE_FRASE
+    if not frase or len(frase) > limite:
         frase = f"Um agente quer usar uma ferramenta{_SUFIXO_NEGAR}"
     return frase
 

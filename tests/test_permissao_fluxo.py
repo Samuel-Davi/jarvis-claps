@@ -241,7 +241,7 @@ class TestAtenderPermissao(unittest.TestCase):
         self.assertIn(MARCADOR, self.falas[0])  # fala a frase do pedido
 
     def test_aprova_com_pedido_nao_aprovavel_vira_ask(self):
-        ret, dec = self._atender(_stt(FALA_MARCADA, -0.3), cmd="rm -rf /tmp/x; ls")
+        ret, dec = self._atender(_stt(FALA_MARCADA, -0.3), cmd="rm -rf /tmp/x | ls")
         self.assertEqual((ret, dec), ("ask", "ask"))
         self.assertEqual(self.falas[-1], "Deixei para confirmar na tela, senhor.")
 

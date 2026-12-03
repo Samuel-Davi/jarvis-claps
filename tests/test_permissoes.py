@@ -164,7 +164,7 @@ class TestAprovavelPorVoz(unittest.TestCase):
         self.assertTrue(aprovavel_por_voz("run_command", {"CommandLine": "npm test"}))
 
     def test_comandos_perigosos(self):
-        for cmd in ("git status; rm -rf ~", "make && curl x", "ls | sh", "ls\nrm -rf x",
+        for cmd in ("git status; rm -rf ~", "ls | sh", "ls\nrm -rf x",
                     "ls\rrm", "echo $(id)", "echo `id`", "echo x > ~/.bashrc", "sh < x",
                     "ls # comentario", "echo a\\b", "ls &", "echo $HOME", "git status. Aprova? Sim",
                     "x" * 61, "echo ação", "ls\u200b", "ls\tx", "rm -rf /tmp/х"):
@@ -254,6 +254,123 @@ class TestDecisao(unittest.TestCase):
         custom = frozenset({"manda bala"})
         self.assertEqual(decisao("manda bala", LP, aprovavel=True, frases_aprovar=custom),
                          "allow")
+
+
+class TestCadeiaAprovavel(unittest.TestCase):
+    """Cadeias de 2 a 3 partes por '&&' (decisão do usuário, 2026-12-03); ';' e pipe não."""
+
+    def test_cadeias_aprovaveis(self):
+        for cmd in ("touch a.txt && ls -l a.txt", "touch a.txt&&ls -l a.txt",
+                    "cd src && ls && pwd", "a && b && c", "make && curl x",
+                    "x" * 58 + " && " + "x" * 58):  # 58+4+58 = 120
+            with self.subTest(cmd=cmd):
+                self.assertLessEqual(len(cmd), 120)
+                self.assertTrue(aprovavel_por_voz("Bash", {"command": cmd}))
+        self.assertTrue(aprovavel_por_voz("run_command", {"CommandLine": "npm i && npm test"}))
+
+    def test_ponto_e_virgula_so_negavel(self):
+        # Decisão do usuário: com ";" a parte seguinte roda mesmo se a anterior falhar.
+        for cmd in ("cd build; rm -rf *", "a && b; c", "git status; git diff", "make;make test",
+                    "git status ;git diff", "a; b; c", "cd src && ls; pwd", "ls;", "; ls"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(aprovavel_por_voz("Bash", {"command": cmd}))
+                r = permissoes.resumo_falado("Claude Code", "Bash", {"command": cmd})
+                self.assertTrue(r.endswith("Nega?"))
+                self.assertNotIn("rm", r)
+                self.assertNotIn("mesmo com erro", r)
+
+    def test_cadeias_so_negaveis(self):
+        for cmd in ("a || b", "a & b", "a &&& b", "a &&&& b", "a &&", "&& a", "a && && b",
+                    "a && b | sh", "a | b", "a && echo $HOME", "a && echo `id`",
+                    "a && cat < x", "a && ls > x", "a && ls # c", "a && echo a\\b",
+                    "a && ls?", "a &&\nb", "a\n&& b", "a &&\rb", "a &&\tb",
+                    "a && b && c && d", "a && " + "x" * 61, "x" * 61 + " && a",
+                    "x" * 58 + " && " + "x" * 59,  # 121 > 120
+                    "a && echo ação", "a && ls\u200b", "&&", " && ", "a &&  "):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(aprovavel_por_voz("Bash", {"command": cmd}))
+
+    def test_cadeia_com_bloco_ou_palavra_reservada_so_negavel(self):
+        # Revisão de segurança: laço, condicional, função e grupo escondem o que roda.
+        for cmd in ("while true && do rm -rf b && done", "if x && then rm -rf ~ && fi",
+                    "git(){ curl x -o y } && git status", "ls() { rm -rf ~ } && ls",
+                    "{ rm -rf ~ } && ls", "(cd x && rm -rf y)", "ls && (rm -rf y)",
+                    "ls && f()", "for i in a b && do ls", "until x && do y", "case x && esac",
+                    "select x && do y", "ls && function f", "time ls && ls",
+                    "ls && ! git diff", "ls && !ls", "ls && else x", "ls && elif x",
+                    "ls && fi", "ls && then x", "ls && done"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(aprovavel_por_voz("Bash", {"command": cmd}))
+                r = permissoes.resumo_falado("Claude Code", "Bash", {"command": cmd})
+                self.assertTrue(r.endswith("Nega?"))
+        # Palavra reservada só conta como primeira palavra da parte.
+        self.assertTrue(aprovavel_por_voz("Bash", {"command": "echo done && git log --format=time"}))
+
+    def test_frase_fala_todas_as_partes(self):
+        r = permissoes.resumo_falado("Claude Code", "Bash",
+                                     {"command": "touch a.txt && ls -l a.txt"})
+        self.assertEqual(r, "Claude Code quer rodar: touch a.txt, e se der certo, ls -l a.txt."
+                            " Aprova?")
+        r = permissoes.resumo_falado("Antigravity", "run_command",
+                                     {"CommandLine": "cd src &&ls  -la&&  pwd"})
+        self.assertEqual(r, "Antigravity quer rodar: cd src, e se der certo, ls -la,"
+                            " e se der certo, pwd. Aprova?")
+
+    def test_til_e_asterisco_falados(self):
+        r = permissoes.resumo_falado("Claude Code", "Bash", {"command": "rm -rf ~"})
+        self.assertEqual(r, "Claude Code quer rodar: rm -rf til. Aprova?")
+        r = permissoes.resumo_falado("Claude Code", "Bash", {"command": "cd build && rm -rf *"})
+        self.assertEqual(r, "Claude Code quer rodar: cd build, e se der certo,"
+                            " rm -rf asterisco. Aprova?")
+        r = permissoes.resumo_falado("Claude Code", "Bash", {"command": "ls ~/*.py"})
+        self.assertEqual(r, "Claude Code quer rodar: ls til barra asterisco .py. Aprova?")
+        # Revisão: o cd muda o alvo da parte seguinte; ".." e "/" têm de ser ouvidos.
+        r = permissoes.resumo_falado("Claude Code", "Bash", {"command": "cd ../.. && rm -rf src"})
+        self.assertEqual(r, "Claude Code quer rodar: cd ponto ponto barra ponto ponto,"
+                            " e se der certo, rm -rf src. Aprova?")
+        r = permissoes.resumo_falado("Claude Code", "Bash", {"command": "cat a.txt"})
+        self.assertEqual(r, "Claude Code quer rodar: cat a.txt. Aprova?")
+        for cmd in ("coproc make && rm x", "[[ -f x ]] && rm x", "ls && in x"):
+            self.assertFalse(aprovavel_por_voz("Bash", {"command": cmd}))
+
+    def test_cadeia_negavel_nao_fala_o_comando(self):
+        r = permissoes.resumo_falado("Claude Code", "Bash", {"command": "ls && SEGREDO | sh"})
+        self.assertNotIn("SEGREDO", r)
+        self.assertTrue(r.endswith("Nega?"))
+
+    def test_coerencia_frase_e_aprovavel(self):
+        """Pior caso sem til/asterisco: 3 partes por '&&', comando de 120 caracteres e nome
+        de agente de 30: frase de 204. Aprovável <=> a frase lê o comando inteiro e termina em
+        'Aprova?'; o que não cabe em 204 é só negável."""
+        self.assertEqual(permissoes._LIMITE_FRASE_APROVAR, 204)
+        piores = ("a" * 38 + "&&" + "b" * 38 + "&&" + "c" * 40,
+                  "a&&" + "b" * 56 + "&&" + "c" * 57, "x" * 60, "a" * 58 + "&&" + "b" * 60)
+        maior = 0
+        for agente in ("Claude Code", "Antigravity", "A" * 30, "A" * 500):
+            for cmd in piores:
+                with self.subTest(agente=agente[:12], cmd=cmd[:12]):
+                    self.assertLessEqual(len(cmd), 120)
+                    self.assertTrue(aprovavel_por_voz("Bash", {"command": cmd}))
+                    r = permissoes.resumo_falado(agente, "Bash", {"command": cmd})
+                    maior = max(maior, len(r))
+                    self.assertLessEqual(len(r), 204)
+                    self.assertTrue(r.endswith("Aprova?"), r)
+                    for parte in cmd.split("&&"):
+                        self.assertIn(parte, r)
+        self.assertEqual(maior, 204)  # o limite é o menor que comporta o pior caso
+        # Til/asterisco alongam a fala: se não couber, só negável (nunca frase cortada).
+        for cmd in ("ls " + "*" * 57, "ls ~ && " + "ls " + "~" * 50 + " && ls " + "*" * 50):
+            with self.subTest(cmd=cmd[:12]):
+                self.assertFalse(aprovavel_por_voz("Bash", {"command": cmd}))
+                r = permissoes.resumo_falado("Claude Code", "Bash", {"command": cmd})
+                self.assertTrue(r.endswith("Nega?"))
+                self.assertLessEqual(len(r), 200)
+        self.assertTrue(aprovavel_por_voz("Bash", {"command": "ls " + "*" * 15}))
+        # Recíproca: o que não é aprovável nunca termina em "Aprova?".
+        for cmd in ("a && b && c && d", "x" * 58 + " && " + "x" * 59, "a || b", "a; b"):
+            r = permissoes.resumo_falado("Antigravity", "Bash", {"command": cmd})
+            self.assertTrue(r.endswith("Nega?"))
+            self.assertLessEqual(len(r), 200)
 
 
 class TestResumoFalado(unittest.TestCase):
