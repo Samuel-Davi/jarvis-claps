@@ -262,7 +262,7 @@ class TestCadeiaAprovavel(unittest.TestCase):
     def test_cadeias_aprovaveis(self):
         for cmd in ("touch a.txt && ls -l a.txt", "touch a.txt&&ls -l a.txt",
                     "cd src && ls && pwd", "a && b && c", "make && curl x",
-                    "x" * 58 + " && " + "x" * 58):  # 58+4+58 = 120
+                    "x" * 40 + " && " + "x" * 40):  # frase de 150 com nome de 30
             with self.subTest(cmd=cmd):
                 self.assertLessEqual(len(cmd), 120)
                 self.assertTrue(aprovavel_por_voz("Bash", {"command": cmd}))
@@ -339,33 +339,40 @@ class TestCadeiaAprovavel(unittest.TestCase):
         self.assertTrue(r.endswith("Nega?"))
 
     def test_coerencia_frase_e_aprovavel(self):
-        """Pior caso sem til/asterisco: 3 partes por '&&', comando de 120 caracteres e nome
-        de agente de 30: frase de 204. Aprovável <=> a frase lê o comando inteiro e termina em
-        'Aprova?'; o que não cabe em 204 é só negável."""
-        self.assertEqual(permissoes._LIMITE_FRASE_APROVAR, 204)
-        piores = ("a" * 38 + "&&" + "b" * 38 + "&&" + "c" * 40,
-                  "a&&" + "b" * 56 + "&&" + "c" * 57, "x" * 60, "a" * 58 + "&&" + "b" * 60)
-        maior = 0
+        """Limite 150 (revisão final: ~10 s de áudio; com 204, cadeias longas estouravam os
+        20 s do servidor). Aprovável <=> a frase (nome até 30) lê o comando inteiro, cabe em
+        150 e termina em 'Aprova?'; o resto é só negável, sem frase cortada."""
+        self.assertEqual(permissoes._LIMITE_FRASE_APROVAR, 150)
+        cands = ("a" * 38 + "&&" + "b" * 38 + "&&" + "c" * 40, "a&&" + "b" * 56 + "&&" + "c" * 57,
+                 "x" * 60, "a" * 58 + "&&" + "b" * 60, "touch a.txt && ls -l a.txt",
+                 "a" * 30 + " && " + "b" * 30 + " && " + "c" * 20, "a" * 40 + " && " + "b" * 40,
+                 "python -m unittest tests && git diff --stat HEAD~3 && git log -n 15 --oneline")
+        vistos = set()
         for agente in ("Claude Code", "Antigravity", "A" * 30, "A" * 500):
-            for cmd in piores:
+            for cmd in cands:
                 with self.subTest(agente=agente[:12], cmd=cmd[:12]):
-                    self.assertLessEqual(len(cmd), 120)
-                    self.assertTrue(aprovavel_por_voz("Bash", {"command": cmd}))
                     r = permissoes.resumo_falado(agente, "Bash", {"command": cmd})
-                    maior = max(maior, len(r))
-                    self.assertLessEqual(len(r), 204)
-                    self.assertTrue(r.endswith("Aprova?"), r)
-                    for parte in cmd.split("&&"):
-                        self.assertIn(parte, r)
-        self.assertEqual(maior, 204)  # o limite é o menor que comporta o pior caso
-        # Til/asterisco alongam a fala: se não couber, só negável (nunca frase cortada).
-        for cmd in ("ls " + "*" * 57, "ls ~ && " + "ls " + "~" * 50 + " && ls " + "*" * 50):
+                    if aprovavel_por_voz("Bash", {"command": cmd}):
+                        vistos.add(True)
+                        self.assertLessEqual(len(r), 150)
+                        self.assertTrue(r.endswith("Aprova?"), r)
+                        for parte in cmd.split("&&"):
+                            self.assertIn(" ".join(parte.split()), r)
+                    else:
+                        vistos.add(False)
+                        self.assertTrue(r.endswith("Nega?"), r)
+                        self.assertLessEqual(len(r), 200)
+        self.assertEqual(vistos, {True, False})
+        # Cadeias longas de 3 partes: só negáveis.
+        for cmd in ("a" * 38 + "&&" + "b" * 38 + "&&" + "c" * 40,
+                    "python -m unittest tests && git diff --stat HEAD~3 && git log -n 15 --oneline"):
+            self.assertFalse(aprovavel_por_voz("Bash", {"command": cmd}))
+        self.assertTrue(aprovavel_por_voz("Bash", {"command": "touch a.txt && ls -l a.txt"}))
+        # Til/asterisco alongam a fala: se não couber, só negável.
+        for cmd in ("ls " + "*" * 57, "ls " + "~" * 30):
             with self.subTest(cmd=cmd[:12]):
                 self.assertFalse(aprovavel_por_voz("Bash", {"command": cmd}))
-                r = permissoes.resumo_falado("Claude Code", "Bash", {"command": cmd})
-                self.assertTrue(r.endswith("Nega?"))
-                self.assertLessEqual(len(r), 200)
-        self.assertTrue(aprovavel_por_voz("Bash", {"command": "ls " + "*" * 15}))
+        self.assertTrue(aprovavel_por_voz("Bash", {"command": "ls " + "*" * 5}))
         # Recíproca: o que não é aprovável nunca termina em "Aprova?".
         for cmd in ("a && b && c && d", "x" * 58 + " && " + "x" * 59, "a || b", "a; b"):
             r = permissoes.resumo_falado("Antigravity", "Bash", {"command": cmd})

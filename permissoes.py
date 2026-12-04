@@ -168,10 +168,10 @@ _RESERVADAS_SHELL = frozenset({"if", "then", "else", "elif", "fi", "case", "esac
 _FALA_SIMBOLOS = (("~", " til "), ("*", " asterisco "), ("..", " ponto ponto "),
                   ("/", " barra "))
 _MAX_NOME_FALADO = 30  # limite padrão de _nome_falado
-# Pior frase de aprovação sem til/asterisco: nome (30) + " quer rodar: " + partes (116, com
-# dois "&&") + 2 x ", e se der certo, " + ". Aprova?" = 204. Fala mais longa (muito
-# til/asterisco) não é aprovável: a frase nunca é cortada.
-_LIMITE_FRASE_APROVAR = 204
+# Frase de aprovação ≤ 150 (~10 s de áudio): o servidor espera só 20 s, e depois da frase
+# ainda vêm bipe, resposta, silêncio e STT (revisão final do Bloco C). Contada com nome de
+# 30; o que não cabe (cadeia longa, muito til/asterisco) é só negável, nunca cortado.
+_LIMITE_FRASE_APROVAR = 150
 _LIMITE_FRASE = 200  # demais frases (negar)
 # Separadores, redirecionamentos, expansões e escapes: a parte perigosa pode se esconder.
 # "?" também: o comando não pode forjar um "Aprova? Sim." na fala.
@@ -342,7 +342,7 @@ def resumo_falado(agente: str, ferramenta: str, entrada: dict | None, *,
     """'Claude Code quer rodar: git status. Aprova?' quando dá para aprovar por voz (cadeia:
     'quer rodar: touch a.txt, e se der certo, ls -l a.txt. Aprova?', todas as partes; '~' e
     '*' falados como 'til' e 'asterisco'); senão um resumo sem o texto do pedido, terminando
-    em 'Nega?'. Aprovação ≤ _LIMITE_FRASE_APROVAR (204) caracteres, garantido por
+    em 'Nega?'. Aprovação ≤ _LIMITE_FRASE_APROVAR (150) caracteres, garantido por
     _acao_comando para comandos; demais ≤ 200."""
     try:
         quem = _nome_falado(agente) or "Um agente"
