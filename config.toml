@@ -195,6 +195,18 @@ max_skills = 2
 ativo = true
 porta = 8766
 
+[permissoes]
+# Confirmação por voz dos pedidos de permissão do Claude Code (hook PermissionRequest) e do
+# Antigravity (PreToolUse em run_command). Hooks em hooks/; rota POST /permissao do mcp_voz.
+# Aprovar exige frase de lista fechada ("aprova", "pode rodar"...) e comando simples; comando
+# composto/longo, dotfiles e MCP só podem ser negados por voz. Silêncio, ruído ou dúvida = ask
+# (diálogo normal na tela). false = a rota responde ask na hora, sem falar nada.
+ativo = true
+timeout_hook = 20      # s que o servidor espera a resposta (máx. 20; o hook usa 25 e o agente 30)
+janela_escuta = 8      # s de microfone para a resposta quando não há sessão aberta
+logprob_min = -0.8     # confiança mínima do Whisper para aprovar (negar aceita até -1.3)
+voz_nuvem = true       # frases de permissão no Fish Audio: o texto do comando vai à nuvem (false = só Piper local)
+
 [rag]
 # Busca local com SQLite FTS5 sobre projetos e notas (.md/.txt) — vetores só se precisar.
 # Para incluir um vault do Obsidian depois, basta adicionar a pasta em `pastas` (ex.: "~/Notas").
