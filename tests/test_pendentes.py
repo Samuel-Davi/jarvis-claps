@@ -320,10 +320,11 @@ class TestSessaoPendentes(unittest.TestCase):
         _, falas, _, _ = self._rodar("tem confirmação pendente", [], avisos=False)
         self.assertIn(claps.PENDENTES_DESLIGADO, falas)
 
-    def test_pergunta_de_uso_ainda_vai_ao_llm(self):
-        log, falas, _, _ = self._rodar("quanto do limite eu usei", [])
+    def test_pergunta_de_uso_nao_e_pendentes(self):  # o turno "uso" (C7) está em test_uso_claude
+        log, _, chamadas, _ = self._rodar("quanto do limite eu usei", [])
         self.assertNotIn("turno: pendentes", log)
-        self.assertIn("Resposta do modelo.", falas)
+        self.assertIn("turno: uso", log)
+        self.assertEqual(chamadas, [])
 
 
 if __name__ == "__main__":

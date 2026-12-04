@@ -72,6 +72,7 @@ import skills  # noqa: E402
 import mcp_voz  # noqa: E402
 import permissoes  # noqa: E402
 import rag_fts  # noqa: E402
+import uso_claude  # noqa: E402
 
 if TYPE_CHECKING:  # só para as anotações; tela.py é importado tarde em iniciar_tela
     from tela import Tela
@@ -1875,7 +1876,18 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             ultimo[0] = time.monotonic()
             dizer(ultima_fala[0] or "Ainda não disse nada, senhor.", privado=ultima_privada[0])
             return False
-        if acoes.pergunta_status(texto) == "pendentes":  # C6; "uso" fica para o C7
+        status = acoes.pergunta_status(texto)
+        if status == "uso":  # C7: números do statusLine do Claude Code, sem LLM
+            print("  turno: uso")
+            medidas["sem_llm"] = "uso"
+            medidas["t_resposta"] = time.monotonic()
+            dizer(uso_claude.frase_uso(uso_claude.ler_uso(uso_claude.caminho_padrao()),
+                                       agora_no_fuso(fuso_p)))
+            if verboso:
+                mostrar_turno(medidas, voz)
+            ultimo[0] = time.monotonic()
+            return False
+        if status == "pendentes":  # C6
             print("  turno: pendentes")
             medidas["sem_llm"] = "pendentes"
             medidas["t_resposta"] = time.monotonic()
