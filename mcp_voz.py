@@ -35,6 +35,7 @@ import tomllib
 import urllib.error
 import urllib.request
 import uuid
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -56,6 +57,8 @@ CHAVES_ENTRADA = ("command", "CommandLine", "description", "file_path", "noteboo
                   "TargetFile", "path", "AbsolutePath", "url")
 MAX_VALOR_ENTRADA = 512
 MARCA_CORTE = "…"  # não-ASCII: permissoes.aprovavel_por_voz reprova o valor cortado
+MAX_PENDENTES_TELA = 10  # C6: pedidos que caíram na tela, só em memória
+MOTIVOS_TELA = ("voz", "timeout", "ocupado")  # ask por esses motivos = ficou na tela
 
 PASTA = Path(__file__).resolve().parent
 if str(PASTA) not in sys.path:
@@ -133,7 +136,8 @@ class ServidorAvisos:
     def __init__(self, voz, porta: int = PORTA_PADRAO,
                  em_sessao: Callable[[], bool] = lambda: False,
                  permissoes_cfg: dict | None = None,
-                 timeout_permissao: float | None = None):
+                 timeout_permissao: float | None = None,
+                 relogio: Callable[[], float] = time.monotonic):
         self._voz = voz
         self._perm_cfg = permissoes_cfg
         if timeout_permissao is None:
@@ -141,6 +145,10 @@ class ServidorAvisos:
         self.timeout_permissao = float(timeout_permissao)
         self._perm_lock = threading.Lock()
         self._pendente: _Pedido | None = None
+        self._relogio = relogio
+        self.pendentes_ttl_s = float((permissoes_cfg or {}).get("pendentes_ttl_s", 600))
+        # {origem, categoria, criado}: nunca o comando, a frase nem o cwd.
+        self._tela: deque[dict] = deque(maxlen=MAX_PENDENTES_TELA)
         self._consumidor = False
         self.tem_pedido = threading.Event()  # setado enquanto há pedido não respondido
         self._em_sessao = em_sessao
@@ -380,6 +388,27 @@ class ServidorAvisos:
         with self._perm_lock:
             return self._pendente.visao() if self._pendente is not None else None
 
+    def _registrar_tela(self, origem: str, ferramenta: str) -> None:
+        """Pedido que terminou em ask (voz, timeout, ocupado): ficou no diálogo da tela."""
+        import permissoes
+        reg = {"origem": permissoes.origem_registro(origem),
+               "categoria": permissoes.categoria(ferramenta), "criado": self._relogio()}
+        with self._perm_lock:
+            self._tela.append(reg)
+
+    def pendentes_tela(self) -> list[dict]:
+        """Cópias dos pedidos que caíram na tela nos últimos `pendentes_ttl_s` s (o Jarvis
+        não sabe quando o senhor respondeu lá)."""
+        limite = self._relogio() - self.pendentes_ttl_s
+        with self._perm_lock:
+            while self._tela and self._tela[0]["criado"] < limite:
+                self._tela.popleft()
+            return [dict(r) for r in self._tela]
+
+    def frase_pendentes(self) -> str:
+        import permissoes
+        return permissoes.frase_pendentes(self.pendentes_tela(), self._relogio())
+
     def espera_permissao(self) -> float:
         return min(self.timeout_permissao, TIMEOUT_MAX_SERVIDOR)
 
@@ -417,6 +446,8 @@ class ServidorAvisos:
             else:
                 motivo = None
         if motivo:
+            if motivo == "ocupado":
+                self._registrar_tela(origem, ferramenta)
             return self._resultado("ask", motivo)
         # Monta fora da trava (permissoes faz regex/normpath); confere de novo ao publicar.
         pedido = _Pedido.criar(origem, ferramenta, entrada, cwd)
@@ -431,6 +462,8 @@ class ServidorAvisos:
                 self._pendente = pedido
                 self.tem_pedido.set()
         if motivo:
+            if motivo == "ocupado":
+                self._registrar_tela(origem, ferramenta)
             return self._resultado("ask", motivo, pedido.categoria)
         print(f"  🔐 pedido de permissão ({pedido.categoria})")  # nunca o comando/frase/cwd
         pedido._evento.wait(self.espera_permissao())
@@ -440,6 +473,8 @@ class ServidorAvisos:
             elif pedido.decisao is None:  # defensivo: nunca allow sem responder()
                 pedido.decisao, pedido.motivo = "ask", "timeout"
             dec, motivo = pedido.decisao, pedido.motivo
+        if dec == "ask" and motivo in MOTIVOS_TELA:
+            self._registrar_tela(origem, ferramenta)
         return self._resultado(dec, motivo, pedido.categoria)
 
     @staticmethod

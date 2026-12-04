@@ -395,4 +395,51 @@ def ler_config(cfg: dict | None) -> dict:
         "logprob_min": float(_numero(sec.get("logprob_min"), -5, 0, _LOGPROB_MIN_PADRAO)),
         "frases_aprovar": frases or APROVAR_PADRAO,
         "voz_nuvem": sec.get("voz_nuvem") is True,
+        "pendentes_ttl_s": _numero(sec.get("pendentes_ttl_s"), 60, 3600, PENDENTES_TTL_PADRAO),
     }
+
+
+# ---- C6: pedidos que caíram na tela ("tem confirmação pendente?") ----------------------
+
+PENDENTES_TTL_PADRAO = 600  # s; o Jarvis não sabe quando o senhor respondeu na tela
+_NUM_FALADO = ("zero", "um", "dois", "três", "quatro", "cinco", "seis", "sete", "oito",
+               "nove", "dez")
+# Ordem fixa dos grupos na frase; "outro" = origem desconhecida.
+_ORIGENS_FALADAS = (("claude", "do Claude Code"), ("antigravity", "do Antigravity"),
+                    ("outro", "de outro agente"))
+
+
+def origem_registro(origem) -> str:
+    """Origem guardada no registro: só "claude", "antigravity" ou "outro" (nunca o texto
+    livre que o cliente mandou)."""
+    return origem if origem in ("claude", "antigravity") else "outro"
+
+
+def _num(n: int) -> str:
+    return _NUM_FALADO[n] if 0 <= n < len(_NUM_FALADO) else str(n)
+
+
+def frase_pendentes(registros, agora: float) -> str:
+    """Frase falada para os pedidos que caíram na tela: [{origem, categoria, criado}].
+    Só contagens, agentes e há quanto tempo; nunca o comando."""
+    if not registros:
+        return "Nenhuma confirmação pendente, senhor."
+    contagem = {}
+    for r in registros:
+        o = origem_registro(r.get("origem"))
+        contagem[o] = contagem.get(o, 0) + 1
+    grupos = []
+    for chave, falado in _ORIGENS_FALADAS:
+        n = contagem.get(chave, 0)
+        if not n:
+            continue
+        nome = ("pedido" if n == 1 else "pedidos") if not grupos else ""
+        grupos.append(" ".join(x for x in (_num(n), nome, falado) if x))
+    lista = grupos[0] if len(grupos) == 1 else ", ".join(grupos[:-1]) + " e " + grupos[-1]
+    minutos = int(max(0.0, agora - max(r["criado"] for r in registros)) // 60)
+    if minutos < 1:
+        ha = "há menos de um minuto"
+    else:
+        ha = f"há {_num(minutos)} {'minuto' if minutos == 1 else 'minutos'}"
+    quando = ha if len(registros) == 1 else f"o mais recente {ha}"
+    return f"Tem {lista} na tela, {quando}; responda por lá, senhor."

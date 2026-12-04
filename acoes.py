@@ -184,6 +184,44 @@ def conta(texto: str) -> str | None:
 
 
 # ---------------------------------------------------------------------------
+# Status: "tem confirmação pendente?" (C6) e "quanto do limite eu usei?" (C7)
+# ---------------------------------------------------------------------------
+
+_STATUS_PONTUACAO = re.compile(r"[^\w\s]+")
+_STATUS_BORDAS = re.compile(r"^(?:(?:jarvis|ei|ok|e ai)\s+)*|(?:\s+(?:jarvis|senhor|ai))+$")
+_PEDIDO_PERM = r"(?:pedidos?|confirmac(?:ao|oes)|permiss(?:ao|oes)|aprovac(?:ao|oes))"
+_ESPERANDO = r"(?:esperando|aguardando)"
+_QUE_ESPERA = r"(?:aprovacao|confirmacao|permissao|resposta|eu aprovar)"
+_STATUS_PENDENTES = re.compile(
+    r"(?:(?:tem|ha|existe|existem)\s+)?(?:(?:algum|alguma|alguns|algumas)\s+)?"
+    + _PEDIDO_PERM + r"\s+(?:pendentes?|na tela|" + _ESPERANDO + r"(?:\s+" + _QUE_ESPERA + r")?)"
+    r"|(?:o que|(?:tem )?(?:alguma )?coisa) (?:(?:esta|ta|tem)\s+)?" + _ESPERANDO + r"\s+"
+    + _QUE_ESPERA +
+    r"|(?:quais|que) (?:pedidos|confirmacoes|permissoes|aprovacoes)"
+    r"(?:\s+(?:estao|tem|ha))?\s+(?:pendentes|na tela|" + _ESPERANDO + r")")
+_STATUS_USO = re.compile(
+    r"quanto (?:do|de) (?:meu )?limite (?:do claude )?(?:eu )?(?:ja )?(?:usei|gastei)"
+    r"|(?:qual (?:e )?)?(?:o )?(?:meu )?uso do claude"
+    r"|quanto de tokens?(?: (?:eu )?(?:ja )?(?:usei|gastei|sobrou|resta|tenho))?"
+    r"|quando (?:renova|reseta|volta) o (?:meu )?limite(?: do claude)?")
+
+
+def pergunta_status(texto) -> str | None:
+    """"pendentes" para "tem confirmação pendente?", "uso" para "quanto do limite eu
+    usei?"; senão None. A fala inteira tem de ser a pergunta (só "jarvis"/"ei" nas
+    bordas), sem acentos e sem pontuação: frases do roteador não casam."""
+    if not isinstance(texto, str):
+        return None
+    t = _STATUS_PONTUACAO.sub(" ", _sem_acentos(texto))
+    t = _STATUS_BORDAS.sub("", " ".join(t.split()))
+    if _STATUS_PENDENTES.fullmatch(t):
+        return "pendentes"
+    if _STATUS_USO.fullmatch(t):
+        return "uso"
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Pesquisa
 # ---------------------------------------------------------------------------
 

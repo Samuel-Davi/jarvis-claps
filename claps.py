@@ -1211,6 +1211,7 @@ def responder(cfg: dict, wav: bytes | None, voz: "Voz | None" = None) -> None:
 CONFIRMACAO_PERMISSAO = {"allow": "Aprovado, senhor.", "deny": "Negado, senhor.",
                          "ask": "Deixei para confirmar na tela, senhor."}
 PERMISSAO_EXPIROU = "O pedido expirou; ficou na tela, senhor."
+PENDENTES_DESLIGADO = "A confirmação por voz está desligada, senhor."
 MIN_APOS_BIPE_PERMISSAO_S = 0.8  # o eco do "Aprova?" não pode virar resposta
 
 
@@ -1873,6 +1874,20 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             print("  turno: repetir")
             ultimo[0] = time.monotonic()
             dizer(ultima_fala[0] or "Ainda não disse nada, senhor.", privado=ultima_privada[0])
+            return False
+        if acoes.pergunta_status(texto) == "pendentes":  # C6; "uso" fica para o C7
+            print("  turno: pendentes")
+            medidas["sem_llm"] = "pendentes"
+            medidas["t_resposta"] = time.monotonic()
+            if not perm_ativa:
+                dizer(PENDENTES_DESLIGADO)
+            elif avisos.pedido_pendente() is not None:
+                atender_pedido()  # repete a frase e escuta: mesmas regras de atender_permissao
+            else:
+                dizer(avisos.frase_pendentes())  # só contagens e agentes, nunca o comando
+            if verboso:
+                mostrar_turno(medidas, voz)
+            ultimo[0] = time.monotonic()
             return False
         resolvido_e = resolver_energia(texto)
         if resolvido_e is not None:

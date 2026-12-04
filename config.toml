@@ -198,9 +198,13 @@ porta = 8766
 [permissoes]
 # Confirmação por voz dos pedidos de permissão do Claude Code (hook PermissionRequest) e do
 # Antigravity (PreToolUse em run_command). Hooks em hooks/; rota POST /permissao do mcp_voz.
-# Aprovar exige frase de lista fechada ("aprova", "pode rodar"...) e comando simples; comando
-# composto/longo, dotfiles e MCP só podem ser negados por voz. Silêncio, ruído ou dúvida = ask
+# Aprovar exige frase de lista fechada ("aprova", "pode rodar"...) e comando simples ou cadeia
+# de até 3 comandos com && (lida por inteiro); ";", pipe, redirecionamento, laços/funções,
+# comando longo, dotfiles e MCP só podem ser negados por voz. Silêncio, ruído ou dúvida = ask
 # (diálogo normal na tela). false = a rota responde ask na hora, sem falar nada.
+# "Tem confirmação pendente?": repete o pedido ativo ou diz quantos caíram na tela (só em
+# memória, sem o comando). pendentes_ttl_s (60..3600, padrão 600) = por quanto tempo um pedido
+# que caiu na tela ainda é contado (o Jarvis não sabe quando o senhor respondeu lá).
 ativo = true
 timeout_hook = 20      # s que o servidor espera a resposta (máx. 20; o hook usa 25 e o agente 30)
 janela_escuta = 8      # s de microfone para a resposta quando não há sessão aberta
