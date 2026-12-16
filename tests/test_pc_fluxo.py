@@ -470,7 +470,9 @@ class TestFluxoSessao(BaseEnergia):
 
     def test_fim_da_sessao_com_timer_armado_avisa_e_continua(self):
         saida = self._rodar_com_gravacoes(["desliga o notebook", "sim"],
-                                          ["fala", "fala"] + [None] * 200, inatividade=1.0)
+                                          ["fala", "fala"] + [None] * 200, inatividade=3.0)
+        # 3 s: com 1 s, a gravação do "sim" no microfone falso não cabia na janela com a
+        # máquina carregada (suíte completa) e a sessão acabava antes do "sim".
         self.assertIn("O desligamento continua, senhor.", saida)
         self.assertEqual(pc.desligamento_pendente(), "desligar")
         saida, _ = self._rodar(["desliga o notebook", "sim", "tchau"])
