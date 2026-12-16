@@ -293,6 +293,21 @@ mostrar_textos = false     # true = títulos da rotina e texto dos lembretes no 
                            # false = só horários (o texto pessoal não sai do PC)
 max_itens = 5              # itens de agenda e de lembretes (1–10)
 
+[notificacoes]
+# Avisa por voz quando chega mensagem de WhatsApp (notificacoes.py), lendo as notificações
+# do celular espelhadas pelo GSConnect. Antes de ligar: instale o KDE Connect no celular
+# (sincronizar notificações e permitir o WhatsApp) e a extensão GSConnect no PC.
+# Só o nome de quem mandou é falado; o texto da mensagem nunca é lido, e nada é enviado
+# nem respondido. O nome é falado pela voz configurada; com [voz.fish] ativo, o nome vai
+# para a nuvem do Fish Audio para ser sintetizado.
+ativo = false
+pacotes = ["com.whatsapp", "com.whatsapp.w4b"]
+apps = ["WhatsApp", "WhatsApp Business"]
+juntar_s = 20              # junta mensagens da mesma conversa nesta janela (segundos)
+max_por_minuto = 3         # no máximo este número de avisos por minuto
+silencio_s = 300           # depois de avisar uma conversa, as próximas mensagens dela só
+                           # se acumulam e saem num único aviso após este tempo (segundos)
+
 [pesquisa]
 # "pesquisa X", "procura X no google", "busca X na internet", "pesquisa X no YouTube":
 # abre o navegador na busca, sem o LLM. Única exceção à regra dos comandos: a consulta

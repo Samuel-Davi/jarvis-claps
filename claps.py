@@ -63,6 +63,7 @@ import acoes  # noqa: E402
 import ferramentas  # noqa: E402
 import lembretes  # noqa: E402
 import midia  # noqa: E402
+import notificacoes  # noqa: E402
 import tempo  # noqa: E402
 import briefing  # noqa: E402
 import painel  # noqa: E402
