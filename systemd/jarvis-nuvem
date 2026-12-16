@@ -1,0 +1,48 @@
+#!/bin/sh
+# Liga o jarvis-claps só na nuvem, sem usar a GPU: LLM só no Gemini (sem reserva no Ollama)
+# e Whisper na CPU ([stt] reserva). O config.toml não muda; vale até "off" ou o fim da sessão
+# do usuário (a variável fica no gerenciador do systemd --user).
+#   jarvis-nuvem         liga o modo só nuvem e reinicia o serviço
+#   jarvis-nuvem off     volta ao normal (GPU) e reinicia o serviço
+#   jarvis-nuvem status  mostra o modo atual
+
+modelo_do_jarvis() {
+    pasta=$(systemctl --user show jarvis-claps.service -p WorkingDirectory --value 2>/dev/null)
+    [ -f "$pasta/config.toml" ] || return 1
+    python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["servidor"]["modelo"])' \
+        "$pasta/config.toml" 2>/dev/null
+}
+
+modo_atual() {
+    if systemctl --user show-environment | grep -qx 'JARVIS_SO_NUVEM=1'; then
+        echo "só nuvem (sem GPU)"
+    else
+        echo "normal (GPU)"
+    fi
+}
+
+case "${1:-on}" in
+    on)
+        systemctl --user set-environment JARVIS_SO_NUVEM=1 || exit 1
+        systemctl --user restart jarvis-claps.service || exit 1
+        # Libera a VRAM: com OLLAMA_KEEP_ALIVE=-1 o modelo local ficaria carregado.
+        if modelo=$(modelo_do_jarvis) && [ -n "$modelo" ] && command -v ollama >/dev/null 2>&1; then
+            ollama stop "$modelo" >/dev/null 2>&1
+        fi
+        notify-send -i weather-overcast "Jarvis" "Modo só nuvem: GPU livre" 2>/dev/null
+        echo "Jarvis: $(modo_atual)"
+        ;;
+    off)
+        systemctl --user unset-environment JARVIS_SO_NUVEM || exit 1
+        systemctl --user restart jarvis-claps.service || exit 1
+        notify-send -i audio-input-microphone "Jarvis" "Modo normal (GPU)" 2>/dev/null
+        echo "Jarvis: $(modo_atual)"
+        ;;
+    status)
+        echo "Jarvis: $(modo_atual)"
+        ;;
+    *)
+        echo "uso: jarvis-nuvem [on|off|status]" >&2
+        exit 2
+        ;;
+esac

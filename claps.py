@@ -1092,6 +1092,21 @@ def _requisitar(req: urllib.request.Request, timeout: float) -> dict:
 _TRANSCRITOR = None  # TranscritorLocal, carregado em main() quando [stt] backend = "local"
 _ROUTINELY = None  # routinely.ClienteRoutinely, criado em main() com [routinely] ativo e o .env
 _NUVEM = None  # llm_nuvem.Gemini, criado em main() com [llm_nuvem] ativo e a chave no .env
+_SO_NUVEM = False  # --so-nuvem / JARVIS_SO_NUVEM=1: sem GPU e sem cair para o LLM local
+
+
+def aplicar_so_nuvem(cfg: dict) -> dict:
+    """Modo só nuvem: o LLM é só o Gemini (sem reserva local, nada carregado no Ollama) e o
+    Whisper roda na CPU com o modelo de [stt] reserva. Devolve uma cópia; o config.toml não muda."""
+    st = dict(cfg.get("stt", {}))
+    r = st.get("reserva") or {}
+    st.update(modelo=r.get("modelo", "small"), device="cpu",
+              compute_type=r.get("compute_type", "int8"), reserva=None)
+    nuvem = {**cfg.get("llm_nuvem", {}), "ativo": True, "estrategia": "nuvem_primeiro",
+             "pre_carregar_local": False}
+    return {**cfg, "stt": st, "llm_nuvem": nuvem}
+
+
 _ULTIMO_LLM = ""  # quem respondeu o último conversar(): "nuvem" ou "local" (só para o -v)
 
 
@@ -1156,6 +1171,9 @@ def conversar(cfg: dict, texto: str, mensagens: list[dict] | None = None,
         except llm_nuvem.SemNuvem:
             pass
     resp: object = msg
+    if msg is None and _SO_NUVEM and not so_local:
+        # Sem a reserva local: o Ollama carregaria o modelo na GPU.
+        raise RuntimeError("a nuvem não respondeu e o modo só nuvem desliga o LLM local")
     try:
         if msg is None:
             req = urllib.request.Request(
@@ -2672,7 +2690,7 @@ def _sigterm(signum, frame):
 
 
 def main() -> None:
-    global _ROUTINELY, _NUVEM
+    global _ROUTINELY, _NUVEM, _SO_NUVEM
     signal.signal(signal.SIGTERM, _sigterm)
     ap = argparse.ArgumentParser(description="Ativador por duas palmas para o OpenJarvis local.")
     ap.add_argument("--config", type=Path, default=CONFIG_PADRAO)
@@ -2696,6 +2714,8 @@ def main() -> None:
     ap.add_argument("--velocidade", type=float, metavar="V",
                     help="sobrepõe [voz] velocidade (length_scale; > 1 mais lento)")
     ap.add_argument("--sem-tela", action="store_true", help="modo sessão sem abrir a tela local")
+    ap.add_argument("--so-nuvem", action="store_true",
+                    help="sem GPU: LLM só no Gemini, Whisper na CPU (também JARVIS_SO_NUVEM=1)")
     ap.add_argument("--salvar-audio", action="store_true",
                     help="salva cada WAV enviado ao servidor em debug_audio/ (para comparar_stt.py)")
     ap.add_argument("-v", "--verboso", action="store_true", help="mostra o medidor de volume")
@@ -2705,6 +2725,11 @@ def main() -> None:
         cfg = carregar_config(args.config)
     except ValueError as e:
         sys.exit(f"Erro no config: {e}")
+    if args.so_nuvem or os.environ.get("JARVIS_SO_NUVEM") == "1":
+        os.environ["CUDA_VISIBLE_DEVICES"] = ""  # nenhuma biblioteca deste processo vê a GPU
+        cfg, _SO_NUVEM = aplicar_so_nuvem(cfg), True
+        print("  Modo só nuvem: Gemini sem reserva local, Whisper "
+              f"{cfg['stt']['modelo']} na CPU, GPU livre")
     if args.testar_servidor:
         sys.exit(0 if testar_servidor(cfg) else 1)
     if args.testar_voz is not None:
@@ -2794,7 +2819,11 @@ def main() -> None:
             if args.verboso and (aviso := verificar_perfil()):
                 print(f"  ⚠ {aviso}. Depois de editar, reinicie o servidor do OpenJarvis.")
             _NUVEM = llm_nuvem.cliente(cfg, PASTA)
-            if _NUVEM is not None:
+            if _SO_NUVEM and _NUVEM is None:
+                sys.exit("Modo só nuvem precisa da GEMINI_API_KEY no .env.")
+            if _SO_NUVEM:
+                print(f"  LLM: Gemini {_NUVEM.modelo} (sem reserva local)")
+            elif _NUVEM is not None:
                 print(f"  LLM: Gemini {_NUVEM.modelo} (reserva: {cfg['servidor']['modelo']} local)")
             carregar_stt(cfg, args.verboso)
             _ROUTINELY = routinely.cliente(cfg, PASTA)
