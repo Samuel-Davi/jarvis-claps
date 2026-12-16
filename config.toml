@@ -243,6 +243,27 @@ ignorar_s = 0.3            # ignora o começo de cada fala do Jarvis
 # pelo código, sem o LLM, no fuso de [servidor] (ou America/Manaus). Modelo: agenda.exemplo.toml.
 arquivo = "agenda.toml"        # fora do git
 
+[tempo]
+# Previsão do tempo via Open-Meteo (tempo.py), sem chave de API nem navegador.
+# Qualidade do ar / fumaça: se GOOGLE_AIR_QUALITY_KEY estiver no .env, usa a Google Air Quality
+# API (500 m, horária) com teto mensal rígido em cota_ar.json para nunca sair da cota grátis
+# (10.000/mês); sem chave, ao atingir o teto ou em falha, usa a Open-Meteo como reserva.
+# Só latitude, longitude e fuso (de [servidor]) saem para a rede; a fala nunca sai.
+ativo = true
+cidade = "Manaus"
+latitude = -3.119
+longitude = -60.022
+timeout_s = 5
+cache_min = 15
+google_max_por_mes = 8000      # teto local abaixo dos 10.000 grátis/mês (0 = desliga Google)
+
+[briefing]
+# "Bom dia, Jarvis" ou "resumo do dia" (briefing.py): rotina (Routinely) + tempo de hoje +
+# lembretes de hoje. O resumo automático da 1ª sessão do dia ([routinely]) ganha as mesmas
+# partes. A fala é privada no log; os lembretes nunca vão para a memória do LLM.
+tempo = true
+lembretes = true
+
 [filtro]
 min_caracteres = 3
 max_repeticoes = 4           # mesma palavra N vezes seguidas = alucinação
@@ -261,6 +282,16 @@ tamanho = [360, 360]       # largura e altura da janela pop-up (só com tela_che
                            # No GNOME (Wayland) a posição é do sistema; "sempre no topo": Alt+Espaço
 legenda = true             # mostra a última frase do Jarvis (o texto do usuário nunca aparece)
 legenda_segundos = 6       # some depois deste tempo
+
+[painel]
+# Painel do celular em http://127.0.0.1:8765/painel (painel.py + painel.html): relógio,
+# estado do Jarvis, tempo, agenda de hoje e próximos lembretes. Só leitura. O celular
+# chega pela USB ou pela depuração por Wi-Fi com `adb reverse` (systemd/jarvis-painel); a
+# tela continua só em 127.0.0.1.
+ativo = true
+mostrar_textos = false     # true = títulos da rotina e texto dos lembretes no painel;
+                           # false = só horários (o texto pessoal não sai do PC)
+max_itens = 5              # itens de agenda e de lembretes (1–10)
 
 [pesquisa]
 # "pesquisa X", "procura X no google", "busca X na internet", "pesquisa X no YouTube":

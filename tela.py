@@ -1,12 +1,15 @@
 """Tela local do modo sessão: HTTP só em 127.0.0.1 (stdlib), página única + SSE.
 
 GET /         -> tela.html (sem dependências externas)
+GET /painel   -> painel.html (painel do celular; via `adb reverse`, ver systemd/jarvis-painel)
+GET /painel.json -> dados do painel (painel.py): hora, tempo, agenda e lembretes
 GET /eventos  -> Server-Sent Events:
                  data: {estado, info, legenda, legenda_id, legenda_s, versao}
                  event: nivel / data: {"f": "mic"|"voz", "v": 0..1}   (até ~20 por segundo)
 
 Não há rotas de escrita, e o texto do usuário nunca sai daqui: a página recebe
-só o estado, os níveis de áudio e (se ligada) a última frase do Jarvis.
+só o estado, os níveis de áudio e (se ligada) a última frase do Jarvis. O painel só
+recebe títulos da rotina e texto dos lembretes com [painel] mostrar_textos = true.
 """
 
 from __future__ import annotations
@@ -56,6 +59,9 @@ class Tela:
         self.porta = porta
         self.url = f"http://127.0.0.1:{porta}/"
         self._html = (pasta / "tela.html").read_bytes()
+        caminho_painel = pasta / "painel.html"
+        self._painel_html = caminho_painel.read_bytes() if caminho_painel.exists() else None
+        self._dados_painel = None  # Callable[[], dict], definido com definir_painel
         self._perfil = pasta / ".chrome-tela"  # perfil próprio do Chrome (fora do git)
         self._legenda_ligada = legenda
         self._legenda_s = float(legenda_s)
@@ -116,6 +122,10 @@ class Tela:
             self._nivel_versao += 1
             self._cond.notify_all()
 
+    def definir_painel(self, fornecedor) -> None:
+        """Liga /painel.json: `fornecedor()` devolve o dict do painel (painel.dados)."""
+        self._dados_painel = fornecedor
+
     def _instantaneo(self) -> dict:
         return {"estado": self._estado, "info": self._info, "legenda": self._legenda,
                 "legenda_id": self._legenda_id, "legenda_s": self._legenda_s,
@@ -145,8 +155,27 @@ class Tela:
                     self.wfile.write(tela._html)
                 elif self.path == "/eventos":
                     self._sse()
+                elif self.path == "/painel" and tela._painel_html is not None:
+                    self._enviar(tela._painel_html, "text/html; charset=utf-8", html=True)
+                elif self.path == "/painel.json" and tela._dados_painel is not None:
+                    try:
+                        corpo = json.dumps(tela._dados_painel(), ensure_ascii=False)
+                    except Exception as e:  # nunca derruba a tela; o erro não leva texto
+                        print(f"  ⚠ painel falhou ({type(e).__name__})")
+                        self.send_error(500)
+                        return
+                    self._enviar(corpo.encode("utf-8"), "application/json; charset=utf-8")
                 else:
                     self.send_error(404)
+
+            def _enviar(self, corpo: bytes, tipo: str, html: bool = False):
+                self.send_response(200)
+                self.send_header("Content-Type", tipo)
+                self.send_header("Cache-Control", "no-store")
+                if html:
+                    self.send_header("Content-Security-Policy", _CSP)
+                self.end_headers()
+                self.wfile.write(corpo)
 
             def _sse(self):
                 self.send_response(200)

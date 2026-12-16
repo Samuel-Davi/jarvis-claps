@@ -1,0 +1,72 @@
+#!/bin/sh
+# Abre o painel do Jarvis num celular Android, pela USB ou pela depuração por Wi-Fi.
+# `adb reverse` faz o 127.0.0.1:PORTA do celular chegar no 127.0.0.1:PORTA do PC: a tela
+# continua sem escutar na rede; no Wi-Fi o tráfego vai pelo túnel do adb (pareado e cifrado).
+#   jarvis-painel                     USB: liga o túnel e abre o painel no navegador do celular
+#   jarvis-painel acordado            idem, e mantém a tela acesa enquanto estiver carregando
+#   jarvis-painel wifi IP:PORTA       Wi-Fi: conecta e abre o painel (acrescente "acordado")
+#   jarvis-painel off [IP:PORTA]      desfaz o túnel e o "acordado"
+#
+# Wi-Fi (Android 11+), uma vez só: Opções do desenvolvedor > Depuração por Wi-Fi > "Parear
+# dispositivo com código"; no PC: adb pair IP:PORTA_DO_PAREAMENTO (pede o código de 6 dígitos).
+# Depois, a cada vez: use o IP:PORTA da tela "Depuração por Wi-Fi" (muda quando o celular
+# reinicia ou troca de rede; o pareamento continua valendo). PC e celular na mesma rede.
+# A porta do painel vem de JARVIS_TELA_PORTA ou é 8765 ([tela] porta).
+
+ADB=$(command -v adb || echo "$HOME/Android/Sdk/platform-tools/adb")
+[ -x "$ADB" ] || { echo "adb não encontrado (instale o platform-tools do Android)"; exit 1; }
+PORTA=${JARVIS_TELA_PORTA:-8765}
+case "$PORTA" in *[!0-9]*|"") echo "porta inválida: $PORTA"; exit 1 ;; esac
+
+valida_alvo() {  # IP:PORTA (IPv4) ou nome:porta, sem espaços nem caracteres de shell
+    case "$1" in
+        *[!A-Za-z0-9.:-]*|"") echo "endereço inválido: $1 (use IP:PORTA)"; exit 1 ;;
+        *:*) ;;
+        *) echo "endereço sem porta: $1 (use IP:PORTA)"; exit 1 ;;
+    esac
+}
+
+abrir() {  # $1 = "acordado" ou vazio; usa $SERIAL se definido
+    adb_s() { if [ -n "$SERIAL" ]; then "$ADB" -s "$SERIAL" "$@"; else "$ADB" "$@"; fi; }
+    adb_s get-state >/dev/null 2>&1 || {
+        echo "Nenhum celular: ligue a depuração (USB ou Wi-Fi) e aceite a chave no aparelho."
+        exit 1; }
+    adb_s reverse "tcp:$PORTA" "tcp:$PORTA" >/dev/null || exit 1
+    if [ "$1" = "acordado" ]; then
+        # Wi-Fi: fica acesa enquanto carrega por qualquer fonte; USB: só na USB.
+        if [ -n "$SERIAL" ]; then adb_s shell svc power stayon true; else adb_s shell svc power stayon usb; fi
+    fi
+    adb_s shell am start -a android.intent.action.VIEW \
+        -d "http://127.0.0.1:$PORTA/painel" >/dev/null || exit 1
+    echo "Painel aberto no celular (127.0.0.1:$PORTA/painel)."
+}
+
+case "${1:-on}" in
+    on|acordado)
+        SERIAL=""
+        abrir "$1"
+        ;;
+    wifi)
+        valida_alvo "$2"
+        "$ADB" connect "$2" | grep -q "connected" || {
+            echo "Não conectou em $2: confira o IP:PORTA na tela Depuração por Wi-Fi e o pareamento."
+            exit 1; }
+        SERIAL=$2
+        abrir "$3"
+        ;;
+    off)
+        SERIAL=""
+        [ -n "$2" ] && { valida_alvo "$2"; SERIAL=$2; }
+        if [ -n "$SERIAL" ]; then
+            "$ADB" -s "$SERIAL" reverse --remove "tcp:$PORTA" 2>/dev/null
+            "$ADB" -s "$SERIAL" shell svc power stayon false
+            "$ADB" disconnect "$SERIAL" >/dev/null 2>&1
+        else
+            "$ADB" reverse --remove "tcp:$PORTA" 2>/dev/null
+            "$ADB" shell svc power stayon false
+        fi
+        echo "Túnel do painel desfeito."
+        ;;
+    *)
+        echo "uso: jarvis-painel [on|acordado|wifi IP:PORTA [acordado]|off [IP:PORTA]]"; exit 2 ;;
+esac

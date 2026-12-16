@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#02060b">
+<title>Jarvis · painel</title>
+<style>
+  :root { --fundo: #02060b; --linha: rgba(120, 220, 245, .12); --texto: #cdeef8;
+          --suave: rgba(150, 215, 235, .55); --acento: #5fd4f2; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--fundo); color: var(--texto); }
+  body { font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+         padding: max(16px, env(safe-area-inset-top)) 18px 18px;
+         display: grid; gap: 14px; grid-template-columns: 1fr; }
+  @media (orientation: landscape) and (min-width: 640px) {
+    body { grid-template-columns: 1.1fr 1fr; align-content: start; }
+    #topo { grid-row: span 2; }
+  }
+  section { border: 1px solid var(--linha); border-radius: 18px; padding: 14px 16px; }
+  h2 { margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: .3em;
+       text-transform: uppercase; color: var(--suave); }
+  #topo { display: flex; flex-direction: column; justify-content: center; gap: 6px; }
+  #hora { font-size: clamp(64px, 22vw, 132px); font-weight: 200; line-height: 1;
+          font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+  #data { color: var(--suave); font-size: 17px; }
+  #data::first-letter { text-transform: uppercase; }
+  #estado { display: inline-flex; align-items: center; gap: 10px; margin-top: 10px;
+            font-size: 12px; letter-spacing: .3em; text-transform: uppercase; color: var(--suave); }
+  #orbe { width: 14px; height: 14px; border-radius: 50%; background: var(--acento);
+          box-shadow: 0 0 12px var(--acento); opacity: .35; transition: opacity .5s, transform .15s; }
+  body[data-estado="ouvindo"] #orbe, body[data-estado="falando"] #orbe { opacity: 1; }
+  body[data-estado="pensando"] #orbe, body[data-estado="transcrevendo"] #orbe {
+    opacity: 1; animation: pulso 1s ease-in-out infinite; }
+  body[data-offline] #orbe { background: #6b7b84; box-shadow: none; }
+  @keyframes pulso { 50% { transform: scale(.6); opacity: .5; } }
+  @media (prefers-reduced-motion: reduce) { #orbe { animation: none !important; } }
+  #tempo .linha { display: flex; align-items: baseline; gap: 12px; }
+  #temp { font-size: 44px; font-weight: 300; font-variant-numeric: tabular-nums; }
+  #tempo-desc { color: var(--suave); }
+  #tempo-dia { margin-top: 4px; color: var(--suave); font-size: 14px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid var(--linha); }
+  li:first-child { border-top: 0; }
+  .h { min-width: 4.2em; font-variant-numeric: tabular-nums; color: var(--acento); }
+  .h small { display: block; font-size: 11px; letter-spacing: .08em; color: var(--suave); }
+  .vazio { color: var(--suave); font-size: 14px; }
+  #legenda { grid-column: 1 / -1; min-height: 1.4em; color: var(--suave); font-style: italic;
+             opacity: 0; transition: opacity .8s; }
+  #legenda.visivel { opacity: 1; }
+</style>
+</head>
+<body data-estado="esperando">
+<section id="topo">
+  <div id="hora">--:--</div>
+  <div id="data"></div>
+  <div id="estado" role="status" aria-live="polite"><span id="orbe"></span><span id="estado-txt">conectando</span></div>
+</section>
+<section id="tempo" hidden>
+  <h2>Tempo</h2>
+  <div class="linha"><span id="temp"></span><span id="tempo-desc"></span></div>
+  <div id="tempo-dia"></div>
+</section>
+<section>
+  <h2>Hoje</h2>
+  <ul id="agenda"></ul>
+</section>
+<section id="sec-lembretes" hidden>
+  <h2>Lembretes</h2>
+  <ul id="lembretes"></ul>
+</section>
+<div id="legenda"></div>
+<script>
+"use strict";
+// Só leitura: /painel.json (a cada 30 s) e o estado em /eventos (SSE). Todo texto entra
+// por textContent, nunca como HTML.
+const $ = (id) => document.getElementById(id);
+const ROTULOS = { esperando: "aguardando", ouvindo: "ouvindo", transcrevendo: "transcrevendo",
+                  pensando: "pensando", falando: "falando", encerrada: "aguardando" };
+
+function item(hora, texto, vazioTexto, antes) {
+  const li = document.createElement("li");
+  const h = document.createElement("span"); h.className = "h"; h.textContent = hora;
+  if (antes) { const s = document.createElement("small"); s.textContent = antes; h.prepend(s); }
+  const t = document.createElement("span"); t.textContent = texto || vazioTexto;
+  li.append(h, t);
+  return li;
+}
+
+function lista(ul, itens, montar, vazio) {
+  ul.replaceChildren();
+  if (!itens || !itens.length) {
+    const li = document.createElement("li"); li.className = "vazio"; li.textContent = vazio;
+    ul.append(li); return;
+  }
+  for (const i of itens) ul.append(montar(i));
+}
+
+function relogio() {
+  const d = new Date();
+  $("hora").textContent = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+}
+
+async function atualizar() {
+  let d;
+  try {
+    const r = await fetch("/painel.json", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    d = await r.json();
+  } catch (_) { document.body.dataset.offline = ""; return; }
+  delete document.body.dataset.offline;
+  $("data").textContent = d.data;
+  const t = d.tempo;
+  $("tempo").hidden = !t;
+  if (t) {
+    $("temp").textContent = t.agora != null ? `${t.agora}°` : "";
+    $("tempo-desc").textContent = t.descricao || "";
+    const partes = [];
+    if (t.maxima != null) partes.push(`máx ${t.maxima}°`);
+    if (t.minima != null) partes.push(`mín ${t.minima}°`);
+    if (t.chuva != null) partes.push(`chuva ${t.chuva}%`);
+    $("tempo-dia").textContent = partes.join(" · ");
+  }
+  if (d.agenda === null) lista($("agenda"), [], null, "Agenda indisponível");
+  else lista($("agenda"), d.agenda, (a) => item(a.inicio, a.titulo, `até ${a.fim}`),
+             "Nada mais hoje");
+  $("sec-lembretes").hidden = d.lembretes === null;
+  if (d.lembretes) lista($("lembretes"), d.lembretes,
+                         (l) => item(l.hora, l.texto, "lembrete", l.amanha ? "amanhã" : ""),
+                         "Nenhum lembrete até amanhã");
+}
+
+let legendaTimer = 0, legendaId = -1;
+function conectar() {
+  const es = new EventSource("/eventos");
+  es.onmessage = (ev) => {
+    const s = JSON.parse(ev.data);
+    document.body.dataset.estado = s.estado;
+    $("estado-txt").textContent = ROTULOS[s.estado] || s.estado;
+    if (s.legenda && s.legenda_id !== legendaId) {
+      legendaId = s.legenda_id;
+      $("legenda").textContent = s.legenda;
+      $("legenda").classList.add("visivel");
+      clearTimeout(legendaTimer);
+      legendaTimer = setTimeout(() => $("legenda").classList.remove("visivel"),
+                                (s.legenda_s || 6) * 1000);
+    }
+    if (s.estado === "encerrada") atualizar();  // depois de uma sessão, lembretes podem ter mudado
+  };
+  es.onerror = () => { $("estado-txt").textContent = "sem conexão"; };
+}
+
+// Tela sempre acesa enquanto o painel estiver visível (127.0.0.1 conta como contexto seguro).
+async function manterAcesa() {
+  try { if ("wakeLock" in navigator && document.visibilityState === "visible")
+          await navigator.wakeLock.request("screen"); } catch (_) {}
+}
+document.addEventListener("visibilitychange", manterAcesa);
+
+relogio(); setInterval(relogio, 1000);
+atualizar(); setInterval(atualizar, 30000);
+conectar(); manterAcesa();
+</script>
+</body>
+</html>

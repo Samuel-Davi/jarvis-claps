@@ -50,6 +50,7 @@ O áudio vem do `pw-record` (PipeWire) como PCM por pipe; enquanto espera, o pro
 | `midia.py`, `extensao-musica/` | MPRIS (`playerctl`) e ponte local para a extensão do Chrome. |
 | `mcp_voz.py` | Servidor MCP (JSON-RPC sobre stdio) + fila de avisos em `127.0.0.1:8766`. |
 | `tela.py`, `tela.html` | Servidor HTTP + SSE e visualização em canvas, sem bibliotecas nem CDN. |
+| `painel.py`, `painel.html`, `systemd/jarvis-painel` | Painel do celular (relógio, estado, tempo, agenda, lembretes) em `/painel`, só leitura, via `adb reverse` (USB ou depuração por Wi-Fi). |
 | `evals/` | Avaliação do roteador e das ferramentas. |
 | `tests/` | ~310 testes `unittest`, com microfone falso (`tests/microfone_falso.py`). |
 

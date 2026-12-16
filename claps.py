@@ -65,6 +65,7 @@ import lembretes  # noqa: E402
 import midia  # noqa: E402
 import tempo  # noqa: E402
 import briefing  # noqa: E402
+import painel  # noqa: E402
 import pc  # noqa: E402
 import routinely  # noqa: E402
 import voz_fish  # noqa: E402
