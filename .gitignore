@@ -17,6 +17,7 @@ memoria.jsonl
 rag.db
 rag.db-*
 cota_nuvem.json
+cota_ar.json
 docs/revisoes/
 .playwright-mcp/
 comandos.local.toml

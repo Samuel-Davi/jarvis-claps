@@ -63,6 +63,8 @@ import acoes  # noqa: E402
 import ferramentas  # noqa: E402
 import lembretes  # noqa: E402
 import midia  # noqa: E402
+import tempo  # noqa: E402
+import briefing  # noqa: E402
 import pc  # noqa: E402
 import routinely  # noqa: E402
 import voz_fish  # noqa: E402
@@ -1384,6 +1386,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     ultima_privada = [False]
     comandos = carregar_comandos(cfg)
     pesquisa = bool(cfg.get("pesquisa", {}).get("ativo", False))
+    tempo_ativo = bool(cfg.get("tempo", {}).get("ativo", False))
     lemb_local = repo_lembretes is None
     repo_lemb = repo_lembretes if repo_lembretes is not None else lembretes.abrir(cfg, PASTA)
     # Ferramentas de lembrete só com o repositório e o disparador (sem ele o lembrete nunca avisa).
@@ -1633,11 +1636,31 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         print("  turno: resumo do dia")  # categoria; a rotina não vai para o log
         fala = routinely.resumo(dados, aulas, agora.date(), "Hoje",
                                 a_partir_de=routinely.agora_minutos(agora))
-        dizer(fala)
-        memoria.registrar("O que eu tenho hoje?",
-                          fala + " " + routinely.lista_completa(dados, aulas, agora.date()))
+        clima, lembs = extras_briefing(agora)
+        dizer(briefing.montar([fala, clima, lembs]), privado=lembs is not None)  # lembrete fora do log
+        memoria.registrar("O que eu tenho hoje?", briefing.montar(
+            [fala + " " + routinely.lista_completa(dados, aulas, agora.date()), clima]))
         agenda_no_turno[0] = turno_n[0]
         routinely.marcar_resumo(agora.date())
+
+    def extras_briefing(agora) -> tuple[str | None, str | None]:
+        """(tempo de hoje, lembretes de hoje) para o briefing; None no que estiver
+        desligado ou fora do ar."""
+        b = cfg.get("briefing", {})
+        clima = None
+        if tempo_ativo and b.get("tempo", True):
+            clima = tempo.atender(cfg, "hoje")
+            if clima == tempo.ERRO_FALADO:
+                clima = None
+        lembs = None
+        if repo_lemb is not None and b.get("lembretes", True):
+            try:
+                itens = repo_lemb.listar_pendentes()
+            except (RuntimeError, OSError, sqlite3.Error) as e:
+                print(f"  ⚠ briefing: lembretes falharam: {type(e).__name__}")
+                itens = []
+            lembs = briefing.lembretes_hoje([(i.quando, i.texto) for i in itens], agora)
+        return clima, lembs
 
     def acao_memoria(acao: str, conteudo: str) -> tuple[str, str, bool]:
         """Pedido de memória já reconhecido; mesmo retorno de acao_local."""
@@ -1795,6 +1818,25 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                     return "lembrete criar", "Não consegui salvar esse lembrete, senhor.", False
         if pedido_mem is not None:  # "listar": depois de comando, pesquisa e conta
             return acao_memoria(*pedido_mem)
+        cidade_tempo = str(cfg.get("tempo", {}).get("cidade", "Manaus"))
+        pergunta_tempo = tempo.intencao(parte, cidade=cidade_tempo) if tempo_ativo else None
+        if pergunta_tempo is not None:
+            return "tempo", tempo.atender(cfg, pergunta_tempo), True
+        if briefing.intencao(parte):
+            # "Bom dia, Jarvis" / "resumo do dia": rotina + tempo + lembretes de hoje, a
+            # qualquer hora. A memória (vai ao LLM) leva rotina e tempo, nunca os lembretes.
+            agora_b = agora_no_fuso(cfg["servidor"].get("fuso") or "America/Manaus")
+            rotina = completa = None
+            if _ROUTINELY is not None:
+                dados_b = _ROUTINELY.obter(agora_b.date(), float(cfg["routinely"].get("espera_s", 8)))
+                if dados_b is not None:
+                    rotina = routinely.resumo(dados_b, aulas, agora_b.date(), "Hoje",
+                                              a_partir_de=routinely.agora_minutos(agora_b))
+                    completa = rotina + " " + routinely.lista_completa(dados_b, aulas, agora_b.date())
+                    routinely.marcar_resumo(agora_b.date())  # não repete na próxima sessão
+            clima, lembs = extras_briefing(agora_b)
+            guardar = briefing.montar([completa, clima]) if (completa or clima) else False
+            return "briefing", briefing.montar([rotina, clima, lembs]), guardar
         pergunta_agenda = agenda.intencao(parte)
         fuso = cfg["servidor"].get("fuso") or "America/Manaus"
         if pergunta_agenda is None and agenda.pergunta_hora(parte):
@@ -1994,7 +2036,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 i_energia = len(respostas)
             privada = privada or categoria in (
                 "memoria pendente", "memoria listar", "midia tocando", "midia tocar",
-                "lembrete listar",
+                "lembrete listar", "briefing",
             )
             print(f"  turno: {categoria}")  # categoria, nunca o texto
             categorias.append(categoria.split()[0])
@@ -2377,6 +2419,18 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
             )
             disparador_lemb = lembretes.Disparador(repo_lemb, entregador_lemb.receber)
             disparador_lemb.iniciar()
+    monitor_notif: notificacoes.Monitor | None = None
+    if avisos is None and cfg.get("notificacoes", {}).get("ativo", False):
+        print("  ⚠ notificações: precisam do [mcp_voz] ligado; recurso desligado")
+    if avisos is not None and cfg.get("notificacoes", {}).get("ativo", False):
+        monitor_notif = notificacoes.Monitor(cfg, avisos.receber)
+        monitor_notif.iniciar()
+    if tela is not None and cfg.get("painel", {}).get("ativo", False):
+        aulas_painel = agenda.carregar_agenda(PASTA / cfg.get("agenda", {}).get("arquivo", "agenda.toml"))
+        fuso_painel = cfg["servidor"].get("fuso") or "America/Manaus"
+        tela.definir_painel(lambda: painel.dados(
+            cfg, agora_no_fuso(fuso_painel), repo_lembretes=repo_lemb,
+            cliente_routinely=_ROUTINELY, aulas=aulas_painel))
     ponte_musica = midia.iniciar_ponte()
     if avisos is not None and verboso:
         print(f"  MCP voz: ouvindo avisos em 127.0.0.1:{avisos.porta}")
@@ -2599,6 +2653,8 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
                 liberar_avisos()
             print("Escutando… (Ctrl+C para sair)")
     finally:
+        if monitor_notif is not None:
+            monitor_notif.parar()
         if disparador_lemb is not None:
             disparador_lemb.parar()
         if entregador_lemb is not None:

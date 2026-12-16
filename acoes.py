@@ -285,7 +285,11 @@ def consulta_pesquisa(texto: str) -> str | None:
 _ACAO_BASE = (r"(?:abre|abra|abrir|pesquisa|pesquise|pesquisar|procura|procure|procurar|busca|"
               r"busque|buscar|calcula|calcule|calcular|quanto e|quanto da|que horas|qual a hora|"
               r"me diz a hora|me diga a hora|quais sao as aulas|quais as aulas|qual a minha proxima|"
-              r"qual minha proxima|o que eu tenho)\b")
+              r"qual minha proxima|o que eu tenho|"
+              r"como esta o tempo|como ta o tempo|como e que esta o tempo|como e que ta o tempo|"
+              r"como fica o tempo|vai chover|qual a temperatura|previsao do tempo|"
+              r"qualidade do ar|como esta a fumaca|como ta a fumaca|como e que esta a fumaca|"
+              r"como esta o ar|como ta o ar)\b")
 _ACAO_MIDIA = (r"(?:pausa|pause|para de tocar|continua a musica|continue a musica|"
                r"continua o video|continua tocando|despausa|despause|volta a tocar|"
                r"proxima musica|pula essa|pula a musica|musica anterior|volta a musica|"
