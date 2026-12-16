@@ -30,9 +30,11 @@ jarvis-claps = "claps:main"            # claps.py: def main() -> None
 jarvis-voz-mcp = "mcp_voz:main"        # mcp_voz.py: def main(argv=None) -> int (o wrapper faz sys.exit)
 
 [tool.setuptools]
-py-modules = ["claps", "sessao", "acoes", "agenda", "ferramentas", "lembretes", "llm_nuvem",
-              "mcp_voz", "memoria_fatos", "midia", "rag_fts", "routinely", "skills",
-              "stt_local", "tela", "voz_fish"]
+py-modules = ["claps", "configuracao", "microfone", "palmas", "sintese", "cliente_llm", "permissao_voz",
+              "sessao_voz", "escuta", "sessao", "acoes", "agenda",
+              "ferramentas", "lembretes", "llm_nuvem", "mcp_voz", "memoria_fatos", "midia",
+              "rag_fts", "routinely", "skills", "stt_local", "tela", "voz_fish",
+              "notificacoes", "tempo", "briefing", "painel", "pc", "permissoes", "uso_claude"]
 
 [tool.ruff]
 target-version = "py313"

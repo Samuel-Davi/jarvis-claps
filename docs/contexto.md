@@ -13,8 +13,8 @@ e falada de volta, com uma tela visual mostrando o estado. Tudo fala só com
 ```
 microfone ─ PipeWire (pw-record, PCM por pipe, nada em disco)
    │
-claps.py ── palmas: DetectorPalmas (pico curto acima de [palmas] limiar)
-   │        fala:   gravar_fala (RMS sem DC, mediana móvel, fim por silêncio)
+palmas.py ── DetectorPalmas (pico curto acima de [palmas] limiar)
+microfone.py ── gravar_fala (RMS sem DC, mediana móvel, fim por silêncio)
    ▼
 stt_local.py ── faster-whisper large-v3-turbo, GPU int8_float16, beam 5, VAD,
    │            initial_prompt = vocabulario.txt (reserva: small na CPU)
@@ -41,9 +41,17 @@ claps.py ──► tela.py (HTTP + SSE em 127.0.0.1:8765) ──► tela.html no
 
 | Arquivo | O que faz |
 |---|---|
-| `claps.py` | Programa principal: microfone, palmas, gravação da fala, voz (Piper), níveis da tela, modo sessão, medição por turno (`-v`) e CLI (`--calibrar`, `--testar-*`). |
-| `llm_nuvem.py` | Cliente do Gemini (stdlib, rota compatível com a OpenAI) com pausa por erro/cota; `claps.conversar` cai no LLM local quando ele falha. |
-| `voz_fish.py` | Cliente do TTS do Fish Audio (stdlib): stream PCM, pausa por falta de crédito ou erro, saldo da API. A reserva no Piper fica em `claps.VozComReserva`. |
+| `claps.py` | Ponto de entrada (systemd e `jarvis-claps`): CLI (`main`, `--testar-*`), `verificar_perfil`, `iniciar_tela` e fachada que reexporta os módulos abaixo (as globais de `cliente_llm` via `__getattr__`). |
+| `configuracao.py` | `config.toml`: `carregar_config`, `PASTA`, `HOST`, opener HTTP sem proxy, `salvar_valores` da calibração. |
+| `microfone.py` | `pw-record` (`Microfone`, `EscutaContinua`), bipe, `gravar_fala` e as sentinelas `PALMAS`/`PEDIDO`. Trava `JARVIS_SEM_MICROFONE`. |
+| `palmas.py` | `DetectorPalmas`, `Interruptor` (palmas durante a fala) e `--calibrar`. |
+| `sintese.py` | Voz (Piper), `VozComReserva` (Fish com reserva local), limpeza do texto e níveis da tela. |
+| `cliente_llm.py` | HTTP com o OpenJarvis (`transcrever`, `conversar`), `carregar_stt` e dona única das globais `_NUVEM`, `_ROUTINELY`, `_TRANSCRITOR`, `_SO_NUVEM`, `_ULTIMO_LLM` (use sempre `cliente_llm.X`). |
+| `permissao_voz.py` | Permissão por voz (Fase 2): `atender_permissao`, `voz_permissao`. |
+| `sessao_voz.py` | Modo sessão (`executar_sessao`, medição por turno `-v`) e turno único (`responder`). |
+| `escuta.py` | `modo_escuta`: palmas, despertar por voz, avisos do `mcp_voz`, painel e notificações. |
+| `llm_nuvem.py` | Cliente do Gemini (stdlib, rota compatível com a OpenAI) com pausa por erro/cota; `cliente_llm.conversar` cai no LLM local quando ele falha. |
+| `voz_fish.py` | Cliente do TTS do Fish Audio (stdlib): stream PCM, pausa por falta de crédito ou erro, saldo da API. A reserva no Piper fica em `sintese.VozComReserva`. |
 | `sessao.py` | Lógica sem áudio do modo sessão: normalização de texto, filtro de alucinações, comandos fixos, memória, saudação, prefixo de data. |
 | `stt_local.py` | Transcrição local com faster-whisper; modelo carregado e aquecido uma vez; áudio em memória (array numpy). |
 | `tela.py` | Servidor HTTP só em 127.0.0.1 (stdlib): `/` (página) e `/eventos` (SSE). Abre e fecha o Chrome em modo app com perfil próprio. |

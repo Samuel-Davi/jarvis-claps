@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import agenda  # noqa: E402
 import claps  # noqa: E402
+import cliente_llm  # noqa: E402
 import routinely  # noqa: E402
 from sessao import FiltroTranscricao, eh_encerramento  # noqa: E402
 from test_sessao_fluxo import CFG, rodar_sessao  # noqa: E402
@@ -108,7 +109,7 @@ class TestNaSessao(unittest.TestCase):
         ]
         for p in self.patches:
             p.start()
-        claps._ROUTINELY = _Falso(DADOS)
+        cliente_llm._ROUTINELY = _Falso(DADOS)
         self.cfg = copy.deepcopy(CFG)
         self.cfg["routinely"]["resumo_primeira_sessao"] = False
 
@@ -116,7 +117,7 @@ class TestNaSessao(unittest.TestCase):
         for p in self.patches:
             p.stop()
         self.tmp.cleanup()
-        claps._ROUTINELY = None
+        cliente_llm._ROUTINELY = None
 
     def test_pergunta_filtrada_e_agenda_inteira_na_memoria(self):
         saida, _, ao_llm = rodar_sessao(self.cfg, ["o que eu tenho hoje à noite",

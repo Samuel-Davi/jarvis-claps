@@ -1,5 +1,6 @@
 """Modo só nuvem: Whisper na CPU, Gemini sem reserva local, nada vai ao Ollama."""
 
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -8,8 +9,14 @@ from unittest import mock
 PASTA = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PASTA))
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 import claps  # noqa: E402
+import cliente_llm  # noqa: E402
 import llm_nuvem  # noqa: E402
+import rag_fts  # noqa: E402
+import routinely  # noqa: E402
+from microfone_falso import trocar  # noqa: E402
 
 CFG = {"servidor": {"porta": 8000, "modelo": "qwen3.5:4b", "max_tokens": 160,
                     "timeout_chat_s": 30, "system_prompt": "", "fuso": ""},
@@ -41,22 +48,64 @@ class ConversarSoNuvem(unittest.TestCase):
         nuvem = mock.Mock()
         nuvem.deve_usar.return_value = True
         nuvem.pedir.side_effect = llm_nuvem.SemNuvem()
-        p = mock.patch.multiple(claps, _NUVEM=nuvem, _SO_NUVEM=True)
+        p = mock.patch.multiple(cliente_llm, _NUVEM=nuvem, _SO_NUVEM=True)
         p.start()
         self.addCleanup(p.stop)
 
     def test_falha_da_nuvem_nao_cai_para_o_local(self):
-        with mock.patch.object(claps, "_requisitar") as local:
+        with mock.patch.object(cliente_llm, "_requisitar") as local:
             with self.assertRaises(RuntimeError):
                 claps.conversar(CFG, "oi")
         local.assert_not_called()
 
     def test_nuvem_respondendo_segue_normal(self):
-        claps._NUVEM.pedir.side_effect = None
-        claps._NUVEM.pedir.return_value = {"content": "Olá, senhor."}
-        with mock.patch.object(claps, "_requisitar") as local:
+        cliente_llm._NUVEM.pedir.side_effect = None
+        cliente_llm._NUVEM.pedir.return_value = {"content": "Olá, senhor."}
+        with mock.patch.object(cliente_llm, "_requisitar") as local:
             self.assertEqual(claps.conversar(CFG, "oi"), "Olá, senhor.")
         local.assert_not_called()
+
+
+class MainCriaClientes(unittest.TestCase):
+    """Segurança da Fase R3: o setup de main() grava a nuvem e o Routinely no dono
+    (cliente_llm), na ordem nuvem -> carregar_stt -> Routinely, e claps não guarda cópia."""
+
+    def test_main_deixa_nuvem_e_routinely_em_cliente_llm(self):
+        nuvem, rt = mock.Mock(modelo="gemini-teste"), mock.Mock()
+        visto = {}
+
+        def stt(cfg, verboso):  # o LLM vai para a GPU antes do Whisper: a nuvem já existe aqui
+            visto["stt"] = (cliente_llm._NUVEM, cliente_llm._ROUTINELY)
+
+        def escuta(cfg, verboso, voz, **kw):
+            visto["escuta"] = (cliente_llm._NUVEM, cliente_llm._ROUTINELY, claps._NUVEM)
+
+        cfg = {"servidor": {"fuso": "", "modelo": "qwen3.5:4b"}, "sessao": {"ativo": False}}
+        env = {k: v for k, v in os.environ.items() if k != "JARVIS_SO_NUVEM"}
+        with mock.patch.multiple(cliente_llm, _NUVEM=None, _ROUTINELY=None, _SO_NUVEM=False), \
+                mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(sys, "argv", ["claps.py", "--sem-tela"]), \
+                mock.patch.object(claps.signal, "signal"), \
+                mock.patch.object(claps.shutil, "which", return_value="/usr/bin/x"), \
+                mock.patch.object(llm_nuvem, "cliente", return_value=nuvem), \
+                mock.patch.object(routinely, "cliente", return_value=rt), \
+                mock.patch.object(rag_fts, "iniciar_indexacao", return_value=None), \
+                trocar("carregar_config", return_value=cfg), \
+                trocar("testar_servidor", return_value=True), \
+                trocar("carregar_stt", side_effect=stt), \
+                trocar("carregar_voz", return_value=None), \
+                trocar("modo_escuta", side_effect=escuta), \
+                mock.patch("builtins.print"):
+            claps.main()
+            self.assertIs(cliente_llm._NUVEM, nuvem)
+            self.assertIs(cliente_llm._ROUTINELY, rt)
+            self.assertIsNotNone(claps._NUVEM)
+        self.assertEqual(visto["stt"], (nuvem, None))  # nuvem antes do STT; Routinely depois
+        self.assertEqual(visto["escuta"], (nuvem, rt, nuvem))
+        rt.iniciar.assert_called_once()
+        for nome in claps._GLOBAIS_VIVAS:  # nenhuma cópia em claps (o __getattr__ lê o dono)
+            self.assertNotIn(nome, vars(claps))
+        self.assertIsNone(cliente_llm._NUVEM)  # restaurado
 
 
 if __name__ == "__main__":

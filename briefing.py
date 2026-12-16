@@ -1,6 +1,6 @@
 """Briefing do dia ("Bom dia, Jarvis"): junta rotina, tempo e lembretes de hoje numa fala.
 
-Funções puras: quem consulta Routinely, Open-Meteo e o banco de lembretes é o claps.py.
+Funções puras: quem consulta Routinely, Open-Meteo e o banco de lembretes é a sessão (sessao_voz.py).
 Cada parte é opcional; uma fonte fora do ar some da fala em vez de travar o briefing.
 """
 

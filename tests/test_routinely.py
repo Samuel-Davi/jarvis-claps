@@ -20,6 +20,7 @@ sys.path.insert(0, str(PASTA))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import claps  # noqa: E402
+import cliente_llm  # noqa: E402
 import routinely  # noqa: E402
 from agenda import Aula  # noqa: E402
 from test_sessao_fluxo import rodar_sessao  # noqa: E402
@@ -195,12 +196,12 @@ class TestNaSessao(unittest.TestCase):
         self.sem_toml.stop()
         self.estado.stop()
         self.tmp.cleanup()
-        claps._ROUTINELY = None
+        cliente_llm._ROUTINELY = None
 
     def test_resumo_so_na_primeira_sessao_do_dia(self):
         dados = {"blocks": [{"start": "23:58", "end": "23:59", "title": "Fim do dia"}],
                  "commitments": [], "tasksDue": []}
-        claps._ROUTINELY = _Falso(dados)
+        cliente_llm._ROUTINELY = _Falso(dados)
         saida1, _, _ = rodar_sessao(self.cfg, ["tchau"])
         saida2, _, _ = rodar_sessao(self.cfg, ["tchau"])
         self.assertIn("turno: resumo do dia", saida1)
@@ -208,19 +209,19 @@ class TestNaSessao(unittest.TestCase):
         self.assertNotIn("resumo do dia", saida2)
 
     def test_sem_resposta_tenta_na_proxima(self):
-        claps._ROUTINELY = _Falso(None)
+        cliente_llm._ROUTINELY = _Falso(None)
         saida, _, _ = rodar_sessao(self.cfg, ["tchau"])
         self.assertIn("resumo do dia adiado", saida)
         self.assertFalse(routinely.ja_resumiu(date.today()))
 
     def test_pergunta_de_amanha_usa_o_routinely(self):
-        claps._ROUTINELY = _Falso({"blocks": [], "commitments": [
+        cliente_llm._ROUTINELY = _Falso({"blocks": [], "commitments": [
             {"start": "14:00", "end": "16:00", "title": "Ciência de Dados"}], "tasksDue": []})
         self.cfg["routinely"]["resumo_primeira_sessao"] = False
         saida, _, ao_llm = rodar_sessao(self.cfg, ["quais as aulas de amanhã"])
         self.assertIn("Jarvis: Amanhã o senhor tem Ciência de Dados das catorze horas", saida)
         self.assertEqual(ao_llm, [])
-        self.assertEqual(len(claps._ROUTINELY.pedidos), 1)
+        self.assertEqual(len(cliente_llm._ROUTINELY.pedidos), 1)
 
     def test_sem_routinely_continua_o_agenda_toml(self):
         self.cfg["routinely"]["resumo_primeira_sessao"] = False

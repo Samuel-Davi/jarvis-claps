@@ -1,10 +1,10 @@
 """Eval offline e custo zero do roteador local do Jarvis (sem LLM, microfone nem rede).
 
-Mede toda a camada determinística antes do LLM usando a mesma ordem de claps.py:
+Mede toda a camada determinística antes do LLM usando a mesma ordem de sessao_voz.py:
   1. FiltroTranscricao.avaliar (descarte silencioso) e .incerta ("Não entendi")
   2. Controle de sessão: eh_encerramento, eh_parar, eh_repetir
   3. Divisão de pedidos compostos: acoes.dividir_pedidos + sessao.expandir_abrir
-  4. Despacho local (ordem de claps.acao_local):
+  4. Despacho local (ordem de sessao_voz.acao_local):
        comando:<nome> -> pesquisa -> conta -> hora -> agenda:<intencao>[:periodo] -> llm
 
 Rodar da raiz do projeto:
@@ -46,7 +46,7 @@ AGORA_MIN = 10 * 60
 
 def rotear_fala(cfg: dict, comandos: dict, filtro: FiltroTranscricao,
                 entrada: str | dict, agora_min: int = AGORA_MIN) -> list[str]:
-    """Classifica uma entrada de STT na mesma ordem de claps.executar_sessao.
+    """Classifica uma entrada de STT na mesma ordem de sessao_voz.executar_sessao.
 
     Retorna uma lista de rotas (1 item para controle/filtro/pedido simples; N itens para
     pedidos compostos):

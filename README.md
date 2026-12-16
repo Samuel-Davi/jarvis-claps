@@ -37,7 +37,15 @@ O áudio vem do `pw-record` (PipeWire) como PCM por pipe; enquanto espera, o pro
 
 | Arquivo | Papel |
 |---|---|
-| `claps.py` | Programa principal: microfone, palmas, despertar, gravação, sessão, voz, CLI de testes. |
+| `claps.py` | Ponto de entrada: CLI (`main`, `--testar-*`) e fachada que reexporta os módulos abaixo. |
+| `configuracao.py` | `config.toml`: leitura, valores padrão e gravação da calibração. |
+| `microfone.py` | `pw-record`, escuta contínua, bipe e gravação da fala até o silêncio. |
+| `palmas.py` | Detecção de duas palmas, interrupção por palmas e `--calibrar`. |
+| `sintese.py` | Voz: limpeza do texto, Piper, reserva no Fish e níveis para a tela. |
+| `cliente_llm.py` | HTTP com o OpenJarvis (STT e chat), Gemini/Routinely criados no `main` e Whisper local. |
+| `permissao_voz.py` | Pedido de permissão do Claude Code falado e respondido por voz. |
+| `sessao_voz.py` | Modo sessão (`executar_sessao`) e turno único (`responder`). |
+| `escuta.py` | Laço principal: espera palmas ou despertar por voz e abre a sessão. |
 | `stt_local.py` | faster-whisper carregado uma vez, GPU com reserva na CPU. |
 | `sessao.py` | Normalização, filtro de alucinações do Whisper, comandos fixos, memória da conversa. |
 | `skills.py`, `ferramentas.py` | Roteador de domínios (< 1 ms, sem LLM) e execução validada das ferramentas. |
