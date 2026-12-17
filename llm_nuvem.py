@@ -179,6 +179,8 @@ class Gemini:
             hoje=hoje,
         )
         self._pausado_ate = 0.0
+        self._pausa_transitoria = False  # pausa por falha (timeout, 5xx), não por cota/saldo
+        self._ultima_retentativa = float("-inf")
         self.desligado = False
 
     def disponivel(self) -> bool:
@@ -198,8 +200,24 @@ class Gemini:
         ultima = (mensagens[-1].get("content") or "") if mensagens else ""
         return len(ultima) >= self.limiar_chars  # pergunta longa
 
-    def _pausar(self, segundos: float, motivo: str) -> None:
+    def pode_retentar(self) -> bool:
+        """Se o LLM local também falhou: vale tentar a nuvem de novo agora? Só durante uma
+        pausa por falha passageira (timeout, 5xx), com cota e no máximo uma vez a cada
+        `intervalo_retentar_s` (padrão 10 s). Pausas por cota (429), saldo (402) ou chave
+        inválida são respeitadas: nunca estouram limite."""
+        if self.desligado or self.estrategia == "so_local" or not self.cota.tem_cota():
+            return False
+        agora = self._relogio()
+        if agora < self._pausado_ate and not self._pausa_transitoria:
+            return False
+        if agora - self._ultima_retentativa < float(self.cfg.get("intervalo_retentar_s", 10)):
+            return False
+        self._ultima_retentativa = agora
+        return True
+
+    def _pausar(self, segundos: float, motivo: str, transitoria: bool = False) -> None:
         self._pausado_ate = self._relogio() + segundos
+        self._pausa_transitoria = transitoria
         print(f"  ⚠ Gemini: {motivo}; LLM local por {segundos / 60:.0f} min")
 
     def pedir(self, payload: dict) -> dict:
@@ -233,12 +251,14 @@ class Gemini:
                 print(f"  ⚠ Gemini: HTTP {e.code} (confira GEMINI_API_KEY, modelo e "
                       "reasoning_effort); LLM local até reiniciar")
             else:
-                self._pausar(float(self.cfg.get("pausa_falha_s", 60)), f"HTTP {e.code}")
+                self._pausar(float(self.cfg.get("pausa_falha_s", 60)), f"HTTP {e.code}",
+                             transitoria=True)
         except (OSError, http.client.HTTPException) as e:  # URLError e timeout são OSError
             self._pausar(float(self.cfg.get("pausa_falha_s", 60)),
-                         f"sem resposta ({e.__class__.__name__})")
+                         f"sem resposta ({e.__class__.__name__})", transitoria=True)
         except (ValueError, KeyError, IndexError, TypeError):  # JSON inválido ou sem choices
-            self._pausar(float(self.cfg.get("pausa_falha_s", 60)), "resposta inesperada")
+            self._pausar(float(self.cfg.get("pausa_falha_s", 60)), "resposta inesperada",
+                         transitoria=True)
         raise SemNuvem
 
 

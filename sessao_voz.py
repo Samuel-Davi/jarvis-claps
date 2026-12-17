@@ -47,6 +47,8 @@ if TYPE_CHECKING:  # só para as anotações
 
 # Resposta local para texto que o Whisper transcreveu com confiança baixa ([filtro] min_logprob).
 NAO_ENTENDI = "Não entendi, senhor. Pode repetir?"
+# Gemini e LLM local fora do ar (cliente_llm.SemLLM): a sessão avisa e segue aberta.
+SEM_LLM = "Nenhum modelo de linguagem está disponível agora, senhor. Tento de novo na próxima pergunta."
 # Desligar/reiniciar junto com outra pergunta ("desliga o pc e cancela todos os lembretes"):
 # um "sim" serviria às duas, então a de desligar é retirada e precisa vir sozinha.
 PC_UM_DE_CADA_VEZ = ferramentas.ENERGIA_SOZINHA
@@ -817,8 +819,16 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                       f"{len(rota.ferramentas)}/{len(tools or [])} tools)")
             ferr = rota.ferramentas or None
             motivos_f = frozenset(motivos)
-            resposta = pensar(lambda: conversar(cfg, pergunta, msgs_envio,
-                                                ferramentas=ferr, motivos=motivos_f))
+            try:
+                resposta = pensar(lambda: conversar(cfg, pergunta, msgs_envio,
+                                                    ferramentas=ferr, motivos=motivos_f))
+            except cliente_llm.SemLLM as e:
+                # Gemini e local fora: avisa e segue a sessão (a próxima pergunta tenta de novo).
+                print(f"  ⚠ {e}")
+                respostas.append(SEM_LLM)
+                dizer(" ".join(respostas), privado=privada)
+                ultimo[0] = time.monotonic()
+                return False
             if resposta is None:  # interrompido pensando: nada na memória nem na fala
                 ultimo[0] = time.monotonic()
                 return False

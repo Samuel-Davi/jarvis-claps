@@ -23,6 +23,7 @@ sys.path.insert(0, str(PASTA))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import claps  # noqa: E402
+import sessao_voz  # noqa: E402
 from microfone_falso import MicrofoneFalso, trocar  # noqa: E402
 
 CFG = tomllib.loads((PASTA / "config.toml").read_text(encoding="utf-8"))
@@ -115,6 +116,22 @@ class TestFluxoSessao(unittest.TestCase):
         self.assertNotIn("agenda", registro[2]["motivos"])
 
 
+
+    def test_sem_llm_avisa_e_segue_a_sessao(self):
+        chamadas = []
+
+        def llm(_ferramentas):
+            chamadas.append(1)
+            if len(chamadas) == 1:
+                raise sessao_voz.cliente_llm.SemLLM("nenhum LLM respondeu (local: HTTP 500)")
+            return "Agora respondi."
+
+        saida, _, ao_llm = rodar_sessao(self.cfg, ["pergunta um", "pergunta dois", "tchau"],
+                                        resposta_llm=llm)
+        self.assertEqual(ao_llm, ["pergunta um", "pergunta dois"])
+        self.assertIn(sessao_voz.SEM_LLM, saida)
+        self.assertIn("Agora respondi.", saida)
+        self.assertIn("turno: encerra", saida)
 
 class TestEscutaContinua(unittest.TestCase):
     def test_microfone_aberto_uma_vez_e_volta_rapido(self):

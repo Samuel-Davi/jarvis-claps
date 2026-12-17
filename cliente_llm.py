@@ -92,6 +92,10 @@ def transcrever_servidor(cfg: dict, wav: bytes) -> dict:
     return _requisitar(req, cfg["servidor"]["timeout_transcricao_s"])
 
 
+class SemLLM(RuntimeError):
+    """Nem a nuvem nem o LLM local responderam: a sessão avisa e segue aberta."""
+
+
 def conversar(cfg: dict, texto: str, mensagens: list[dict] | None = None,
               ferramentas: list[dict] | None = None, so_local: bool = False,
               motivos: frozenset[str] = frozenset()) -> "str | dict":
@@ -126,15 +130,26 @@ def conversar(cfg: dict, texto: str, mensagens: list[dict] | None = None,
     resp: object = msg
     if msg is None and _SO_NUVEM and not so_local:
         # Sem a reserva local: o Ollama carregaria o modelo na GPU.
-        raise RuntimeError("a nuvem não respondeu e o modo só nuvem desliga o LLM local")
+        raise SemLLM("a nuvem não respondeu e o modo só nuvem desliga o LLM local")
     try:
         if msg is None:
             req = urllib.request.Request(
                 _url(cfg, "/v1/chat/completions"), data=json.dumps(payload).encode(),
                 method="POST", headers={"Content-Type": "application/json"},
             )
-            resp = _requisitar(req, s["timeout_chat_s"])
-            msg, _ULTIMO_LLM = resp["choices"][0]["message"], "local"
+            try:
+                resp = _requisitar(req, s["timeout_chat_s"])
+                msg, _ULTIMO_LLM = resp["choices"][0]["message"], "local"
+            except RuntimeError as e:
+                # Local fora do ar: tenta a nuvem de novo se a pausa dela foi só por falha
+                # passageira e há cota (pode_retentar); senão, ninguém respondeu.
+                if so_local or _NUVEM is None or not _NUVEM.pode_retentar():
+                    raise SemLLM(f"nenhum LLM respondeu (local: {e})") from None
+                try:
+                    msg, _ULTIMO_LLM = _NUVEM.pedir(payload), "nuvem"
+                except llm_nuvem.SemNuvem:
+                    raise SemLLM(f"nenhum LLM respondeu (local: {e})") from None
+                resp = msg
         if ferramentas:
             return {"content": msg.get("content") or "", "tool_calls": msg.get("tool_calls") or []}
         return msg["content"] or ""

@@ -17,6 +17,7 @@ sys.path.insert(0, str(PASTA))
 sys.path.insert(0, str(PASTA / "tests"))
 
 import claps  # noqa: E402
+import cliente_llm  # noqa: E402
 from microfone_falso import trocar  # noqa: E402
 import llm_nuvem  # noqa: E402
 
@@ -166,6 +167,33 @@ class TestGemini(unittest.TestCase):
         self.assertTrue(g.disponivel())
 
 
+class TestRetentar(unittest.TestCase):
+    """pode_retentar: com o local fora, volta à nuvem só em pausa passageira e sem estourar cota."""
+
+    def test_pausa_por_falha_permite_uma_vez_a_cada_intervalo(self):
+        rel = Relogio()
+        g = gemini(mock.Mock(side_effect=TimeoutError()), rel)
+        with mock.patch("builtins.print"), self.assertRaises(llm_nuvem.SemNuvem):
+            g.pedir({"messages": []})
+        self.assertFalse(g.disponivel())
+        self.assertTrue(g.pode_retentar())
+        self.assertFalse(g.pode_retentar())  # logo em seguida: não martela a API
+        rel.t += 10
+        self.assertTrue(g.pode_retentar())
+
+    def test_429_402_e_chave_invalida_nao_retentam(self):
+        for erro in (erro_http(429), erro_http(402), erro_http(401)):
+            g = gemini(mock.Mock(side_effect=erro))
+            with mock.patch("builtins.print"), self.assertRaises(llm_nuvem.SemNuvem):
+                g.pedir({"messages": []})
+            self.assertFalse(g.pode_retentar(), erro.code)
+
+    def test_sem_cota_nao_retenta(self):
+        g = gemini(mock.Mock())
+        with mock.patch.object(g.cota, "tem_cota", return_value=False):
+            self.assertFalse(g.pode_retentar())
+
+
 class TestResetHorarioDeVerao(unittest.TestCase):
     """O reset é à meia-noite do Pacífico; em dia de virada o dia tem 23 h ou 25 h reais."""
 
@@ -284,6 +312,35 @@ class TestConversar(unittest.TestCase):
         self.assertEqual(claps._ULTIMO_LLM, "local")
         self.rodar(g)
         self.assertEqual(abrir.call_count, 1)  # na pausa, nem tenta a nuvem
+
+    def rodar_local_fora(self, nuvem, **kw):
+        def requisitar(req, timeout):
+            raise RuntimeError("HTTP 500 em http://127.0.0.1:8000/v1/chat/completions")
+
+        with trocar("_NUVEM", nuvem), \
+                trocar("_requisitar", requisitar), mock.patch("builtins.print"):
+            return claps.conversar(CFG, "oi", **kw)
+
+    def test_local_fora_retenta_a_nuvem_em_pausa_passageira(self):
+        rel = Relogio()
+        respostas = [TimeoutError(), resposta({"content": "nuvem de novo"})]
+        abrir = mock.Mock(side_effect=respostas)
+        g = gemini(abrir, rel)
+        self.assertEqual(self.rodar_local_fora(g), "nuvem de novo")
+        self.assertEqual(abrir.call_count, 2)  # timeout, local 500, nova tentativa
+        self.assertEqual(claps._ULTIMO_LLM, "nuvem")
+
+    def test_nenhum_llm_levanta_sem_llm(self):
+        abrir = mock.Mock(side_effect=erro_http(429))
+        g = gemini(abrir)
+        with self.assertRaises(cliente_llm.SemLLM) as ctx:
+            self.rodar_local_fora(g)
+        self.assertIsInstance(ctx.exception, RuntimeError)  # o modo_escuta ainda pega
+        self.assertEqual(abrir.call_count, 1)  # 429: não insiste
+        with self.assertRaises(cliente_llm.SemLLM):
+            self.rodar_local_fora(None)
+        with self.assertRaises(cliente_llm.SemLLM):  # pré-carga do local nunca vai à nuvem
+            self.rodar_local_fora(gemini(mock.Mock()), so_local=True)
 
     def test_so_local_pula_a_nuvem(self):
         abrir = mock.Mock()
