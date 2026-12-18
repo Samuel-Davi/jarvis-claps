@@ -116,7 +116,8 @@ def iniciar_tela(cfg: dict) -> "Tela | None":
         tela = Tela(int(t.get("porta", 8765)), PASTA, legenda=bool(t.get("legenda", True)),
                     legenda_s=float(t.get("legenda_segundos", 6)),
                     tela_cheia=bool(t.get("tela_cheia", False)),
-                    tamanho=tuple(t.get("tamanho", (360, 360))))
+                    tamanho=tuple(t.get("tamanho", (360, 360))),
+                    pedido_s=float(cfg.get("faixa", {}).get("mostrar_pedido_s", 0)))
         tela.iniciar()
     except (OSError, ValueError) as e:
         print(f"⚠ Tela indisponível: {e}. Seguindo sem tela.")

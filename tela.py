@@ -6,10 +6,14 @@ GET /painel.json -> dados do painel (painel.py): hora, tempo, agenda e lembretes
 GET /eventos  -> Server-Sent Events:
                  data: {estado, info, legenda, legenda_id, legenda_s, versao}
                  event: nivel / data: {"f": "mic"|"voz", "v": 0..1}   (até ~20 por segundo)
+GET /faixa    -> o mesmo SSE para a faixa do topo (extensao-gnome/jarvis-faixa@jarvis-claps),
+                 com `pedido`, `pedido_id` e `pedido_s` a mais.
 
-Não há rotas de escrita, e o texto do usuário nunca sai daqui: a página recebe
-só o estado, os níveis de áudio e (se ligada) a última frase do Jarvis. O painel só
-recebe títulos da rotina e texto dos lembretes com [painel] mostrar_textos = true.
+Não há rotas de escrita. A página e o painel (/eventos) recebem só o estado, os níveis
+de áudio e (se ligada) a última frase do Jarvis, nunca o texto do usuário. Só a /faixa
+pode levar o pedido transcrito, e só com [faixa] mostrar_pedido_s > 0 (fala privada já
+chega mascarada). O painel só recebe títulos da rotina e texto dos lembretes com
+[painel] mostrar_textos = true.
 """
 
 from __future__ import annotations
@@ -53,7 +57,7 @@ def _posicao_pop_up(largura: int) -> tuple[int, int] | None:
 class Tela:
     def __init__(self, porta: int, pasta: Path, *, legenda: bool = True,
                  legenda_s: float = 6.0, tela_cheia: bool = True,
-                 tamanho: tuple[int, int] = (360, 360)):
+                 tamanho: tuple[int, int] = (360, 360), pedido_s: float = 0.0):
         if not 1024 <= porta <= 65535:
             raise ValueError(f"porta da tela inválida: {porta}")
         self.porta = porta
@@ -76,6 +80,9 @@ class Tela:
         self._info = ""
         self._legenda = ""
         self._legenda_id = 0
+        self._pedido_s = max(0.0, float(pedido_s))  # 0 = o pedido nunca é guardado
+        self._pedido = ""
+        self._pedido_id = 0
         self._nivel = {"f": "mic", "v": 0.0}
         self._nivel_versao = 0
         self._nivel_t = 0.0
@@ -98,8 +105,16 @@ class Tela:
             self._mudou()
 
     def mensagem(self, quem: str, texto: str) -> None:
-        """Só a fala do Jarvis vira legenda; o texto do usuário é descartado."""
-        if quem != "jarvis" or not self._legenda_ligada:
+        """A fala do Jarvis vira legenda. O texto do usuário é descartado, salvo com
+        `pedido_s` > 0: aí vai só para a /faixa, por `pedido_s` segundos."""
+        if quem != "jarvis":
+            if self._pedido_s > 0:
+                with self._cond:
+                    self._pedido = texto
+                    self._pedido_id += 1
+                    self._mudou()
+            return
+        if not self._legenda_ligada:
             return
         with self._cond:
             self._legenda = texto
@@ -109,6 +124,7 @@ class Tela:
     def limpar(self) -> None:
         with self._cond:
             self._legenda = ""
+            self._pedido = ""
             self._mudou()
 
     def nivel(self, fonte: str, valor: float) -> None:
@@ -126,10 +142,14 @@ class Tela:
         """Liga /painel.json: `fornecedor()` devolve o dict do painel (painel.dados)."""
         self._dados_painel = fornecedor
 
-    def _instantaneo(self) -> dict:
-        return {"estado": self._estado, "info": self._info, "legenda": self._legenda,
+    def _instantaneo(self, com_pedido: bool = False) -> dict:
+        snap = {"estado": self._estado, "info": self._info, "legenda": self._legenda,
                 "legenda_id": self._legenda_id, "legenda_s": self._legenda_s,
                 "versao": self._versao}
+        if com_pedido:
+            snap |= {"pedido": self._pedido, "pedido_id": self._pedido_id,
+                     "pedido_s": self._pedido_s}
+        return snap
 
     # --- servidor HTTP ----------------------------------------------------
 
@@ -155,6 +175,8 @@ class Tela:
                     self.wfile.write(tela._html)
                 elif self.path == "/eventos":
                     self._sse()
+                elif self.path == "/faixa":
+                    self._sse(com_pedido=True)
                 elif self.path == "/painel" and tela._painel_html is not None:
                     self._enviar(tela._painel_html, "text/html; charset=utf-8", html=True)
                 elif self.path == "/painel.json" and tela._dados_painel is not None:
@@ -177,7 +199,7 @@ class Tela:
                 self.end_headers()
                 self.wfile.write(corpo)
 
-            def _sse(self):
+            def _sse(self, com_pedido: bool = False):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
@@ -189,7 +211,8 @@ class Tela:
                             tela._cond.wait_for(
                                 lambda: tela._parando or tela._versao != visto
                                 or tela._nivel_versao != visto_nivel, timeout=15)
-                            snap = tela._instantaneo() if tela._versao != visto else None
+                            snap = (tela._instantaneo(com_pedido)
+                                    if tela._versao != visto else None)
                             nivel = dict(tela._nivel) if tela._nivel_versao != visto_nivel else None
                             visto, visto_nivel = tela._versao, tela._nivel_versao
                         partes = []

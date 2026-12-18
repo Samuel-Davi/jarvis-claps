@@ -1,0 +1,7 @@
+{
+  "uuid": "jarvis-faixa@jarvis-claps",
+  "name": "Jarvis — faixa",
+  "description": "Faixa no topo da tela com o estado do Jarvis (jarvis-claps). Só leitura: lê http://127.0.0.1:8765/faixa.",
+  "shell-version": ["50"],
+  "version-name": "1"
+}

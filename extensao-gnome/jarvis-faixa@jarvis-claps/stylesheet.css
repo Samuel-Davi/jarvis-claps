@@ -1,0 +1,30 @@
+/* Faixa do Jarvis: pílula escura no topo central ("ilha"). */
+.jarvis-faixa {
+  background-color: rgba(12, 12, 14, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 20px;
+  padding: 7px 14px;
+  min-width: 220px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  transition-duration: 150ms;
+}
+.jarvis-faixa.ociosa { min-width: 0; padding: 4px 12px; }
+.jarvis-faixa.com-voz { border-color: rgba(90, 225, 130, 0.85); }
+
+.jarvis-linha { spacing: 10px; }
+
+.jarvis-ponto { width: 8px; height: 8px; border-radius: 4px; background-color: #8a8a8f; }
+.jarvis-ponto.ouvindo { background-color: #ff453a; }
+.jarvis-ponto.transcrevendo,
+.jarvis-ponto.pensando { background-color: #ffd60a; }
+.jarvis-ponto.falando { background-color: #5ae182; }
+.jarvis-ponto.encerrada { background-color: #636366; }
+.jarvis-ponto.tocando { background-color: #5ae182; }
+
+.jarvis-rotulo { color: #f2f2f7; font-size: 10.5pt; font-weight: 500; }
+.jarvis-faixa.ociosa .jarvis-rotulo { color: #c7c7cc; font-size: 9.5pt; }
+
+.jarvis-barras { spacing: 3px; }
+.jarvis-barra { width: 3px; min-height: 3px; border-radius: 2px; background-color: #f2f2f7; }
+
+.jarvis-legenda { color: #e5e5ea; font-size: 10pt; padding-top: 6px; }

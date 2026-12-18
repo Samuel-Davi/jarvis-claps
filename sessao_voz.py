@@ -633,7 +633,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         mascara = fala_privada(texto)
         print(f"  Você: {mascara if mascara is not None else texto}")
         if tela is not None:
-            tela.mensagem("voce", texto)
+            tela.mensagem("voce", mascara if mascara is not None else texto)
         # Desligamento armado: "cancela"/"para"/"pode parar" desarmam ANTES de tudo (até do
         # encerramento e do eh_parar) e zeram as outras pendências.
         if pc.desligamento_pendente() is not None and pc.eh_cancelar_desligamento(texto):
@@ -991,7 +991,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 mascara_inc = fala_privada(texto)
                 print(f"  Você: {mascara_inc if mascara_inc is not None else texto}")
                 if tela is not None:
-                    tela.mensagem("voce", texto)
+                    tela.mensagem("voce", mascara_inc if mascara_inc is not None else texto)
                 print("  turno: incerto")  # categoria; o valor só no -v
                 if verboso:
                     print(f"  (logprob {r['logprob']:.2f} < {filtro.min_logprob:.2f})")
