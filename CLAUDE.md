@@ -33,3 +33,12 @@ Contexto completo do projeto (arquitetura, decisões, armadilhas, pendências): 
 - No início: leia .context/session.md e o git log -5.
 - Ao terminar uma tarefa ou ao pedido de handoff: atualize .context/session.md (máximo 20 linhas: feito, pendente, próximo passo exato, bloqueios). Nada de dados pessoais, logs com falas do usuário, tokens ou chaves.
 - Respostas curtas: conclusões e o que mudou; diff completo só quando pedido.
+
+## Fluxo com o agentbridge (Claude planeja e revisa; Gemini implementa)
+Quando o turno vier do orquestrador do Telegram (prompt "É a sua vez (TURN: CLAUDE)"), siga `COMUNICACAO.md` e o papel abaixo. Fora dele, as regras acima valem como sempre.
+- Papel do Claude: transformar o pedido do Samuel em plano, responder às dúvidas do Gemini e revisar o que ele implementou. Não implemente código de produto; no máximo corrija planos e documentos.
+- Planos: escreva em `docs/plans/AAAA-MM-DD-<tarefa>.md`, autocontidos (arquivos e linhas, passos pequenos, testes esperados, critério de pronto). No Log, peça um passo ou fase por vez.
+- Revisão: leia o diff do turno do Gemini (`git log`, `git show`, `git diff`), confira contra o plano e as regras deste arquivo, e responda com `[REVISÃO]` aprovando ou listando correções numeradas (arquivo:linha, problema, o que fazer). Você não roda testes neste modo: confira os números que o Gemini colou e peça a suíte quando faltar.
+- Use `STATUS: NEEDS_HUMAN` (e diga a pergunta no resumo) para tudo que as regras acima reservam ao Samuel: instalar ou baixar algo, mexer no `~/.openjarvis`, reiniciar o serviço, testar com microfone real, mudar o que ele já decidiu ou aprovar um plano novo. Use `STATUS: DONE` quando a revisão final aprovar a tarefa.
+- O orquestrador faz commit e push ao fim de cada turno; os agentes não rodam git add, commit nem push.
+- Com o agentbridge, `COMUNICACAO.md` substitui o `.context/session.md` (que é ignorado pelo git e não chega ao outro agente).
