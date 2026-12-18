@@ -32,7 +32,7 @@ from cliente_llm import conversar, transcrever  # noqa: E402
 from configuracao import PASTA  # noqa: E402
 from microfone import (PALMAS, PEDIDO, EscutaContinua, Microfone, fone_conectado,  # noqa: E402
                        gravar_fala, salvar_wav_debug, tocar_bipe)
-from palmas import DetectorPalmas, Interruptor  # noqa: E402
+from palmas import DetectorPalmas, Interruptor, limiar_palmas  # noqa: E402
 from permissao_voz import atender_permissao, voz_permissao  # noqa: E402
 from sessao import (FiltroTranscricao, Memoria, achar_comando, afirma_acao, agora_no_fuso,  # noqa: E402
                     carregar_comandos, com_data, eh_desarmar, eh_encerramento, eh_parar,
@@ -279,7 +279,8 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     def novo_interruptor() -> Interruptor:
         modo = it.get("voz", "fone")
         com_voz = modo == "sempre" or (modo == "fone" and fone_conectado() is True)
-        return Interruptor(cfg, com_voz, mic.taxa, mic.amostras_bloco)
+        return Interruptor(cfg, com_voz, mic.taxa, mic.amostras_bloco,
+                           limiar_palmas=det.limiar)
 
     def avisar_interrupcao(motivo: str, quando: str) -> None:
         print(f"  ✋ interrompido ({motivo}, {quando})")
@@ -904,6 +905,8 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     else:
         mic = EscutaContinua(Microfone(cfg), fila_max_s)
         fim_transitorio = time.monotonic() + float(g["descartar_abertura_s"])
+    # Microfone interno (sem fone): limiar próprio para encerrar/interromper por palmas.
+    det.limiar = limiar_palmas(cfg, getattr(mic, "mic", None))
     try:
         encerrar = False
         if pedido_inicial:

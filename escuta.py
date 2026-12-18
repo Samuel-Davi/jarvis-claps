@@ -23,7 +23,7 @@ from cliente_llm import _stt_em_cpu, transcrever  # noqa: E402
 from configuracao import PASTA  # noqa: E402
 from microfone import (CapturaFala, Microfone, gravar_fala, medir, posicionar_apos_bipe,  # noqa: E402
                        salvar_wav_debug)
-from palmas import DetectorPalmas  # noqa: E402
+from palmas import DetectorPalmas, limiar_palmas  # noqa: E402
 from permissao_voz import atender_permissao, voz_permissao  # noqa: E402
 from sessao import FiltroTranscricao, agora_no_fuso, eh_despertar  # noqa: E402
 from sessao_voz import executar_sessao, responder  # noqa: E402
@@ -132,8 +132,10 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
                 # encheriam o pipe). `espera` (>= transitório de abertura) é descartado.
                 with Microfone(cfg) as mic:
                     sem_fone = getattr(mic, "sem_fone", "")
+                    det.limiar = limiar_palmas(cfg, mic)
                     if sem_fone:
-                        print(f"  🎙  microfone: {'interno (sem fone)' if mic.alvo else 'padrão'}")
+                        print(f"  🎙  microfone: {'interno (sem fone)' if mic.alvo else 'padrão'}"
+                              f", limiar das palmas {det.limiar:.2f}")
                     mic.descartar(espera)
                     det.reiniciar()
                     captura = CapturaFala(
@@ -252,7 +254,12 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
                         continue
                     if verboso:
                         print()
-                    print("🎙  Despertado por voz!" if ativou_por_voz else "👏👏 Ativado!")
+                    if ativou_por_voz:
+                        print("🎙  Despertado por voz!")
+                    else:  # só números: calibra o limiar pelos disparos reais
+                        picos = getattr(det, "picos", None)
+                        print("👏👏 Ativado!" + (f" (picos {picos[0]:.2f} / {picos[1]:.2f}, "
+                                                f"limiar {det.limiar:.2f})" if picos else ""))
                     # Nos dois modos: avisos novos esperam o fim do atendimento.
                     sessao_ativa.set()
                     if not em_sessao:  # modo antigo: duas palmas = uma pergunta

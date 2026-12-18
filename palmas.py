@@ -20,8 +20,21 @@ from microfone import Microfone, MedianaMovel, medir, suavizar  # noqa: E402
 # Detecção de palmas
 # ---------------------------------------------------------------------------
 
+def limiar_palmas(cfg: dict, mic=None) -> float:
+    """[palmas] limiar_sem_fone quando `mic` (um Microfone já aberto) caiu no microfone
+    interno ([audio] microfone_sem_fone); senão [palmas] limiar. O interno fica junto do
+    teclado e da mesa: com o limiar do fone, teclas e sílabas fortes viram "duas palmas"."""
+    p = cfg["palmas"]
+    sem_fone = getattr(mic, "sem_fone", "")
+    if sem_fone and getattr(mic, "alvo", "") == sem_fone and "limiar_sem_fone" in p:
+        return float(p["limiar_sem_fone"])
+    return float(p["limiar"])
+
+
 class DetectorPalmas:
-    """Duas palmas = dois picos curtos acima do limiar, separados por [min, max] s."""
+    """Duas palmas = dois picos curtos acima do limiar, separados por [min, max] s.
+
+    Ao detectar, `picos` guarda o maior valor de cada uma das duas palmas (para o log)."""
 
     def __init__(self, cfg: dict):
         p = cfg["palmas"]
@@ -29,16 +42,20 @@ class DetectorPalmas:
         self.dur_max = p["duracao_max_ms"] / 1000
         self.int_min = float(p["intervalo_min_s"])
         self.int_max = float(p["intervalo_max_s"])
+        self.picos: tuple[float, float] | None = None
         self.reiniciar()
 
     def reiniciar(self) -> None:
         self.inicio_pico: float | None = None
         self.pico_longo = False
         self.ultima_palma: float | None = None
+        self._pico_max = 0.0  # maior pico da palma em curso
+        self._pico_ultima = 0.0  # maior pico da palma anterior
 
     def processar(self, pico: float, t: float) -> bool:
         """Recebe o pico do bloco que começa em `t`. Retorna True ao detectar duas palmas."""
         if pico >= self.limiar:
+            self._pico_max = max(self._pico_max, pico)
             if self.inicio_pico is None:
                 self.inicio_pico = t
             elif t - self.inicio_pico > self.dur_max:
@@ -47,8 +64,8 @@ class DetectorPalmas:
 
         if self.inicio_pico is None:
             return False
-        inicio, longo = self.inicio_pico, self.pico_longo
-        self.inicio_pico, self.pico_longo = None, False
+        inicio, longo, valor = self.inicio_pico, self.pico_longo, self._pico_max
+        self.inicio_pico, self.pico_longo, self._pico_max = None, False, 0.0
         if longo:
             self.ultima_palma = None
             return False
@@ -59,8 +76,10 @@ class DetectorPalmas:
                 return False  # eco/rebote da mesma palma
             if intervalo <= self.int_max:
                 self.ultima_palma = None
+                self.picos = (self._pico_ultima, valor)
                 return True
         self.ultima_palma = inicio
+        self._pico_ultima = valor
         return False
 
 
@@ -73,9 +92,12 @@ class Interruptor:
     suavizado visto (`rms_max`), para calibrar o limiar pelo -v.
     """
 
-    def __init__(self, cfg: dict, voz: bool, taxa: int, amostras_bloco: int):
+    def __init__(self, cfg: dict, voz: bool, taxa: int, amostras_bloco: int,
+                 limiar_palmas: float | None = None):
         it = cfg.get("interrupcao", {})
         self.palmas = DetectorPalmas(cfg) if it.get("palmas", True) else None
+        if self.palmas is not None and limiar_palmas is not None:
+            self.palmas.limiar = limiar_palmas
         self.voz = voz
         self.limiar = float(it.get("limiar_voz", 0.045))
         bloco_s = amostras_bloco / taxa
