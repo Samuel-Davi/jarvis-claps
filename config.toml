@@ -12,6 +12,9 @@ microfone_sem_fone = "alsa_input.pci-0000_74_00.6.HiFi__Mic1__source"
 
 [palmas]
 limiar = 0.25              # pico mínimo para contar como palma (ajuste com --calibrar)
+limiar_sem_fone = 0.5      # o mesmo, no microfone interno ([audio] microfone_sem_fone): ele
+                           # fica junto do teclado/mesa e dispara à toa com 0.25. Ajuste pelos
+                           # "picos" que o log mostra a cada "👏👏 Ativado!"
 duracao_max_ms = 120       # a palma precisa voltar abaixo do limiar em até isso (som curto)
 intervalo_min_s = 0.2      # tempo mínimo entre a 1ª e a 2ª palma
 intervalo_max_s = 1.0      # tempo máximo entre a 1ª e a 2ª palma
@@ -22,7 +25,7 @@ espera_apos_ativar_s = 2.0 # ignora palmas por este tempo ao (re)abrir o microfo
 # Acordar por voz após a 1ª sessão aberta por palmas (RMS + Silero VAD + Whisper já carregado).
 # Fala recusada não entra no log; se o STT cair para a CPU, o despertar por voz desliga sozinho.
 ativo = true
-apos_palmas = true             # true = só arma depois da 1ª sessão por palmas (zera ao reiniciar)
+apos_palmas = false            # true = só arma depois da 1ª sessão por palmas (zera ao reiniciar)
 palavras = ["jarvis", "jarves", "jarviz", "javis", "djarvis"]
 silencio_rms = 0.022           # um pouco mais sensível que [gravacao] para "Jarvis" em voz normal
 silencio_s = 0.8               # espera menos silêncio que a sessão para acordar mais rápido
@@ -127,6 +130,7 @@ vad = true                 # só no local: o Silero VAD (já vem no faster-whisp
 ativo = true              # true = duas palmas abrem uma conversa contínua; false = uma pergunta
 inatividade_s = 20         # encerra após este tempo sem fala aceita
 max_trocas = 10            # pares pergunta/resposta mantidos na memória da sessão
+abertura = "rapida"        # "rapida" = só o bipe e já ouve; "completa" = fala a saudação antes
 bipe_ouvindo = true        # bipe curto quando volta a ouvir (o bipe é descartado da gravação)
 eco_s = 0.4                # o microfone fica aberto; descarta a fala do Jarvis e mais isto (eco)
 fila_max_s = 2.0           # áudio guardado enquanto a gravação não consome (os mais antigos saem)
@@ -205,7 +209,7 @@ porta = 8766
 # "Tem confirmação pendente?": repete o pedido ativo ou diz quantos caíram na tela (só em
 # memória, sem o comando). pendentes_ttl_s (60..3600, padrão 600) = por quanto tempo um pedido
 # que caiu na tela ainda é contado (o Jarvis não sabe quando o senhor respondeu lá).
-ativo = true
+ativo = false
 timeout_hook = 20      # s que o servidor espera a resposta (máx. 20; o hook usa 25 e o agente 30)
 janela_escuta = 8      # s de microfone para a resposta quando não há sessão aberta
 logprob_min = -0.8     # confiança mínima do Whisper para aprovar (negar aceita até -1.3)
@@ -276,12 +280,19 @@ alucinacoes = ["legendas pela comunidade amara.org", "obrigado por assistir",
 [tela]
 ativo = true               # só é usada com [sessao] ativo = true
 porta = 8765               # só em 127.0.0.1
-abrir_janela = true        # Chrome --app (perfil próprio em .chrome-tela/); senão xdg-open
+abrir_janela = false       # true = Chrome --app (perfil próprio em .chrome-tela/); false = só a faixa do GNOME
 tela_cheia = false         # true = --start-fullscreen (sai com F11); nunca --kiosk
 tamanho = [360, 360]       # largura e altura da janela pop-up (só com tela_cheia = false).
                            # No GNOME (Wayland) a posição é do sistema; "sempre no topo": Alt+Espaço
 legenda = true             # mostra a última frase do Jarvis (o texto do usuário nunca aparece)
 legenda_segundos = 6       # some depois deste tempo
+
+[faixa]
+# Faixa no topo da tela: extensão do GNOME Shell em extensao-gnome/jarvis-faixa@jarvis-claps
+# (instalação no README dela). Lê o SSE /faixa da [tela] (127.0.0.1); sem cliques na v1.
+# Com a faixa instalada, use [tela] abrir_janela = false (o Chrome da sessão fica redundante).
+mostrar_pedido_s = 0       # >0 = mostra o que o senhor disse na faixa por este tempo (só a
+                           # /faixa; nunca no painel nem no log; fala privada vai mascarada)
 
 [painel]
 # Painel do celular em http://127.0.0.1:8765/painel (painel.py + painel.html): relógio,
@@ -300,7 +311,7 @@ max_itens = 5              # itens de agenda e de lembretes (1–10)
 # Só o nome de quem mandou é falado; o texto da mensagem nunca é lido, e nada é enviado
 # nem respondido. O nome é falado pela voz configurada; com [voz.fish] ativo, o nome vai
 # para a nuvem do Fish Audio para ser sintetizado.
-ativo = false
+ativo = true
 pacotes = ["com.whatsapp", "com.whatsapp.w4b"]
 apps = ["WhatsApp", "WhatsApp Business"]
 juntar_s = 20              # junta mensagens da mesma conversa nesta janela (segundos)
@@ -425,4 +436,4 @@ ativo = true
 atraso_desligar = 10
 # true = "desliga/reinicia o notebook" só loga "simulado: poweroff|reboot" (não chama o
 # gnome-session). Ausente também simula; só false (depois de testar por voz) desliga de verdade.
-simular_desligar = true
+simular_desligar = false
