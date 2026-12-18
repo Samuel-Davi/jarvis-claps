@@ -92,23 +92,24 @@ Baseado na arquitetura atual (Ubuntu + GNOME Wayland + PipeWire + OpenJarvis/Oll
 
 ### Fase 1 — Ganhos rápidos (alto uso diário, baixo risco)
 - [x] Ativação por palavra de despertar (`"Jarvis"`) após a 1ª sessão iniciada por palmas (usando RMS + Silero VAD + Whisper local, mantendo palmas como alternativa e comando para voltar ao modo "só palmas").
-- [ ] Suporte a `comandos.local.toml` (fora do git) para adicionar mais sites e apps pessoais.
-- [ ] Multi-pesquisa por site (`[pesquisa.sites]`: YouTube, GitHub, Wikipedia, Spotify, etc.).
-- [ ] Controle universal de mídia via MPRIS (`playerctl`: pausar, continuar, próxima, anterior, o que está tocando).
-- [ ] Timers e lembretes locais com aviso falado pela fila de `mcp_voz.py`.
-- [ ] Fechar apps nativos abertos pelo Jarvis via `systemd-run --user --scope` nomeado.
-- [ ] Previsão do tempo falada direto (Open-Meteo).
+- [x] Suporte a `comandos.local.toml` (fora do git) para adicionar mais sites e apps pessoais.
+- [x] Multi-pesquisa por site (`[pesquisa.sites]`: YouTube, GitHub, Wikipedia, Spotify, etc.).
+- [x] Controle universal de mídia via MPRIS (`playerctl`: pausar, continuar, próxima, anterior, o que está tocando).
+- [x] Timers e lembretes locais com aviso falado pela fila de `mcp_voz.py`.
+- [x] Fechar apps nativos abertos pelo Jarvis via `systemd-run --user --scope` nomeado.
+- [ ] Previsão do tempo falada direto (Open-Meteo). *(código pronto em `feat/briefing-dia`, sem commit)*
 
 ### Fase 2 — Integração Dev e Controle do PC
-- [ ] Confirmação por voz para **Claude Code** (hook `PermissionRequest`) via `127.0.0.1:8766`.
-- [ ] Confirmação por voz para **Antigravity** (hook `PreToolUse`, filtrado em tools sensíveis e fallback `"ask"`).
-- [ ] Controle de PC expandido: brilho (`brightnessctl`), fone Bluetooth (`bluetoothctl`), Não Perturbe (`gsettings`) e bloquear tela (`loginctl`).
-- [ ] Correções menores já registradas em `docs/revisoes/2026-11-24-diagnostico-lotes-2-e-3.md` (mascarar fatos da memória no log quando o LLM os reutiliza, DST no reset de cota e releitura da cota compartilhada).
+- [x] Confirmação por voz para **Claude Code** (hook `PermissionRequest`) via `127.0.0.1:8766`.
+- [x] Confirmação por voz para **Antigravity** (hook `PreToolUse`, filtrado em tools sensíveis e fallback `"ask"`).
+- [x] Controle de PC expandido: fone Bluetooth (`bluetoothctl`), Não Perturbe (`gsettings`), bloquear tela (`loginctl`) e desligar/reiniciar com confirmação. *(brilho descartado: o GNOME 50.1 não expõe `Power.Screen`)*
+- [x] Correções menores já registradas em `docs/revisoes/2026-11-24-diagnostico-lotes-2-e-3.md` (mascarar fatos da memória no log quando o LLM os reutiliza, DST no reset de cota e releitura da cota compartilhada).
 
 ### Fase 3 — Escrita na Rotina, Extensão Chrome e Apps
 - [ ] Escrita segura no **Routinely** (criar tarefa/compromisso com confirmação falada obrigatória e idempotência).
+- [ ] Integração com o **Segundo Cérebro** e o **Fluxo** (mesmas regras do Routinely: escrita só com confirmação falada obrigatória e idempotência).
 - [ ] Extensão leve própria no Chrome (Native Messaging) para:
-  - [ ] Fechar abas abertas pelo Jarvis.
+  - [x] Fechar abas abertas pelo Jarvis. *(feito na Fase 1 com extensão MV3 e ponte HTTP `127.0.0.1:8767`, sem Native Messaging)*
   - [ ] Pesquisar/abrir conteúdo em sites SPA sem URL de busca (ex.: Disney+).
 - [ ] PoC do **Discord** (testar deep link vs IPC/RPC local para entrar em canais de voz favoritos).
 
