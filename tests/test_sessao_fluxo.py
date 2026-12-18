@@ -31,7 +31,8 @@ CFG = tomllib.loads((PASTA / "config.toml").read_text(encoding="utf-8"))
 
 def rodar_sessao(cfg: dict, falas: list[str], ritmo: float = 0.05,
                  verboso: bool = False, resposta_llm=None,
-                 registro_kw: list | None = None) -> tuple[str, list, list]:
+                 registro_kw: list | None = None,
+                 mic_aberto=None) -> tuple[str, list, list]:
     """Roda uma sessão; cada gravação aceita vira a próxima frase de `falas` (texto, ou
     dict com o resultado do STT, como {"text": ..., "logprob": -1.2}).
 
@@ -39,7 +40,8 @@ def rodar_sessao(cfg: dict, falas: list[str], ritmo: float = 0.05,
     o microfone falso dorme ritmo x 20 ms por bloco (a escuta lê numa thread).
     """
     cfg = copy.deepcopy(cfg)
-    cfg["gravacao"]["descartar_abertura_s"] = 0.1  # transitório real não existe aqui
+    if mic_aberto is None:
+        cfg["gravacao"]["descartar_abertura_s"] = 0.1  # transitório real não existe aqui
     restantes = list(falas)
     executados: list = []
     ao_llm: list = []
@@ -73,7 +75,7 @@ def rodar_sessao(cfg: dict, falas: list[str], ritmo: float = 0.05,
             mock.patch.dict(os.environ, {}, clear=False), \
             contextlib.redirect_stdout(saida):
         os.environ.pop("INVOCATION_ID", None)  # sem systemd-run no teste
-        claps.executar_sessao(cfg, voz=None, tela=None, verboso=verboso)
+        claps.executar_sessao(cfg, voz=None, tela=None, verboso=verboso, mic_aberto=mic_aberto)
     return saida.getvalue(), executados, ao_llm
 
 
@@ -133,6 +135,22 @@ class TestFluxoSessao(unittest.TestCase):
         self.assertIn("Agora respondi.", saida)
         self.assertIn("turno: encerra", saida)
 
+class TestAbertura(unittest.TestCase):
+    def test_rapida_nao_fala_saudacao(self):
+        cfg = copy.deepcopy(CFG)
+        cfg["sessao"]["abertura"] = "rapida"
+        saida, _, _ = rodar_sessao(cfg, ["tchau"])
+        for chave in ("saudacao_manha", "saudacao_tarde", "saudacao_noite"):
+            self.assertNotIn(cfg["sessao"][chave], saida)
+
+    def test_completa_fala_saudacao(self):
+        cfg = copy.deepcopy(CFG)
+        cfg["sessao"]["abertura"] = "completa"
+        saida, _, _ = rodar_sessao(cfg, ["tchau"])
+        self.assertTrue(any(cfg["sessao"][k] in saida
+                            for k in ("saudacao_manha", "saudacao_tarde", "saudacao_noite")))
+
+
 class TestEscutaContinua(unittest.TestCase):
     def test_microfone_aberto_uma_vez_e_volta_rapido(self):
         cfg = copy.deepcopy(CFG)
@@ -145,6 +163,24 @@ class TestEscutaContinua(unittest.TestCase):
         for v in ouvir:
             self.assertGreaterEqual(v, eco - 0.01)
             self.assertLess(v, eco + 0.3)
+
+    def test_mic_aberto_nao_reabre_nem_espera_transitorio(self):
+        cfg = copy.deepcopy(CFG)
+        cfg["gravacao"]["descartar_abertura_s"] = 30.0  # se fosse respeitado, nunca ouviria
+        cfg["sessao"]["abertura"] = "rapida"
+        herdado = MicrofoneFalso(cfg, ritmo=0.05)
+        herdado.abrir()
+        antes = MicrofoneFalso.abertos
+        t0 = time.monotonic()
+        saida, _, ao_llm = rodar_sessao(cfg, ["pergunta um", "tchau"], mic_aberto=herdado,
+                                        verboso=True)
+        self.assertEqual(MicrofoneFalso.abertos - antes, 0)
+        abertura = [float(m) for m in re.findall(r"abertura: ativou→ouvindo ([\d.]+)s", saida)]
+        self.assertEqual(len(abertura), 1)
+        self.assertLess(abertura[0], 1.0)  # sem saudação nem transitório: só eco/bipe
+        self.assertEqual(ao_llm, ["pergunta um"])
+        self.assertLess(time.monotonic() - t0, 20)
+        self.assertFalse(herdado.aberto)  # a sessão fecha o que herdou
 
     def test_audio_mudo_e_descartado(self):
         falso = MicrofoneFalso(CFG, silencio_s=0.0, fala_s=1.0, ritmo=0.05)  # só "fala"

@@ -9,6 +9,7 @@ cada bloco (simula o tempo real, mais rápido); 0 = sem espera.
 from __future__ import annotations
 
 import contextlib
+import copy
 import sys
 import time
 from pathlib import Path
@@ -62,6 +63,11 @@ class MicrofoneFalso:
         fim = self.tempo + segundos
         while self.tempo < fim:
             self.ler_bloco()
+
+    def transferir(self) -> "MicrofoneFalso":
+        novo = copy.copy(self)
+        self.aberto = False
+        return novo
 
     def __enter__(self):
         self.abrir()

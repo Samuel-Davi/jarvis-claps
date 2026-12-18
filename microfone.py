@@ -8,6 +8,7 @@ from pathlib import Path
 if str(Path(__file__).resolve().parent) not in sys.path:  # módulos irmãos, mesmo com python -I
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import copy
 import io
 import json
 import math
@@ -123,6 +124,13 @@ class Microfone:
         while self.tempo < fim:
             self.ler_bloco()
 
+    def transferir(self) -> "Microfone":
+        """Passa o pw-record aberto a um novo dono (a sessão), sem reabrir nem transitório.
+        Este objeto fica fechado: o `with` que o abriu não derruba o processo ao sair."""
+        novo = copy.copy(self)
+        self.proc = None
+        return novo
+
     def __enter__(self):
         self.abrir()
         return self
@@ -142,7 +150,8 @@ class EscutaContinua:
     conta só os blocos entregues, então os trechos mudos não aparecem como espera.
     """
 
-    def __init__(self, mic: "Microfone", fila_max_s: float = 2.0):
+    def __init__(self, mic: "Microfone", fila_max_s: float = 2.0, *, aberto: bool = False):
+        """Com `aberto`, `mic` já está gravando (Microfone.transferir) e não é reaberto."""
         self.mic = mic
         self.taxa, self.amostras_bloco = mic.taxa, mic.amostras_bloco
         self._fila: deque[np.ndarray] = deque(
@@ -160,7 +169,8 @@ class EscutaContinua:
         self.motivo_interrupcao: str | None = None
         self._erro: BaseException | None = None
         self._parar = False
-        mic.abrir()
+        if not aberto:
+            mic.abrir()
         self._thread = threading.Thread(target=self._rodar, name="escuta", daemon=True)
         self._thread.start()
 

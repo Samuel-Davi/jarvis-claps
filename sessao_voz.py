@@ -89,7 +89,8 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                     repo_lembretes: "lembretes.RepositorioLembretes | None" = None,
                     lembretes_disparador_ativo: bool = True,
                     avisos: "mcp_voz.ServidorAvisos | None" = None,
-                    pcfg: dict | None = None) -> bool:
+                    pcfg: dict | None = None,
+                    mic_aberto: "Microfone | None" = None) -> bool:
     """Sessão aberta por duas palmas ou despertar por voz: conversa até encerrar.
 
     Com `avisos` e `pcfg` (permissoes.ler_config) ativo, um pedido de permissão que
@@ -103,7 +104,12 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     Com `pedido_inicial` não vazio (ex.: "Jarvis, que horas são?"), pula saudação
     e resumo do dia e processa esse texto como 1º turno. Devolve True se o senhor
     pediu para desarmar o despertar por voz (voltar ao modo só palmas).
+
+    Com `mic_aberto` (o microfone da escuta, Microfone.transferir), não reabre o pw-record
+    nem espera `descartar_abertura_s`. Com [sessao] abertura = "rapida", não fala a saudação:
+    só o bipe e a escuta (o resumo do dia continua na 1ª sessão do dia).
     """
+    t_abriu = time.monotonic()  # para o "⏱ abertura" do -v
     s = cfg["sessao"]
     inatividade = float(s.get("inatividade_s", 20))
     aviso_fim = s.get("aviso_encerramento", "Encerrando a sessão, senhor.")
@@ -891,15 +897,21 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                           verboso, antes=limpar_pendencias, ao_ouvir=ao_ouvir)
         ultimo[0] = time.monotonic()
 
-    mic = EscutaContinua(Microfone(cfg), float(s.get("fila_max_s", 2.0)))
-    fim_transitorio = time.monotonic() + float(g["descartar_abertura_s"])
+    fila_max_s = float(s.get("fila_max_s", 2.0))
+    if mic_aberto is not None:
+        mic = EscutaContinua(mic_aberto, fila_max_s, aberto=True)
+        fim_transitorio = time.monotonic()
+    else:
+        mic = EscutaContinua(Microfone(cfg), fila_max_s)
+        fim_transitorio = time.monotonic() + float(g["descartar_abertura_s"])
     try:
         encerrar = False
         if pedido_inicial:
             ultimo[0] = time.monotonic()
             encerrar = processar_texto(pedido_inicial, {"sem_llm": "despertar"})
         else:
-            dizer(saudacao(cfg), interrompivel=False)  # o transitório de abertura cai aqui
+            if s.get("abertura", "completa") != "rapida":
+                dizer(saudacao(cfg), interrompivel=False)  # o transitório de abertura cai aqui
             resumo_do_dia()
             ultimo[0] = time.monotonic()
         while not encerrar:
@@ -929,6 +941,10 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             if tela is not None:
                 tela.estado("ouvindo", f"encerra em {restante:.0f} s sem fala")
             medidas: dict = {"ouvir_s": max(aceitar_em, time.monotonic()) - fim_fala[0]}
+            if verboso and t_abriu is not None:
+                print(f"  ⏱ abertura: ativou→ouvindo "
+                      f"{max(aceitar_em, time.monotonic()) - t_abriu:.2f}s")
+                t_abriu = None
             print("🎙  Ouvindo…")
             det.reiniciar()
             espera_pedido = (avisos.tem_pedido.is_set

@@ -149,9 +149,15 @@ class TestExecutarSessaoDespertar(unittest.TestCase):
         self.assertTrue(any(f.endswith("senhor.") for f in falas))
 
     def test_pedido_inicial_vazio_faz_saudacao_normal(self):
+        self.cfg["sessao"]["abertura"] = "completa"
         desarmou, _, falas, _ = self._rodar(["tchau"], pedido_inicial="")
         self.assertFalse(desarmou)
         self.assertTrue(any("Em que posso ajudar" in f for f in falas))
+
+    def test_pedido_inicial_vazio_abertura_rapida_sem_saudacao(self):
+        self.cfg["sessao"]["abertura"] = "rapida"
+        _, _, falas, _ = self._rodar(["tchau"], pedido_inicial="")
+        self.assertFalse(any("Em que posso ajudar" in f for f in falas))
 
     def test_desarmar_dentro_da_sessao_retorna_true(self):
         desarmou, saida, falas, ao_llm = self._rodar(["volta para palmas", "tchau"])
@@ -204,8 +210,11 @@ class TestModoEscutaDespertar(unittest.TestCase):
             return {"text": "Jarvis, que horas são?", "language": "pt",
                     "confidence": 1.0, "logprob": -1.05}
 
+        mics = []
+
         def fake_sessao(*_a, **kw):
             pedidos.append(kw.get("pedido_inicial"))
+            mics.append(kw.get("mic_aberto"))
             raise KeyboardInterrupt
 
         with trocar("Microfone",
@@ -217,6 +226,9 @@ class TestModoEscutaDespertar(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 claps.modo_escuta(cfg, False)
         self.assertEqual(pedidos, ["que horas são?"])
+        # A sessão herda o microfone da escuta ainda aberto (sem reabrir nem transitório).
+        self.assertIsNotNone(mics[0])
+        self.assertFalse(mics[0].aberto)  # fechado pelo finally da escuta depois da sessão
 
     def test_armado_sem_jarvis_nao_abre_e_nao_loga_texto(self):
         cfg = self._cfg_rapido(apos_palmas=False)

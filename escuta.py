@@ -125,6 +125,7 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
         while True:
             pedido_despertar: str | None = None
             ativou_por_voz = False
+            mic_sessao = None  # o microfone da escuta, passado aberto à sessão
             try:
                 # O mesmo Microfone serve para escutar as palmas, tocar o bipe e gravar a
                 # fala; só é fechado antes das requisições HTTP (que levam segundos e
@@ -264,13 +265,15 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
                         posicionar_apos_bipe(cfg, mic)
                         print("🎙  Fale agora (para sozinho após o silêncio)...")
                         wav = gravar_fala(cfg, mic, verboso)
+                    else:
+                        mic_sessao = mic.transferir()  # sem reabrir: a sessão ouve na hora
             except (RuntimeError, OSError) as e:
                 liberar_avisos()
                 print(f"\n  Falha no microfone: {e}. Tentando de novo em 3 s (Ctrl+C para sair)...")
                 time.sleep(3)
                 continue
             if em_sessao:
-                # O microfone de escuta já foi fechado; a sessão abre o seu e o mantém até o fim.
+                # A sessão herda o microfone da escuta já aberto e o fecha ao terminar.
                 desarmou = False
                 try:
                     desarmou = bool(executar_sessao(
@@ -280,6 +283,7 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
                         lembretes_disparador_ativo=(disparador_lemb is not None),
                         avisos=avisos if perm_ativa else None,
                         pcfg=pcfg if perm_ativa else None,
+                        mic_aberto=mic_sessao,
                     ))
                 except (RuntimeError, OSError) as e:
                     print(f"  Erro na sessão: {e}")
@@ -295,6 +299,8 @@ def modo_escuta(cfg: dict, verboso: bool, voz: "Voz | None" = None,
                         else:
                             armado = True
                 finally:
+                    if mic_sessao is not None:
+                        mic_sessao.fechar()  # se a sessão falhou antes de assumi-lo
                     liberar_avisos()
                 if armado:
                     print("Escutando… diga 'Jarvis' ou bata duas palmas (Ctrl+C para sair)")
