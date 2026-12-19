@@ -1,12 +1,12 @@
 {
   "permissions": {
     "allow": [
-      "command(sh scripts/testar.sh*)",
-      "command(ls *)",
-      "command(git status*)",
-      "command(git diff*)",
-      "command(git log*)",
-      "command(git show*)"
+      "command(sh scripts/testar.sh)",
+      "command(ls)",
+      "command(git status)",
+      "command(git diff)",
+      "command(git log)",
+      "command(git show)"
     ]
   }
 }

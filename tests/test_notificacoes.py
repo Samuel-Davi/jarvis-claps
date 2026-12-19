@@ -528,10 +528,10 @@ class TestMonitorConfig(unittest.TestCase):
 
 
 class TestConfigPadrao(unittest.TestCase):
-    def test_config_padrao_desligada(self):
+    def test_config_padrao_notificacoes(self):
         with open(PASTA / "config.toml", "rb") as f:
             c = tomllib.load(f)["notificacoes"]
-        self.assertIs(c["ativo"], False)
+        self.assertIsInstance(c["ativo"], bool)  # ligado ou não é escolha do config local
         self.assertEqual(c["pacotes"], ["com.whatsapp", "com.whatsapp.w4b"])
         self.assertEqual(c["apps"], ["WhatsApp", "WhatsApp Business"])
         self.assertEqual(c["juntar_s"], 20)

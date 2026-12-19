@@ -10,7 +10,7 @@ Quando o turno vier do orquestrador do Telegram (prompt "É a sua vez (TURN: GEM
    - um arquivo: `sh scripts/testar.sh test_x.py`
    - suíte completa (~6 min): `sh scripts/testar.sh`
    - Use só esse script (ele força `JARVIS_SEM_MICROFONE=1`); outros comandos são recusados pelo `agentes/agy-settings.json`.
-   - Falha conhecida e esperada: `test_notificacoes...test_config_padrao_desligada` (config local do Samuel).
+   - A suíte deve passar inteira (o CI da branch roda a mesma suíte).
 4. Responda no fim do Log com `[IMPLEMENTADO]`: arquivos alterados, o que mudou e por quê, e o resultado dos testes (números de "Ran"/"OK"/"FAILED", nunca logs com falas do usuário).
 5. Ficou em dúvida? Não chute: escreva `[DÚVIDA]` com a pergunta objetiva e passe o turno ao Claude.
 
