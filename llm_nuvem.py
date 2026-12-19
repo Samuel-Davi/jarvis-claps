@@ -32,7 +32,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -220,23 +220,18 @@ class Gemini:
         self._pausa_transitoria = transitoria
         print(f"  ⚠ Gemini: {motivo}; LLM local por {segundos / 60:.0f} min")
 
-    def pedir(self, payload: dict) -> dict:
-        """`message` da resposta; levanta SemNuvem (e ajusta a pausa) se não der."""
-        if not self.cota.tem_cota():
-            raise SemNuvem
-        corpo = {k: v for k, v in payload.items() if k in ("messages", "tools", "max_tokens")}
-        corpo |= {"model": self.modelo, "stream": False}
+    def _requisicao(self, payload: dict, stream: bool = False) -> urllib.request.Request:
+        campos = ("messages", "max_tokens") if stream else ("messages", "tools", "max_tokens")
+        corpo = {k: v for k, v in payload.items() if k in campos}
+        corpo |= {"model": self.modelo, "stream": stream}
         if self.cfg.get("reasoning_effort"):
             corpo["reasoning_effort"] = self.cfg["reasoning_effort"]
-        req = urllib.request.Request(
+        return urllib.request.Request(
             URL, data=json.dumps(corpo).encode(), method="POST",
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._chave}"})
-        try:
-            with self._abrir(req, timeout=self.timeout) as r:
-                msg = json.loads(r.read().decode("utf-8"))["choices"][0]["message"]
-                self.cota.registrar()
-                return msg
-        except urllib.error.HTTPError as e:
+
+    def _tratar_erro(self, e: Exception) -> None:
+        if isinstance(e, urllib.error.HTTPError):
             if e.code == 402:
                 self._pausar(float(self.cfg.get("pausa_saldo_s", 21600)), "sem saldo/crédito (402)")
             elif e.code == 429:
@@ -253,13 +248,63 @@ class Gemini:
             else:
                 self._pausar(float(self.cfg.get("pausa_falha_s", 60)), f"HTTP {e.code}",
                              transitoria=True)
-        except (OSError, http.client.HTTPException) as e:  # URLError e timeout são OSError
+        elif isinstance(e, (OSError, http.client.HTTPException)):  # URLError e timeout são OSError
             self._pausar(float(self.cfg.get("pausa_falha_s", 60)),
                          f"sem resposta ({e.__class__.__name__})", transitoria=True)
-        except (ValueError, KeyError, IndexError, TypeError):  # JSON inválido ou sem choices
+        else:  # JSON inválido ou sem choices
             self._pausar(float(self.cfg.get("pausa_falha_s", 60)), "resposta inesperada",
                          transitoria=True)
+
+    def pedir(self, payload: dict) -> dict:
+        """`message` da resposta; levanta SemNuvem (e ajusta a pausa) se não der."""
+        if not self.cota.tem_cota():
+            raise SemNuvem
+        req = self._requisicao(payload, stream=False)
+        try:
+            with self._abrir(req, timeout=self.timeout) as r:
+                msg = json.loads(r.read().decode("utf-8"))["choices"][0]["message"]
+                self.cota.registrar()
+                return msg
+        except (urllib.error.HTTPError, OSError, http.client.HTTPException,
+                ValueError, KeyError, IndexError, TypeError) as e:
+            self._tratar_erro(e)
         raise SemNuvem
+
+    def pedir_stream(self, payload: dict) -> Iterator[str]:
+        """Gera pedaços de texto da resposta em streaming (SSE); não aceita `tools`."""
+        if payload.get("tools"):
+            raise ValueError("pedir_stream não aceita tools")
+        if not self.cota.tem_cota():
+            raise SemNuvem
+        req = self._requisicao(payload, stream=True)
+        return self._ler_stream(req)
+
+    def _ler_stream(self, req: urllib.request.Request) -> Iterator[str]:
+        recebeu = False
+        try:
+            with self._abrir(req, timeout=self.timeout) as r:
+                for linha_bytes in r:
+                    linha = linha_bytes.decode("utf-8", "replace").strip()
+                    if not linha.startswith("data:"):
+                        continue
+                    dado = linha[5:].strip()
+                    if dado == "[DONE]":
+                        break
+                    try:
+                        evento = json.loads(dado)
+                        pedaco = evento["choices"][0]["delta"].get("content")
+                    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                        continue
+                    if not isinstance(pedaco, str) or not pedaco:
+                        continue
+                    if not recebeu:
+                        recebeu = True
+                        self.cota.registrar()
+                    yield pedaco
+        except (urllib.error.HTTPError, OSError, http.client.HTTPException) as e:
+            if not recebeu:
+                self._tratar_erro(e)
+            raise SemNuvem from None
 
 
 def chave(pasta: Path) -> str:

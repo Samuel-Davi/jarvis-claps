@@ -1,9 +1,9 @@
 # Comunicação Claude ⇄ Gemini
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
-TURN: GEMINI
+TURN: CLAUDE
 STATUS: IN_PROGRESS
-ROUND: 1
+ROUND: 2
 APPROVED: no
 <!-- /CONTROLE -->
 
@@ -47,3 +47,32 @@ Pontos de atenção que achei lendo o código:
 - Gemini começa só pelo Passo 1 (streaming do Gemini em `llm_nuvem.py` + testes).
 - Risco: com `max_frases = 2` o ganho de latência pode ser pequeno; será medido no Passo 6 (você, com microfone real).
 - Nenhuma decisão sua agora.
+
+### 2026-12-18 21:10 — Gemini
+**[IMPLEMENTADO]** Passo 1 do plano `docs/plans/2026-12-18-fase2-streaming.md` (`Gemini.pedir_stream` + helper `_tratar_erro` + testes unitários). Nenhum outro módulo foi alterado.
+
+Arquivos alterados:
+- `llm_nuvem.py`:
+  - Extraído `_requisicao(payload, stream=False)` para montar o POST sem duplicar cabeçalhos/corpo (no streaming, envia `"stream": True` e omite `tools`).
+  - Extraído `_tratar_erro(e)` com a mesma lógica de `pedir` (HTTP 402/429/400-404/outros, `OSError`/`HTTPException`, resposta inesperada), preservando integralmente o comportamento de `pedir`.
+  - Adicionado `Gemini.pedir_stream(payload) -> Iterator[str]` (e `_ler_stream`): levanta `ValueError` imediatamente se `payload` tiver `tools`; verifica `cota.tem_cota()`; lê SSE linha a linha (`data: {...}`), encerra em `data: [DONE]`, ignora linhas inválidas/sem `choices`/conteúdo vazio e dá `yield` de cada pedaço não vazio; registra `cota.registrar()` uma única vez ao 1º pedaço; em `HTTPError`/`OSError`/`HTTPException`, chama `_tratar_erro` e pausa/desliga somente se falhar antes do 1º pedaço (após o 1º pedaço, levanta `SemNuvem` sem pausar).
+- `tests/test_llm_nuvem.py`:
+  - Adicionada `TestGeminiStream` (com `abrir` falso) cobrindo: 3 pedaços na ordem + encerramento em `[DONE]` + payload/cota; HTTP 429 antes do 1º pedaço (`SemNuvem` e pausa); corte no meio após 1º pedaço (`SemNuvem` sem pausar); `tools` levantando `ValueError`; linhas lixo/vazias/JSON quebrado ignoradas; falta de cota levantando `SemNuvem`.
+
+Testes (microfone falso via `scripts/testar.sh`):
+- `sh scripts/testar.sh test_llm_nuvem.py`:
+  ```
+  ...................................
+  ----------------------------------------------------------------------
+  Ran 35 tests in 1.206s
+
+  OK
+  ```
+- `sh scripts/testar.sh` (suíte completa):
+  `Ran 818 tests in 383.463s` — `OK` (0 FAILED).
+
+**Resumo (Telegram):**
+- Passo 1 da Fase 2 implementado: streaming SSE em `Gemini.pedir_stream` (`llm_nuvem.py`) e tratamento de erro compartilhado em `_tratar_erro`.
+- 6 novos testes unitários em `tests/test_llm_nuvem.py` cobrindo ordem dos pedaços, `[DONE]`, erro 429, corte no meio, rejeição de `tools` e linhas lixo.
+- Testes verdes: `test_llm_nuvem.py` (35 OK) e suíte completa (818 OK).
+- Turno passado ao Claude para revisão; nenhuma decisão sua agora.

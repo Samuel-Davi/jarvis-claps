@@ -420,5 +420,122 @@ class TestConversar(unittest.TestCase):
         self.assertEqual(abrir.call_count, 3)
 
 
+def _linha_sse(texto: str) -> bytes:
+    return f"data: {json.dumps({'choices': [{'delta': {'content': texto}}]})}\n".encode()
+
+
+class _StreamComErro:
+    """Resposta falsa que entrega algumas linhas e depois levanta um erro de rede/leitura."""
+
+    def __init__(self, linhas: list[bytes], erro: Exception):
+        self._linhas = linhas
+        self._erro = erro
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def __iter__(self):
+        yield from self._linhas
+        raise self._erro
+
+
+class TestGeminiStream(unittest.TestCase):
+    def test_tres_pedacos_na_ordem_e_done_encerra(self):
+        pedidos = []
+        corpo_sse = (
+            _linha_sse("Olá, ")
+            + _linha_sse("senhor.")
+            + _linha_sse(" Tudo bem?")
+            + b"data: [DONE]\n"
+            + _linha_sse("ignorado após DONE")
+        )
+
+        def abrir(req, timeout):
+            pedidos.append((req, timeout))
+            return Resposta(corpo_sse)
+
+        g = gemini(abrir)
+        pedacos = list(g.pedir_stream({
+            "model": "qwen3.5:4b",
+            "messages": [{"role": "user", "content": "oi"}],
+            "max_tokens": 160,
+            "stream": False,
+        }))
+        self.assertEqual(pedacos, ["Olá, ", "senhor.", " Tudo bem?"])
+        self.assertEqual(g.cota.resumo()["usados_dia"], 1)  # registrada uma vez ao 1º pedaço
+        req, timeout = pedidos[0]
+        self.assertEqual(req.full_url, llm_nuvem.URL)
+        self.assertEqual(req.get_header("Authorization"), "Bearer chave-falsa")
+        corpo = json.loads(req.data)
+        self.assertEqual(corpo["model"], "gemini-3.5-flash-lite")
+        self.assertTrue(corpo["stream"])
+        self.assertEqual(corpo["reasoning_effort"], "minimal")
+        self.assertEqual(corpo["max_tokens"], 160)
+        self.assertNotIn("tools", corpo)
+        self.assertEqual(timeout, 4.0)
+
+    def test_http_429_antes_do_primeiro_pedaco_pausa_e_levanta_sem_nuvem(self):
+        rel = Relogio()
+        g = gemini(mock.Mock(side_effect=erro_http(429)), rel)
+        with mock.patch("builtins.print"), self.assertRaises(llm_nuvem.SemNuvem):
+            list(g.pedir_stream({"messages": []}))
+        self.assertFalse(g.disponivel())
+        self.assertEqual(g.cota.resumo()["usados_dia"], 0)
+        rel.t += 599
+        self.assertFalse(g.disponivel())
+        rel.t += 2
+        self.assertTrue(g.disponivel())
+
+    def test_corte_no_meio_levanta_sem_nuvem_sem_pausar(self):
+        stream = _StreamComErro([_linha_sse("primeira "), _linha_sse("parte")], TimeoutError())
+        g = gemini(lambda req, timeout: stream)
+        recebidos = []
+        with self.assertRaises(llm_nuvem.SemNuvem):
+            for p in g.pedir_stream({"messages": []}):
+                recebidos.append(p)
+        self.assertEqual(recebidos, ["primeira ", "parte"])
+        self.assertTrue(g.disponivel())  # erro depois do 1º pedaço não pausa a nuvem
+        self.assertEqual(g.cota.resumo()["usados_dia"], 1)
+
+    def test_tools_levanta_value_error(self):
+        abrir = mock.Mock()
+        g = gemini(abrir)
+        with self.assertRaises(ValueError):
+            g.pedir_stream({"messages": [], "tools": TOOLS})
+        abrir.assert_not_called()
+
+    def test_linhas_lixo_sao_ignoradas(self):
+        corpo_sse = b"\n".join([
+            b"",
+            b": keep-alive",
+            b"event: message",
+            b"data: nao-e-json",
+            b"data: 123",
+            b"data: {}",
+            b'data: {"choices": []}',
+            b'data: {"choices": [{"delta": {}}]}',
+            b'data: {"choices": [{"delta": {"content": ""}}]}',
+            b'data: {"choices": [{"delta": {"content": null}}]}',
+            _linha_sse("bom ").rstrip(b"\n"),
+            b"data: {quebrado",
+            _linha_sse("dia").rstrip(b"\n"),
+            b"data: [DONE]",
+        ]) + b"\n"
+        g = gemini(lambda req, timeout: Resposta(corpo_sse))
+        self.assertEqual(list(g.pedir_stream({"messages": []})), ["bom ", "dia"])
+        self.assertEqual(g.cota.resumo()["usados_dia"], 1)
+
+    def test_sem_cota_levanta_sem_nuvem_sem_abrir(self):
+        abrir = mock.Mock()
+        g = gemini(abrir)
+        with mock.patch.object(g.cota, "tem_cota", return_value=False), \
+                self.assertRaises(llm_nuvem.SemNuvem):
+            g.pedir_stream({"messages": []})
+        abrir.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
