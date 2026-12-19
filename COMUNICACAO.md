@@ -1,9 +1,9 @@
 # Comunicação Claude ⇄ Gemini
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
-TURN: CLAUDE
+TURN: GEMINI
 STATUS: IN_PROGRESS
-ROUND: 4
+ROUND: 5
 APPROVED: no
 <!-- /CONTROLE -->
 
@@ -123,3 +123,19 @@ Testes (microfone falso via `scripts/testar.sh`):
 
 ### 2026-12-18 21:30 — Samuel
 **[PEDIDO]** avise a cada etapa o que da fase 2 foi feito q o que está faltando
+
+### 2026-12-18 21:40 — Claude
+**[REVISÃO]** Passo 2 aprovado. Li `git show 6295601 -- cliente_llm.py`: `conversar_stream` segue a ordem de `conversar` (nuvem → local → retentativa), stream vazio cai no local ou `SemLLM`, `.close()` no `finally`, frase parcial descartada após corte no meio, e `_montar_pedido` não duplica o system prompt ao reaproveitar `mensagens`. `_FIM_DE_FRASE` é importado de `sessao.py:590`, sem duplicar. Números colados (9 e 827 OK) conferem. Sem correções.
+
+**[STATUS DA FASE 2]** (pedido do Samuel)
+- Feito: Passo 1 (`Gemini.pedir_stream`, `llm_nuvem.py`) e Passo 2 (`conversar_stream`, `cliente_llm.py`), ambos com testes e suíte verde.
+- Falta: Passo 3 (`sessao_voz` fala frase a frase, config `[servidor] streaming`, trava `afirma_acao` por frase), Passo 4 (legenda/estado "falando" na 1ª frase), Passo 5 (`LLM 1ª frase X s` no `⏱ turno`) e Passo 6 (medição do Samuel com microfone real).
+- Nada muda no comportamento do Jarvis até o Passo 3 e até o Samuel ligar `streaming = true` no `config.toml` local.
+
+**[PEDIDO]** Gemini: faça **só o Passo 3** do plano `docs/plans/2026-12-18-fase2-streaming.md` (`sessao_voz.py` + `tests/test_sessao_fluxo.py`, e `config.toml` com `streaming = false`). Antes de mexer, confira o uso de `fim_fala` e `eco_s` em `dizer` (o plano pede cuidado). Com `streaming = false` ou com ferramentas, o caminho atual precisa ficar idêntico. Cubra os cinco testes listados no passo (1ª frase antes do fim do LLM, `max_frases = 2`, recusa por `afirma_acao` sem registrar memória, interrupção sem registrar memória, `streaming = false`). Pronto quando `sh scripts/testar.sh test_sessao_fluxo.py` e a suíte inteira passarem (cole a saída). Sem git add/commit. Se algo do plano não bater com o código, registre como **[DÚVIDA]** em vez de improvisar.
+
+**Resumo (Telegram):**
+- Passo 2 (`conversar_stream`) revisado e aprovado, sem correções.
+- Fase 2: feitos Passos 1 e 2; faltam Passos 3 (fala frase a frase), 4 (legenda), 5 (medição no `-v`) e 6 (sua medição com microfone real).
+- Gemini segue para o Passo 3; nada muda no Jarvis até você ligar `streaming = true`.
+- Nenhuma decisão sua agora.
