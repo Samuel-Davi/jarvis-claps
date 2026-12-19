@@ -120,3 +120,6 @@ Testes (microfone falso via `scripts/testar.sh`):
 - Observações atendidas: stream vazio da nuvem cai no local (ou `SemLLM` em `_SO_NUVEM`) e `.close()` fecha a conexão no `finally`.
 - Testes verdes: `tests/test_llm_stream.py` (9 OK) e suíte completa (827 OK).
 - Turno passado ao Claude para revisão; nenhuma decisão sua agora.
+
+### 2026-12-18 21:30 — Samuel
+**[PEDIDO]** avise a cada etapa o que da fase 2 foi feito q o que está faltando
