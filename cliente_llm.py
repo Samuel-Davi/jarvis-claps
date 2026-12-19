@@ -11,6 +11,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from collections.abc import Generator, Iterator
 from pathlib import Path
 
 if str(Path(__file__).resolve().parent) not in sys.path:  # módulos irmãos, mesmo com python -I
@@ -18,7 +19,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:  # módulos irmãos, me
 
 import llm_nuvem  # noqa: E402
 from configuracao import HOST, PASTA, _HTTP  # noqa: E402
-from sessao import com_data  # noqa: E402
+from sessao import _FIM_DE_FRASE, com_data  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -96,17 +97,10 @@ class SemLLM(RuntimeError):
     """Nem a nuvem nem o LLM local responderam: a sessão avisa e segue aberta."""
 
 
-def conversar(cfg: dict, texto: str, mensagens: list[dict] | None = None,
-              ferramentas: list[dict] | None = None, so_local: bool = False,
-              motivos: frozenset[str] = frozenset()) -> "str | dict":
-    """Sem `mensagens`, envia system_prompt + texto; o modo sessão passa o histórico pronto.
+_MAX_CHARS_SEM_PONTO = 120
 
-    Com `ferramentas` (formato OpenAI), devolve {"content": ..., "tool_calls": [...]}: o
-    OpenJarvis repassa as tools ao modelo e devolve a escolha sem executar nada
-    (server/routes.py, caminho com request_body.tools). Sem elas, devolve o texto.
-    Com [llm_nuvem] ligado, tenta o Gemini primeiro; se ele falhar, o mesmo pedido vai ao
-    LLM local. `so_local` pula a nuvem (pré-carregar o modelo local na GPU)."""
-    global _ULTIMO_LLM
+
+def _montar_pedido(cfg: dict, texto: str, mensagens: list[dict] | None) -> tuple[list[dict], dict]:
     s = cfg["servidor"]
     if mensagens is None:
         mensagens = []
@@ -119,6 +113,77 @@ def conversar(cfg: dict, texto: str, mensagens: list[dict] | None = None,
         "max_tokens": s.get("max_tokens", 512),
         "stream": False,
     }
+    return mensagens, payload
+
+
+def _extrair_frases(buf: str) -> tuple[list[str], str]:
+    """Corta frases completas em `_FIM_DE_FRASE` ou após `_MAX_CHARS_SEM_PONTO` sem ponto."""
+    frases: list[str] = []
+    partes = _FIM_DE_FRASE.split(buf)
+    if len(partes) > 1:
+        for p in partes[:-1]:
+            p = p.strip()
+            if p:
+                frases.append(p)
+        buf = partes[-1]
+    buf = buf.lstrip()
+    while len(buf) >= _MAX_CHARS_SEM_PONTO:
+        corte = max(buf.rfind(" ", 0, _MAX_CHARS_SEM_PONTO + 1),
+                    buf.rfind("\n", 0, _MAX_CHARS_SEM_PONTO + 1))
+        if corte <= 0:
+            corte = _MAX_CHARS_SEM_PONTO
+        p = buf[:corte].strip()
+        buf = buf[corte:].lstrip()
+        if p:
+            frases.append(p)
+    return frases, buf
+
+
+def _stream_nuvem(payload: dict) -> Generator[str, None, bool]:
+    """Consome `_NUVEM.pedir_stream` emitindo frases completas; fecha a conexão no finally.
+
+    Devolve True se chegou ao menos um pedaço útil (mesmo que o stream corte no meio);
+    devolve False se falhou ou terminou vazio antes do 1º pedaço.
+    """
+    global _ULTIMO_LLM
+    recebeu = False
+    buf = ""
+    stream = None
+    try:
+        stream = _NUVEM.pedir_stream(payload)
+        for pedaco in stream:
+            if not recebeu and not pedaco.strip():
+                continue
+            if not recebeu:
+                recebeu = True
+                _ULTIMO_LLM = "nuvem"
+            buf += pedaco
+            frases, buf = _extrair_frases(buf)
+            for frase in frases:
+                yield frase
+    except llm_nuvem.SemNuvem:
+        return recebeu  # depois do 1º pedaço: descarta frase parcial pendente
+    finally:
+        if stream is not None and hasattr(stream, "close"):
+            stream.close()
+    if recebeu and buf.strip():
+        yield buf.strip()
+    return recebeu
+
+
+def conversar(cfg: dict, texto: str, mensagens: list[dict] | None = None,
+              ferramentas: list[dict] | None = None, so_local: bool = False,
+              motivos: frozenset[str] = frozenset()) -> "str | dict":
+    """Sem `mensagens`, envia system_prompt + texto; o modo sessão passa o histórico pronto.
+
+    Com `ferramentas` (formato OpenAI), devolve {"content": ..., "tool_calls": [...]}: o
+    OpenJarvis repassa as tools ao modelo e devolve a escolha sem executar nada
+    (server/routes.py, caminho com request_body.tools). Sem elas, devolve o texto.
+    Com [llm_nuvem] ligado, tenta o Gemini primeiro; se ele falhar, o mesmo pedido vai ao
+    LLM local. `so_local` pula a nuvem (pré-carregar o modelo local na GPU)."""
+    global _ULTIMO_LLM
+    s = cfg["servidor"]
+    mensagens, payload = _montar_pedido(cfg, texto, mensagens)
     if ferramentas:
         payload["tools"] = ferramentas
     msg = None
@@ -155,6 +220,36 @@ def conversar(cfg: dict, texto: str, mensagens: list[dict] | None = None,
         return msg["content"] or ""
     except (KeyError, IndexError, TypeError, AttributeError):
         raise RuntimeError(f"Resposta inesperada do chat: {str(resp)[:300]}") from None
+
+
+def conversar_stream(cfg: dict, texto: str, mensagens: list[dict] | None = None,
+                     so_local: bool = False,
+                     motivos: frozenset[str] = frozenset()) -> Iterator[str]:
+    """Gera frases completas da resposta (sem ferramentas), começando pela nuvem em streaming.
+
+    Falha ou stream vazio antes do 1º pedaço cai no LLM local (não-streaming, dividido em
+    frases) ou levanta SemLLM com _SO_NUVEM. Falha depois do 1º pedaço encerra normalmente
+    descartando a frase parcial pendente.
+    """
+    mensagens, payload = _montar_pedido(cfg, texto, mensagens)
+    if not so_local and _NUVEM is not None and _NUVEM.deve_usar(mensagens, None, motivos):
+        if (yield from _stream_nuvem(payload)):
+            return
+    if _SO_NUVEM and not so_local:
+        raise SemLLM("a nuvem não respondeu e o modo só nuvem desliga o LLM local")
+    try:
+        resp = conversar(cfg, texto, mensagens=mensagens, so_local=True, motivos=motivos)
+    except SemLLM:
+        if so_local or _NUVEM is None or not _NUVEM.pode_retentar():
+            raise
+        if not (yield from _stream_nuvem(payload)):
+            raise
+        return
+    frases, resto = _extrair_frases(resp if isinstance(resp, str) else "")
+    for frase in frases:
+        yield frase
+    if resto.strip():
+        yield resto.strip()
 
 
 def testar_servidor(cfg: dict) -> bool:

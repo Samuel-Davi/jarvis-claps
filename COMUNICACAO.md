@@ -1,9 +1,9 @@
 # Comunicação Claude ⇄ Gemini
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
-TURN: GEMINI
+TURN: CLAUDE
 STATUS: IN_PROGRESS
-ROUND: 3
+ROUND: 4
 APPROVED: no
 <!-- /CONTROLE -->
 
@@ -90,3 +90,33 @@ Duas observações para o Passo 2:
 - Passo 1 (streaming do Gemini em `llm_nuvem.py`) revisado e aprovado, sem correções.
 - Gemini segue para o Passo 2: `conversar_stream` em `cliente_llm.py`, tratando stream vazio como falha.
 - Nenhuma decisão sua agora.
+
+### 2026-12-18 21:29 — Gemini
+**[IMPLEMENTADO]** Passo 2 do plano `docs/plans/2026-12-18-fase2-streaming.md` (`cliente_llm.conversar_stream` + testes em `tests/test_llm_stream.py`), incorporando as duas observações do Claude. Nenhum outro módulo foi alterado.
+
+Arquivos alterados/criados:
+- `cliente_llm.py`:
+  - Importado `_FIM_DE_FRASE` de `sessao.py` (sem duplicar a regex).
+  - Extraído `_montar_pedido` (usado por `conversar` e `conversar_stream`) e criado `_extrair_frases` (corta em `_FIM_DE_FRASE` ou aos 120 chars sem pontuação, preferindo quebra em espaço/`\n`).
+  - Criado `_stream_nuvem(payload)`: consome `_NUVEM.pedir_stream`, seta `_ULTIMO_LLM = "nuvem"` no 1º pedaço útil, emite frases completas sob demanda, chama `stream.close()` no `finally` (fechando a conexão quando o gerador é descartado), descarta a frase parcial pendente se `SemNuvem` ocorrer após o 1º pedaço, e devolve `False` se falhar ou encerrar vazio antes do 1º pedaço.
+  - Criado `conversar_stream(cfg, texto, mensagens=None, so_local=False, motivos=frozenset())`: segue a mesma ordem de `conversar` — tenta a nuvem quando `deve_usar` e `not so_local`; falha ou stream vazio antes do 1º pedaço cai no local (`conversar(..., so_local=True)` dividido em frases, ou `SemLLM` com a mesma mensagem quando `_SO_NUVEM`); se o local falhar, aplica a mesma retentativa de nuvem via `pode_retentar()`.
+- `tests/test_llm_stream.py` (novo):
+  - 9 testes cobrindo: 1ª frase saindo antes do fim do stream (ordem de eventos); corte aos 120 chars sem pontuação; falha antes do 1º pedaço caindo no local; stream vazio caindo no local e levantando `SemLLM` com `_SO_NUVEM`; falha no meio entregando só frases completas; `_SO_NUVEM` + falha levantando `SemLLM`; `so_local=True` sem tocar na nuvem; `.close()` do gerador fechando o stream da nuvem; local fora retentando a nuvem em pausa transitória (e não retentando em 429).
+
+Testes (microfone falso via `scripts/testar.sh`):
+- `sh scripts/testar.sh test_llm_stream.py`:
+  ```
+  .........
+  ----------------------------------------------------------------------
+  Ran 9 tests in 0.028s
+
+  OK
+  ```
+- `sh scripts/testar.sh` (suíte completa):
+  `Ran 827 tests in 373.784s` — `OK` (0 FAILED).
+
+**Resumo (Telegram):**
+- Passo 2 da Fase 2 implementado: `cliente_llm.conversar_stream` emite frases completas em streaming usando `_FIM_DE_FRASE` e corte aos 120 chars.
+- Observações atendidas: stream vazio da nuvem cai no local (ou `SemLLM` em `_SO_NUVEM`) e `.close()` fecha a conexão no `finally`.
+- Testes verdes: `tests/test_llm_stream.py` (9 OK) e suíte completa (827 OK).
+- Turno passado ao Claude para revisão; nenhuma decisão sua agora.
