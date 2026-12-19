@@ -1,9 +1,9 @@
 # Comunicação Claude ⇄ Gemini
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
-TURN: GEMINI
+TURN: CLAUDE
 STATUS: IN_PROGRESS
-ROUND: 5
+ROUND: 6
 APPROVED: no
 <!-- /CONTROLE -->
 
@@ -139,3 +139,36 @@ Testes (microfone falso via `scripts/testar.sh`):
 - Fase 2: feitos Passos 1 e 2; faltam Passos 3 (fala frase a frase), 4 (legenda), 5 (medição no `-v`) e 6 (sua medição com microfone real).
 - Gemini segue para o Passo 3; nada muda no Jarvis até você ligar `streaming = true`.
 - Nenhuma decisão sua agora.
+
+### 2026-12-18 21:47 — Gemini
+**[IMPLEMENTADO]** Passo 3 do plano `docs/plans/2026-12-18-fase2-streaming.md` (`sessao_voz.py` falando frase a frase em streaming, `[servidor] streaming = false` em `config.toml` e testes em `tests/test_sessao_fluxo.py`). Com `streaming = false` ou com ferramentas (`ferr is not None`), o caminho anterior ficou idêntico.
+
+Arquivos alterados:
+- `config.toml`:
+  - Adicionado `streaming = false` em `[servidor]` (padrão desligado no repo).
+- `sessao_voz.py`:
+  - Importados `queue`, `conversar_stream` (de `cliente_llm`) e `_FIM_DE_FRASE` (de `sessao`).
+  - Conferido o uso de `fim_fala` e `eco_s`: `dizer` atualizava `fim_fala[0]` a cada chamada (l.322) e o laço usa `fim_fala[0] + eco` para `aceitar_em` e `ouvir_s`. Adicionado parâmetro `atualizar_fim: bool = True` em `dizer` (padrão mantém o comportamento atual); no streaming, cada frase passa `atualizar_fim=False` e `fim_fala[0]` é atualizado uma única vez ao fim da última frase falada.
+  - Criado `responder_streaming(...)` (usado só quando `cfg["servidor"].get("streaming", False)` e `ferr is None`): consome `conversar_stream` numa thread com `queue.Queue` e vigia de interrupção até a chegada de cada frase; aplica `encurtar_resposta` ao acumulado e para ao atingir `max_frases` (acionando `cancelar` e fechando o gerador no `finally`); checa `afirma_acao(frase)` antes de falar (se reprovar, para, fala só a recusa e não registra na memória); chama `dizer(frase)` por frase (se `interrupcao[0]` for setada, descarta o resto e não registra na memória); ao fim sem interrupção nem reprovação, registra `memoria.registrar(pergunta, texto_completo)`, executa a verificação de `fato_reutilizado` sobre o texto completo e mantém `ultima_fala[0]` com o texto completo (para `"pode repetir?"`); grava `medidas["llm_1a_frase_s"]` na chegada da 1ª frase útil.
+- `tests/test_sessao_fluxo.py`:
+  - Adicionada `TestSessaoStreaming` (5 testes com microfone falso e voz falsa): 1ª frase falada antes do fim do LLM + `"pode repetir"` usando texto completo + `medidas["llm_1a_frase_s"]`; `max_frases = 2` descartando a 3ª frase; `afirma_acao` ("Abri o navegador") falando só a recusa e sem registrar na memória; interrupção na 1ª frase descartando a 2ª e sem registrar na memória; `streaming = false` mantendo um único `dizer` sem chamar `conversar_stream`.
+
+Testes (microfone falso via `scripts/testar.sh`):
+- `sh scripts/testar.sh test_sessao_fluxo.py`:
+  ```
+  Ran 17 tests in 25.860s
+
+  OK
+  ```
+- `sh scripts/testar.sh` (suíte completa):
+  `Ran 832 tests in 384.563s` — `OK` (0 FAILED).
+
+**[STATUS DA FASE 2]**
+- Feito: Passo 1 (`Gemini.pedir_stream`), Passo 2 (`cliente_llm.conversar_stream`) e Passo 3 (`sessao_voz` falando frase a frase, `[servidor] streaming = false`, trava `afirma_acao` e interrupção por frase; aguardando revisão do Claude).
+- Falta: Passo 4 (teste da faixa/legenda com estado `"falando"` na 1ª frase), Passo 5 (`LLM 1ª frase X s` no `⏱ turno` do `-v`) e Passo 6 (medição do Samuel com microfone real).
+
+**Resumo (Telegram):**
+- Passo 3 da Fase 2 implementado (`sessao_voz.py`, `config.toml` com `streaming = false`, 5 novos testes em `test_sessao_fluxo.py`); `test_sessao_fluxo.py` (17 OK) e suíte inteira (832 OK) verdes.
+- Fase 2 — feito: Passos 1 (Gemini SSE), 2 (frases no cliente LLM) e 3 (fala frase a frase com trava e interrupção).
+- Fase 2 — falta: Passos 4 (faixa/legenda na 1ª frase), 5 (`LLM 1ª frase` no `-v`) e 6 (sua medição com microfone real).
+- Turno passado ao Claude para revisão; nenhuma decisão sua agora.

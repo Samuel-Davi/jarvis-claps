@@ -55,6 +55,7 @@ porta = 8000
 modelo = "qwen3.5:4b"
 max_tokens = 160           # resposta falada curta; o resto é cortado em max_frases
 max_frases = 2             # o Jarvis fala só as primeiras frases da resposta do LLM (0 = tudo)
+streaming = false          # fala a 1ª frase antes do fim da resposta (só sem ferramenta)
 # Opcional: enviado como primeira mensagem (role "system"). Deixe "" para não enviar.
 system_prompt = "Você é o Jarvis, assistente por voz. Responda em português, direto ao ponto, em uma frase curta; use duas só se for indispensável. Trate o usuário por \"senhor\", sem dizer o nome dele. Não cumprimente, não repita a pergunta, não ofereça mais ajuda, não faça perguntas de volta e não use listas nem markdown. Responda você mesmo perguntas de conhecimento geral, conselhos e conversa. Use o perfil do senhor só se a pergunta for sobre ele. Você não lê arquivos, internet nem e-mail e nunca diz que fez algo. Se pedirem para abrir um programa ou pesquisar algo na internet, diga só que o senhor pode falar \"abre\" ou \"pesquisa\" seguido do nome. Nunca invente aulas, horários, compromissos, notícias ou resultados recentes; você só lê a agenda e não adiciona nem muda compromissos. Cada mensagem começa com a data e a hora entre colchetes: use se for útil e nunca as repita."
 fuso = "America/Manaus"    # data e hora no início da mensagem do usuário de cada turno; "" desliga

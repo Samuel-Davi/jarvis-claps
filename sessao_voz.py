@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import queue
 import sqlite3
 import sys
 import threading
@@ -28,17 +29,17 @@ import routinely  # noqa: E402
 import skills  # noqa: E402
 import tempo  # noqa: E402
 import uso_claude  # noqa: E402
-from cliente_llm import conversar, transcrever  # noqa: E402
+from cliente_llm import conversar, conversar_stream, transcrever  # noqa: E402
 from configuracao import PASTA  # noqa: E402
 from microfone import (PALMAS, PEDIDO, EscutaContinua, Microfone, fone_conectado,  # noqa: E402
                        gravar_fala, salvar_wav_debug, tocar_bipe)
 from palmas import DetectorPalmas, Interruptor, limiar_palmas  # noqa: E402
 from permissao_voz import atender_permissao, voz_permissao  # noqa: E402
-from sessao import (FiltroTranscricao, Memoria, achar_comando, afirma_acao, agora_no_fuso,  # noqa: E402
-                    carregar_comandos, com_data, eh_desarmar, eh_encerramento, eh_parar,
-                    eh_repetir, em_servico, encurtar_resposta, escopos_ativos, executar_comando,
-                    expandir_abrir, fechar_escopos, pedido_fechar, pedido_fechar_aba,
-                    rotulo_comando, saudacao, url_comando)
+from sessao import (_FIM_DE_FRASE, FiltroTranscricao, Memoria, achar_comando, afirma_acao,  # noqa: E402
+                    agora_no_fuso, carregar_comandos, com_data, eh_desarmar, eh_encerramento,
+                    eh_parar, eh_repetir, em_servico, encurtar_resposta, escopos_ativos,
+                    executar_comando, expandir_abrir, fechar_escopos, pedido_fechar,
+                    pedido_fechar_aba, rotulo_comando, saudacao, url_comando)
 
 if TYPE_CHECKING:  # só para as anotações
     from sintese import Voz
@@ -288,7 +289,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             tela.estado("ouvindo")
 
     def dizer(texto: str, interrompivel: bool = True, privado: bool = False,
-              permissao: bool = False) -> bool:
+              permissao: bool = False, atualizar_fim: bool = True) -> bool:
         """Fala (e mostra) `texto`. False só se a voz falhou. `permissao`: frase de
         permissão, pela voz de voz_permissao (local, ou a normal com voz_nuvem)."""
         ok = True
@@ -319,7 +320,8 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                     if motivo:
                         interrupcao[0] = motivo
                         avisar_interrupcao(motivo, "falando")
-        fim_fala[0] = time.monotonic()
+        if atualizar_fim:
+            fim_fala[0] = time.monotonic()
         return ok
 
     def pensar(funcao: Callable[[], str]) -> str | None:
@@ -352,6 +354,161 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         if "e" in caixa:
             raise caixa["e"]
         return caixa["r"]
+
+    def responder_streaming(pergunta: str, msgs_envio: list[dict],
+                            motivos_f: frozenset[str], t0: float,
+                            respostas: list[str], privada: bool,
+                            medidas: dict) -> None:
+        """Consome conversar_stream numa thread e fala frase a frase com trava e vigia."""
+        if respostas:
+            dizer(" ".join(respostas), privado=privada, atualizar_fim=False)
+            if interrupcao[0]:
+                fim_fala[0] = time.monotonic()
+                return
+        fila: queue.Queue = queue.Queue()
+        cancelar = threading.Event()
+        t_fim_llm: list[float | None] = [None]
+
+        def produtor() -> None:
+            gen = None
+            try:
+                gen = conversar_stream(cfg, pergunta, msgs_envio, motivos=motivos_f)
+                for f in gen:
+                    if cancelar.is_set():
+                        break
+                    fila.put(("frase", f))
+            except BaseException as e:
+                fila.put(("erro", e))
+            finally:
+                t_fim_llm[0] = time.monotonic()
+                if gen is not None and hasattr(gen, "close"):
+                    try:
+                        gen.close()
+                    except BaseException:
+                        pass
+                fila.put(("fim", None))
+
+        threading.Thread(target=produtor, name="llm-stream", daemon=True).start()
+
+        def proximo_evento() -> tuple[str, object]:
+            try:
+                return fila.get_nowait()
+            except queue.Empty:
+                pass
+            if not interromper:
+                return fila.get()
+            mic.vigiar(novo_interruptor(), pre_fala_s)
+            item: tuple[str, object] | None = None
+            while not mic.interrompido.is_set():
+                try:
+                    item = fila.get(timeout=0.01)
+                    break
+                except queue.Empty:
+                    pass
+            motivo_it = mic.parar_vigia()
+            if item is None and motivo_it:
+                interrupcao[0] = motivo_it
+                avisar_interrupcao(motivo_it, "pensando")
+                return ("interrompido", None)
+            mic.silenciar()
+            return item if item is not None else fila.get()
+
+        max_frases = int(cfg["servidor"].get("max_frases", 2))
+        faladas: list[str] = []
+        n_frases = 0
+        reprovou = False
+        interrompido_turno = False
+        while True:
+            tipo, dado = proximo_evento()
+            if tipo == "interrompido":
+                cancelar.set()
+                interrompido_turno = True
+                break
+            if tipo == "fim":
+                break
+            if tipo == "erro":
+                cancelar.set()
+                if not faladas:
+                    if isinstance(dado, cliente_llm.SemLLM):
+                        print(f"  ⚠ {dado}")
+                        respostas.append(SEM_LLM)
+                        dizer(SEM_LLM if len(respostas) > 1 else " ".join(respostas),
+                              privado=privada)
+                        return
+                    raise dado  # type: ignore[misc]
+                if isinstance(dado, cliente_llm.SemLLM):
+                    break
+                raise dado  # type: ignore[misc]
+            bruta_limpa = encurtar_resposta(str(dado), 0)
+            if not bruta_limpa:
+                continue
+            if "llm_1a_frase_s" not in medidas:
+                medidas["llm_1a_frase_s"] = time.monotonic() - t0
+                medidas["t_resposta"] = time.monotonic()
+            texto_antes = " ".join(faladas)
+            candidato = f"{texto_antes} {bruta_limpa}" if texto_antes else bruta_limpa
+            encurtado = encurtar_resposta(candidato, max_frases)
+            if not encurtado or encurtado == texto_antes:
+                cancelar.set()
+                break
+            frase = (encurtado[len(texto_antes):].lstrip()
+                     if texto_antes and encurtado.startswith(texto_antes) else encurtado)
+            if not frase:
+                cancelar.set()
+                break
+            if afirma_acao(frase):
+                cancelar.set()
+                reprovou = True
+                print("  turno: LLM sem ferramenta")
+                recusa = "Não consegui fazer isso, senhor. Tente pedir de outro jeito."
+                respostas.append(recusa)
+                dizer(recusa, privado=privada, atualizar_fim=False)
+                break
+            privada_frase = privada or (fatos is not None and fatos.fato_reutilizado(frase) is not None)
+            dizer(frase, privado=privada_frase, atualizar_fim=False)
+            faladas.append(frase)
+            n_frases = max(len(faladas), len(_FIM_DE_FRASE.split(encurtado)))
+            if interrupcao[0]:
+                cancelar.set()
+                interrompido_turno = True
+                break
+            if max_frases > 0 and n_frases >= max_frases:
+                cancelar.set()
+                break
+
+        if faladas or reprovou or respostas:
+            fim_fala[0] = time.monotonic()
+        if interrompido_turno:
+            return
+        medidas["llm_s"] = (t_fim_llm[0] or time.monotonic()) - t0
+        if verboso:
+            print(f"  (chat {cliente_llm._ULTIMO_LLM} {medidas['llm_s']:.1f}s; "
+                  f"{len(memoria.trocas)} trocas na memória)")
+        if reprovou:
+            ultima_fala[0] = " ".join(respostas)
+            ultima_privada[0] = privada
+            if verboso:
+                mostrar_turno(medidas, voz)
+            return
+        texto_completo = " ".join(faladas)
+        memoria.registrar(pergunta, texto_completo)
+        fato_usado = (fatos.fato_reutilizado(texto_completo)
+                      if fatos is not None and texto_completo else None)
+        if fato_usado is not None:
+            privada = True
+            print(f"  (resposta com fato da memória, categoria {fato_usado.categoria}; "
+                  f"{len(texto_completo)} caracteres)")
+        if not texto_completo:
+            fallback = "Desculpe, senhor, não tenho resposta para isso."
+            medidas["t_resposta"] = medidas.get("t_resposta") or time.monotonic()
+            respostas.append(fallback)
+            dizer(fallback, privado=privada)
+        else:
+            respostas.append(texto_completo)
+        ultima_fala[0] = " ".join(respostas)
+        ultima_privada[0] = privada
+        if verboso:
+            mostrar_turno(medidas, voz)
 
     def resumo_do_dia() -> None:
         """Primeira sessão do dia: o que falta hoje (Routinely + aulas). Só marca o dia
@@ -826,6 +983,11 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                       f"{len(rota.ferramentas)}/{len(tools or [])} tools)")
             ferr = rota.ferramentas or None
             motivos_f = frozenset(motivos)
+            if bool(cfg["servidor"].get("streaming", False)) and ferr is None:
+                responder_streaming(pergunta, msgs_envio, motivos_f, t0,
+                                    respostas, privada, medidas)
+                ultimo[0] = time.monotonic()
+                return False
             try:
                 resposta = pensar(lambda: conversar(cfg, pergunta, msgs_envio,
                                                     ferramentas=ferr, motivos=motivos_f))

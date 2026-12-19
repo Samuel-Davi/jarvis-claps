@@ -244,5 +244,170 @@ class TestTravaDeMentira(unittest.TestCase):
         self.assertNotIn(self.TROCA, saida)
 
 
+class _VozStreamingFalsa:
+    """Voz falsa para testar ordem de fala, contagem de chamadas e interrupção no streaming."""
+
+    def __init__(self, eventos: list | None = None, interromper_em: str = "", dur: float = 3.0):
+        self.falas: list[str] = []
+        self.eventos = eventos if eventos is not None else []
+        self.interromper_em = interromper_em
+        self.dur = dur
+        self.interrompidas = 0
+        self.ultima_medida = None
+
+    def falar(self, texto: str, ao_nivel=None, parar=None) -> bool:
+        self.falas.append(texto)
+        self.eventos.append(("voz", texto))
+        if parar is not None and self.interromper_em and texto.startswith(self.interromper_em):
+            if parar.wait(self.dur):
+                self.interrompidas += 1
+                return True
+        return False
+
+
+class TestSessaoStreaming(unittest.TestCase):
+    RECUSA = "Não consegui fazer isso, senhor. Tente pedir de outro jeito."
+
+    def setUp(self):
+        warnings.simplefilter("ignore", ResourceWarning)
+        self.cfg = copy.deepcopy(CFG)
+        self.cfg["gravacao"]["descartar_abertura_s"] = 0.1
+        self.cfg["sessao"]["abertura"] = "rapida"
+        self.cfg["servidor"]["streaming"] = True
+        self.cfg["servidor"]["max_frases"] = 2
+
+    def _rodar(self, cfg, falas, voz, stream_fn=None, conversar_fn=None,
+               fone=False, verboso=False, silencio_s=1.0, fala_s=0.6):
+        restantes = list(falas)
+
+        def transcrever(_c, _w):
+            return {"text": restantes.pop(0) if restantes else "tchau",
+                    "language": "pt", "confidence": 1.0}
+
+        saida = io.StringIO()
+        with trocar("Microfone", lambda c: MicrofoneFalso(c, silencio_s=silencio_s,
+                                                          fala_s=fala_s, ritmo=0.05)), \
+                trocar("tocar_bipe", lambda c: None), \
+                trocar("transcrever", transcrever), \
+                trocar("conversar", conversar_fn or (lambda *_a, **_k: "Resposta inteira.")), \
+                trocar("conversar_stream", stream_fn or (lambda *_a, **_k: iter(()))), \
+                trocar("fone_conectado", lambda: fone), \
+                contextlib.redirect_stdout(saida):
+            claps.executar_sessao(cfg, voz=voz, tela=None, verboso=verboso)
+        return saida.getvalue()
+
+    def test_fala_primeira_frase_antes_do_fim_do_llm_e_repetir_usa_texto_completo(self):
+        eventos: list = []
+        registradas: list[str] = []
+        medidas_vistas: list[dict] = []
+        real_reg = claps.Memoria.registrar
+        real_mostrar = sessao_voz.mostrar_turno
+
+        def registrar(self_, pergunta, resposta):
+            registradas.append(resposta)
+            return real_reg(self_, pergunta, resposta)
+
+        def mostrar(medidas, v):
+            medidas_vistas.append(dict(medidas))
+            return real_mostrar(medidas, v)
+
+        def stream(_cfg, _texto, _msgs=None, **_kw):
+            eventos.append(("llm", 1))
+            yield "Primeira frase."
+            time.sleep(0.15)
+            eventos.append(("llm", 2))
+            yield "Segunda frase."
+            time.sleep(0.15)
+            eventos.append(("llm", 3))
+            yield "Terceira frase."
+            eventos.append(("llm_fim",))
+
+        voz = _VozStreamingFalsa(eventos=eventos)
+        with mock.patch.object(claps.Memoria, "registrar", registrar), \
+                mock.patch.object(sessao_voz, "mostrar_turno", mostrar):
+            self._rodar(self.cfg, ["me explica o que é DNS", "pode repetir", "tchau"],
+                        voz, stream_fn=stream, verboso=True)
+
+        self.assertLess(eventos.index(("voz", "Primeira frase.")), eventos.index(("llm", 2)))
+        self.assertNotIn("Terceira frase.", voz.falas)
+        self.assertEqual(voz.falas[:3],
+                         ["Primeira frase.", "Segunda frase.", "Primeira frase. Segunda frase."])
+        self.assertEqual(registradas, ["Primeira frase. Segunda frase."])
+        self.assertTrue(medidas_vistas and "llm_1a_frase_s" in medidas_vistas[0])
+
+    def test_max_frases_2_nao_fala_terceira(self):
+        def stream(_cfg, _texto, _msgs=None, **_kw):
+            yield "Frase um."
+            yield "Frase dois."
+            yield "Frase tres."
+
+        voz = _VozStreamingFalsa()
+        saida = self._rodar(self.cfg, ["o que é linux", "tchau"], voz, stream_fn=stream)
+        self.assertEqual(voz.falas[:2], ["Frase um.", "Frase dois."])
+        self.assertNotIn("Frase tres.", voz.falas)
+        self.assertNotIn("Frase tres.", saida)
+
+    def test_afirma_acao_fala_so_recusa_e_nao_registra_memoria(self):
+        registradas: list[str] = []
+        real_reg = claps.Memoria.registrar
+
+        def registrar(self_, pergunta, resposta):
+            registradas.append(resposta)
+            return real_reg(self_, pergunta, resposta)
+
+        def stream(_cfg, _texto, _msgs=None, **_kw):
+            yield "Abri o navegador, senhor."
+            yield "Tudo pronto."
+
+        voz = _VozStreamingFalsa()
+        with mock.patch.object(claps.Memoria, "registrar", registrar):
+            saida = self._rodar(self.cfg, ["o que você faz", "tchau"], voz, stream_fn=stream)
+
+        self.assertIn("turno: LLM sem ferramenta", saida)
+        self.assertEqual(voz.falas[0], self.RECUSA)
+        self.assertNotIn("Abri o navegador, senhor.", voz.falas)
+        self.assertNotIn("Tudo pronto.", voz.falas)
+        self.assertEqual(registradas, [])
+
+    def test_interrupcao_na_primeira_frase_descarta_segunda_e_nao_registra(self):
+        registradas: list[str] = []
+        real_reg = claps.Memoria.registrar
+
+        def registrar(self_, pergunta, resposta):
+            registradas.append((pergunta, resposta))
+            return real_reg(self_, pergunta, resposta)
+
+        def stream(_cfg, _texto, _msgs=None, **_kw):
+            yield "Primeira frase longa."
+            yield "Segunda frase."
+
+        voz = _VozStreamingFalsa(interromper_em="Primeira frase longa.")
+        with mock.patch.object(claps.Memoria, "registrar", registrar):
+            saida = self._rodar(self.cfg,
+                                ["me explica a história do Brasil", "quanto é 2 mais 2", "tchau"],
+                                voz, stream_fn=stream, fone=True, silencio_s=1.0, fala_s=0.8)
+
+        self.assertEqual(voz.interrompidas, 1)
+        self.assertIn("✋ interrompido (voz, falando)", saida)
+        self.assertNotIn("Segunda frase.", voz.falas)
+        self.assertIn("turno: conta", saida)
+        perguntas_mem = [p for p, _ in registradas]
+        self.assertNotIn("me explica a história do Brasil", perguntas_mem)
+
+    def test_streaming_false_mantem_um_unico_dizer(self):
+        cfg = copy.deepcopy(self.cfg)
+        cfg["servidor"]["streaming"] = False
+        stream_mock = mock.Mock()
+        voz = _VozStreamingFalsa()
+        self._rodar(cfg, ["o que é python", "tchau"], voz,
+                    stream_fn=stream_mock,
+                    conversar_fn=lambda *_a, **_k: "Primeira frase. Segunda frase.")
+
+        stream_mock.assert_not_called()
+        self.assertEqual(voz.falas[0], "Primeira frase. Segunda frase.")
+        self.assertNotIn("Primeira frase.", voz.falas)
+        self.assertNotIn("Segunda frase.", voz.falas)
+
+
 if __name__ == "__main__":
     unittest.main()
