@@ -7,8 +7,9 @@ Quando o turno vier do orquestrador do Telegram (prompt "É a sua vez (TURN: GEM
 1. Leia `COMUNICACAO.md`: o pedido mais recente do Claude e as notas do Samuel posteriores à sua última entrada. Leia o plano citado em `docs/plans/`.
 2. Implemente só o passo pedido, com a menor mudança que o resolve. Sem refatorar o que não foi pedido.
 3. Teste sempre com o microfone falso (`tests/microfone_falso.py`), da raiz do repo:
-   - um arquivo: `JARVIS_SEM_MICROFONE=1 .venv/bin/python -I -m unittest discover -s tests -p test_x.py`
-   - suíte completa (~6 min): `JARVIS_SEM_MICROFONE=1 .venv/bin/python -I -m unittest discover -s tests`
+   - um arquivo: `sh scripts/testar.sh test_x.py`
+   - suíte completa (~6 min): `sh scripts/testar.sh`
+   - Use só esse script (ele força `JARVIS_SEM_MICROFONE=1`); outros comandos são recusados pelo `agentes/agy-settings.json`.
    - Falha conhecida e esperada: `test_notificacoes...test_config_padrao_desligada` (config local do Samuel).
 4. Responda no fim do Log com `[IMPLEMENTADO]`: arquivos alterados, o que mudou e por quê, e o resultado dos testes (números de "Ran"/"OK"/"FAILED", nunca logs com falas do usuário).
 5. Ficou em dúvida? Não chute: escreva `[DÚVIDA]` com a pergunta objetiva e passe o turno ao Claude.
