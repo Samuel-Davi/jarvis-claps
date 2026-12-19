@@ -247,22 +247,57 @@ class TestTravaDeMentira(unittest.TestCase):
 class _VozStreamingFalsa:
     """Voz falsa para testar ordem de fala, contagem de chamadas e interrupção no streaming."""
 
-    def __init__(self, eventos: list | None = None, interromper_em: str = "", dur: float = 3.0):
+    def __init__(self, eventos: list | None = None, interromper_em: str = "", dur: float = 3.0,
+                 atrasar_em: str = "", atraso_s: float = 0.0):
         self.falas: list[str] = []
         self.eventos = eventos if eventos is not None else []
         self.interromper_em = interromper_em
         self.dur = dur
+        self.atrasar_em = atrasar_em
+        self.atraso_s = atraso_s
         self.interrompidas = 0
         self.ultima_medida = None
 
     def falar(self, texto: str, ao_nivel=None, parar=None) -> bool:
         self.falas.append(texto)
         self.eventos.append(("voz", texto))
+        if self.atrasar_em and texto == self.atrasar_em and self.atraso_s > 0:
+            time.sleep(self.atraso_s)
         if parar is not None and self.interromper_em and texto.startswith(self.interromper_em):
             if parar.wait(self.dur):
                 self.interrompidas += 1
+                self.eventos.append(("voz_fim", texto))
                 return True
+        self.eventos.append(("voz_fim", texto))
         return False
+
+
+class _TelaFalsa:
+    """Tela falsa para testar estado e legenda durante o streaming sem abrir HTTP/Chrome."""
+
+    def __init__(self, eventos: list):
+        self.eventos = eventos
+        self.legendas: list[str] = []
+
+    def estado(self, est: str, info: str = "") -> None:
+        self.eventos.append(("tela_estado", est))
+
+    def mensagem(self, quem: str, texto: str) -> None:
+        self.eventos.append(("tela_msg", quem, texto))
+        if quem == "jarvis":
+            self.legendas.append(texto)
+
+    def nivel(self, _fonte: str, _valor: float) -> None:
+        pass
+
+    def limpar(self) -> None:
+        pass
+
+    def cpu_janela_s(self):
+        return None
+
+    def fechar_janela(self) -> None:
+        pass
 
 
 class TestSessaoStreaming(unittest.TestCase):
@@ -277,7 +312,7 @@ class TestSessaoStreaming(unittest.TestCase):
         self.cfg["servidor"]["max_frases"] = 2
 
     def _rodar(self, cfg, falas, voz, stream_fn=None, conversar_fn=None,
-               fone=False, verboso=False, silencio_s=1.0, fala_s=0.6):
+               fone=False, verboso=False, silencio_s=1.0, fala_s=0.6, tela=None):
         restantes = list(falas)
 
         def transcrever(_c, _w):
@@ -293,7 +328,7 @@ class TestSessaoStreaming(unittest.TestCase):
                 trocar("conversar_stream", stream_fn or (lambda *_a, **_k: iter(()))), \
                 trocar("fone_conectado", lambda: fone), \
                 contextlib.redirect_stdout(saida):
-            claps.executar_sessao(cfg, voz=voz, tela=None, verboso=verboso)
+            claps.executar_sessao(cfg, voz=voz, tela=tela, verboso=verboso)
         return saida.getvalue()
 
     def test_fala_primeira_frase_antes_do_fim_do_llm_e_repetir_usa_texto_completo(self):
@@ -407,6 +442,70 @@ class TestSessaoStreaming(unittest.TestCase):
         self.assertEqual(voz.falas[0], "Primeira frase. Segunda frase.")
         self.assertNotIn("Primeira frase.", voz.falas)
         self.assertNotIn("Segunda frase.", voz.falas)
+
+    def test_llm_inicia_antes_do_fim_da_fala_de_respostas_prontas(self):
+        cfg = copy.deepcopy(self.cfg)
+        cfg["comandos"] = {"teste": {"frases": ["abre o teste"], "cmd": ["true"],
+                                     "resposta": "Pronto."}}
+        eventos: list = []
+
+        def stream(_cfg, _texto, _msgs=None, **_kw):
+            eventos.append(("llm_ini",))
+            yield "DNS traduz nomes."
+
+        voz = _VozStreamingFalsa(eventos=eventos, atrasar_em="Pronto.", atraso_s=0.15)
+        with trocar("executar_comando", lambda cmd: None):
+            self._rodar(cfg, ["me explica o que é DNS e abre o teste", "tchau"],
+                        voz, stream_fn=stream)
+
+        self.assertLess(eventos.index(("llm_ini",)), eventos.index(("voz_fim", "Pronto.")))
+        self.assertEqual(voz.falas[:2], ["Pronto.", "DNS traduz nomes."])
+
+    def test_tela_estado_falando_e_legenda_na_primeira_frase(self):
+        eventos: list = []
+        tela = _TelaFalsa(eventos)
+
+        def stream(_cfg, _texto, _msgs=None, **_kw):
+            eventos.append(("llm", 1))
+            yield "Primeira frase."
+            time.sleep(0.15)
+            eventos.append(("llm", 2))
+            yield "Segunda frase."
+            eventos.append(("llm_fim",))
+
+        voz = _VozStreamingFalsa(eventos=eventos)
+        self._rodar(self.cfg, ["o que é tcp", "tchau"], voz, stream_fn=stream, tela=tela)
+
+        idx_falando = eventos.index(("tela_estado", "falando"))
+        idx_leg1 = eventos.index(("tela_msg", "jarvis", "Primeira frase."))
+        idx_llm2 = eventos.index(("llm", 2))
+        idx_fim = eventos.index(("llm_fim",))
+        self.assertLess(idx_leg1, idx_llm2)
+        self.assertLess(idx_falando, idx_llm2)
+        self.assertLess(idx_falando, idx_fim)
+        self.assertEqual(tela.legendas[:2], ["Primeira frase.", "Segunda frase."])
+
+    def test_mostrar_turno_imprime_llm_1a_frase_no_streaming(self):
+        voz = mock.Mock(ultima_medida={"primeiro_audio_s": 0.90, "t_som": 15.0})
+        medidas_stream = {
+            "silencio_s": 1.5, "stt_s": 0.20, "llm_1a_frase_s": 0.45, "llm_s": 1.30,
+            "t_parou": 10.0, "fala_1a": {"primeiro_audio_s": 0.15, "t_som": 12.3},
+        }
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            sessao_voz.mostrar_turno(medidas_stream, voz)
+        linha = buf.getvalue()
+        self.assertIn("LLM 1ª frase 0.45s", linha)
+        self.assertIn("LLM 1.30s", linha)
+        self.assertIn("Piper 1º áudio 0.15s", linha)  # usa a 1ª frase, não a última
+        self.assertIn("total parou→falou 2.30s", linha)
+
+        # Sem streaming (sem llm_1a_frase_s): formato antigo intacto
+        buf2 = io.StringIO()
+        with contextlib.redirect_stdout(buf2):
+            sessao_voz.mostrar_turno({"silencio_s": 1.5, "stt_s": 0.2, "llm_s": 1.1}, None)
+        self.assertNotIn("LLM 1ª frase", buf2.getvalue())
+        self.assertIn("LLM 1.10s", buf2.getvalue())
 
 
 if __name__ == "__main__":

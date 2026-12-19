@@ -360,11 +360,6 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                             respostas: list[str], privada: bool,
                             medidas: dict) -> None:
         """Consome conversar_stream numa thread e fala frase a frase com trava e vigia."""
-        if respostas:
-            dizer(" ".join(respostas), privado=privada, atualizar_fim=False)
-            if interrupcao[0]:
-                fim_fala[0] = time.monotonic()
-                return
         fila: queue.Queue = queue.Queue()
         cancelar = threading.Event()
         t_fim_llm: list[float | None] = [None]
@@ -388,7 +383,17 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                         pass
                 fila.put(("fim", None))
 
+        # Inicia o LLM antes de falar respostas já prontas (comandos) para sobrepor latência.
         threading.Thread(target=produtor, name="llm-stream", daemon=True).start()
+
+        if respostas:
+            dizer(" ".join(respostas), privado=privada, atualizar_fim=False)
+            if "fala_1a" not in medidas and getattr(voz, "ultima_medida", None):
+                medidas["fala_1a"] = dict(voz.ultima_medida)
+            if interrupcao[0]:
+                cancelar.set()
+                fim_fala[0] = time.monotonic()
+                return
 
         def proximo_evento() -> tuple[str, object]:
             try:
@@ -466,6 +471,8 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 break
             privada_frase = privada or (fatos is not None and fatos.fato_reutilizado(frase) is not None)
             dizer(frase, privado=privada_frase, atualizar_fim=False)
+            if "fala_1a" not in medidas and getattr(voz, "ultima_medida", None):
+                medidas["fala_1a"] = dict(voz.ultima_medida)
             faladas.append(frase)
             n_frases = max(len(faladas), len(_FIM_DE_FRASE.split(encurtado)))
             if interrupcao[0]:
@@ -1185,7 +1192,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
 
 def mostrar_turno(medidas: dict, voz: "Voz | None") -> None:
     """Uma linha por turno: onde foi o tempo entre você parar de falar e ele começar."""
-    fala = getattr(voz, "ultima_medida", None) or {}
+    fala = medidas.get("fala_1a") or getattr(voz, "ultima_medida", None) or {}
     t_som = fala.get("t_som") or medidas.get("t_resposta")  # sem voz: quando o texto saiu
     partes = []
     if "ouvir_s" in medidas:  # do fim da fala anterior do Jarvis até voltar a ouvir
@@ -1194,6 +1201,8 @@ def mostrar_turno(medidas: dict, voz: "Voz | None") -> None:
     if medidas.get("motivo") == "limite máximo":
         partes[-1] = "limite máximo (sem espera de silêncio)"
     partes.append(f"STT {medidas.get('stt_s', 0):.2f}s")
+    if "llm_1a_frase_s" in medidas:
+        partes.append(f"LLM 1ª frase {medidas['llm_1a_frase_s']:.2f}s")
     partes.append(f"LLM {medidas['llm_s']:.2f}s" if "llm_s" in medidas
                   else f"LLM — ({medidas.get('sem_llm', 'comando')})")
     if fala.get("primeiro_audio_s") is not None:

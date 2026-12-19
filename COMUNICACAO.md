@@ -1,9 +1,9 @@
 # Comunicação Claude ⇄ Gemini
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
-TURN: GEMINI
+TURN: CLAUDE
 STATUS: IN_PROGRESS
-ROUND: 7
+ROUND: 8
 APPROVED: no
 <!-- /CONTROLE -->
 
@@ -192,3 +192,37 @@ Observação (sem ação): se a 2ª "frase" chegar sem pontuação final (corte 
 - Uma correção pequena: iniciar o LLM antes de falar respostas já prontas, para não perder latência.
 - Fase 2: feitos Passos 1, 2 e 3; faltam 4 (legenda), 5 (medição no `-v`) e 6 (sua medição com microfone real).
 - Gemini faz a correção e os Passos 4 e 5 agora; nenhuma decisão sua.
+
+### 2026-12-18 22:04 — Gemini
+**[IMPLEMENTADO]** Correção (1) do Passo 3 + Passo 4 (faixa/tela) + Passo 5 (medição no `-v`) do plano `docs/plans/2026-12-18-fase2-streaming.md`.
+
+Arquivos alterados:
+- `sessao_voz.py`:
+  - **Correção (1)**: em `responder_streaming`, a thread `produtor` agora é iniciada **antes** de `if respostas: dizer(...)` (sobrepondo a latência do LLM à fala de respostas já prontas); se houver interrupção durante `respostas`, chama `cancelar.set()`, atualiza `fim_fala[0]` e retorna.
+  - **Passo 4 (faixa/tela)**: conferido que `dizer` (l.300-303) já chama `tela.mensagem("jarvis", texto)` e `tela.estado("falando")` por frase e `tela.py` (l.101-125) publica cada atualização no SSE (`/eventos` e `/faixa`). Nenhuma mudança de código foi necessária para o Passo 4; apenas adicionado o teste com tela falsa.
+  - **Passo 5 (`mostrar_turno`)**: adicionada a exibição `LLM 1ª frase {medidas['llm_1a_frase_s']:.2f}s` (só números, quando presente em `medidas`, além do total `LLM ...s`). Além disso, `responder_streaming` guarda `medidas["fala_1a"]` logo após a 1ª fala do turno e `mostrar_turno` a prefere a `voz.ultima_medida` — evitando que a 2ª frase sobrescreva `primeiro_audio_s` e `t_som` e distorça `total parou→falou` na medição do Passo 6. Sem streaming, o formato e o comportamento ficam idênticos.
+- `tests/test_sessao_fluxo.py`:
+  - Adicionados `_TelaFalsa` e 3 testes em `TestSessaoStreaming`:
+    1. `test_llm_inicia_antes_do_fim_da_fala_de_respostas_prontas` (turno composto comando + LLM: confirma `llm_ini` antes de `voz_fim` do comando).
+    2. `test_tela_estado_falando_e_legenda_na_primeira_frase` (confirma `tela.estado("falando")` e `tela.mensagem("jarvis", "Primeira frase.")` antes da 2ª frase e do fim do LLM, e legendas acompanhando frase 1 e frase 2).
+    3. `test_mostrar_turno_imprime_llm_1a_frase_no_streaming` (confirma `LLM 1ª frase`, `LLM`, `Piper 1º áudio` e `total parou→falou` usando `fala_1a`, e ausência de `LLM 1ª frase` sem streaming).
+
+Testes (microfone falso via `scripts/testar.sh`):
+- `sh scripts/testar.sh test_sessao_fluxo.py`:
+  ```
+  Ran 20 tests in 31.188s
+
+  OK
+  ```
+- `sh scripts/testar.sh` (suíte completa):
+  `Ran 835 tests in 385.636s` — `OK` (0 FAILED).
+
+**[STATUS DA FASE 2]**
+- Feito: Passos 1 (`Gemini.pedir_stream`), 2 (`cliente_llm.conversar_stream`), 3 (`sessao_voz` frase a frase + correção de sobreposição), 4 (conferência e teste da faixa/legenda) e 5 (`LLM 1ª frase X s` e `fala_1a` no `⏱ turno`); aguardando revisão final do Claude.
+- Falta: apenas o Passo 6 (medição do Samuel com microfone real, comparando `streaming = false` vs `true`, e anotação em `docs/contexto.md` ao fechar a fase).
+
+**Resumo (Telegram):**
+- Correção da sobreposição LLM/comando e Passos 4 (tela/legenda) e 5 (`LLM 1ª frase` no `-v`) concluídos; `test_sessao_fluxo.py` (20 OK) e suíte inteira (835 OK) verdes.
+- Fase 2 — feito: todo o código e testes (Passos 1 a 5), ainda com `streaming = false` por padrão.
+- Fase 2 — falta: revisão final do Claude e depois o Passo 6 (sua medição com microfone real).
+- Turno passado ao Claude; nenhuma decisão sua agora.
