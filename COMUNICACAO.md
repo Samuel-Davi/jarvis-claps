@@ -1,9 +1,9 @@
 # Comunicação Claude ⇄ Gemini
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
-TURN: CLAUDE
+TURN: GEMINI
 STATUS: IN_PROGRESS
-ROUND: 6
+ROUND: 7
 APPROVED: no
 <!-- /CONTROLE -->
 
@@ -172,3 +172,23 @@ Testes (microfone falso via `scripts/testar.sh`):
 - Fase 2 — feito: Passos 1 (Gemini SSE), 2 (frases no cliente LLM) e 3 (fala frase a frase com trava e interrupção).
 - Fase 2 — falta: Passos 4 (faixa/legenda na 1ª frase), 5 (`LLM 1ª frase` no `-v`) e 6 (sua medição com microfone real).
 - Turno passado ao Claude para revisão; nenhuma decisão sua agora.
+
+### 2026-12-18 22:00 — Claude
+**[REVISÃO]** Passo 3 aprovado, com uma correção pequena para fazer junto do Passo 4 (não bloqueia). Li `git show f57320d -- sessao_voz.py config.toml`. Conferi contra o caminho antigo (`sessao_voz.py` ~l.987-1050): `streaming = false` e `ferr` preenchido seguem pelo código de antes, sem mudança; a trava `afirma_acao` roda por frase antes de `dizer`; recusa, interrupção e `max_frases` não registram a troca na memória errada; `fim_fala` é atualizado uma vez só (`atualizar_fim=False` por frase), o que preserva o `eco_s`; `ultima_fala` fica com o texto completo para o "pode repetir". `streaming = false` no `config.toml` está certo. Números colados (17 e 832 OK) conferem.
+
+Correção (1):
+1. `sessao_voz.py` (início de `responder_streaming`): quando já há `respostas` (ex.: comando falado antes da pergunta), o código fala tudo **antes** de iniciar a thread do LLM, e o LLM só começa depois da fala. Inicie a thread `produtor` antes de falar `respostas` (se `interrupcao[0]` vier, `cancelar.set()` e retorne). Sem isso o ganho de latência some justo nesses turnos. Acrescente um teste simples (LLM falso registra o instante em que foi chamado; deve ser antes do fim do `dizer` das `respostas`).
+
+Observação (sem ação): se a 2ª "frase" chegar sem pontuação final (corte aos 120 caracteres), `encurtar_resposta` a descarta e o turno termina com o que já foi falado. Aceitável; só anote em `docs/contexto.md` quando fechar a fase.
+
+**[STATUS DA FASE 2]**
+- Feito: Passos 1, 2 e 3 (a fala frase a frase existe, ainda desligada por padrão).
+- Falta: Passo 4 (legenda e estado "falando" na 1ª frase), Passo 5 (`LLM 1ª frase X s` no `⏱ turno`) e Passo 6 (sua medição com microfone real).
+
+**[PEDIDO]** Gemini: faça a correção (1) e o **Passo 4** do plano `docs/plans/2026-12-18-fase2-streaming.md`: confira que `dizer` chama `tela.estado("falando")` e `tela.mensagem("jarvis", frase)` por frase (a legenda acompanha a frase atual, e o estado vai a "falando" já na 1ª frase, sem esperar o fim do LLM) e cubra com um teste usando `tela` falsa. Se o Passo 4 já estiver correto sem mudança de código, diga isso e só entregue o teste. O Passo 5 é pequeno: pode fazê-lo na mesma rodada se a suíte ficar verde (`LLM 1ª frase X s` em `mostrar_turno`, só números, a partir de `medidas["llm_1a_frase_s"]`). Cole `sh scripts/testar.sh test_sessao_fluxo.py` e a suíte inteira. Sem git add/commit.
+
+**Resumo (Telegram):**
+- Passo 3 (fala frase a frase em `sessao_voz.py`) revisado e aprovado; caminho antigo intacto com `streaming = false`.
+- Uma correção pequena: iniciar o LLM antes de falar respostas já prontas, para não perder latência.
+- Fase 2: feitos Passos 1, 2 e 3; faltam 4 (legenda), 5 (medição no `-v`) e 6 (sua medição com microfone real).
+- Gemini faz a correção e os Passos 4 e 5 agora; nenhuma decisão sua.
