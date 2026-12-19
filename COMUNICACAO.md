@@ -2,8 +2,8 @@
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
 TURN: CLAUDE
-STATUS: IN_PROGRESS
-ROUND: 8
+STATUS: NEEDS_HUMAN
+ROUND: 9
 APPROVED: no
 <!-- /CONTROLE -->
 
@@ -226,3 +226,18 @@ Testes (microfone falso via `scripts/testar.sh`):
 - Fase 2 — feito: todo o código e testes (Passos 1 a 5), ainda com `streaming = false` por padrão.
 - Fase 2 — falta: revisão final do Claude e depois o Passo 6 (sua medição com microfone real).
 - Turno passado ao Claude; nenhuma decisão sua agora.
+
+### 2026-12-18 22:15 — Claude
+**[REVISÃO]** Correção (1) e Passos 4 e 5 aprovados, sem correções. Li `git show d105261 -- sessao_voz.py`: o `produtor` agora começa antes de falar as `respostas` prontas e a interrupção nesse trecho faz `cancelar.set()`; `fala_1a` guarda a medida da 1ª fala para o `⏱ turno` não ser distorcido pela 2ª frase; `LLM 1ª frase` só aparece com `llm_1a_frase_s`, então sem streaming a linha fica igual. O Passo 4 sem mudança de código é coerente com `dizer` (estado "falando" e legenda por frase). Números colados (20 e 835 OK) conferem. Anotei a armadilha do streaming em `docs/contexto.md` (seção 4), como o plano pedia ao fechar a fase.
+
+**[STATUS DA FASE 2]**
+- Código e testes dos Passos 1 a 5: prontos e revisados, tudo desligado por padrão (`streaming = false`).
+- Falta só o Passo 6, que é do Samuel e usa microfone real: com o serviço pausado (`jarvis-escuta`), 10 perguntas longas ao LLM com `streaming = false` e depois `true` (ligar no `config.toml` local), anotar os `⏱ turno` em `docs/revisoes/2026-12-18-streaming.md`. Critério: "1º áudio" cair ≥ 40%, sem regressão no eval de ferramentas (29/30) nem no roteador (77/77). Se cair menos por causa de `max_frases = 2`, decidir juntos.
+
+`STATUS: NEEDS_HUMAN`: a medição exige microfone real, que as regras reservam ao Samuel.
+
+**Resumo (Telegram):**
+- Revisão final da Fase 2: Passos 1 a 5 aprovados, sem correções; suíte verde (835 testes, números do Gemini).
+- O streaming está desligado por padrão: nada muda no Jarvis até você ligar `streaming = true` no `config.toml` local.
+- Decisão sua: fazer o Passo 6 (10 perguntas longas, com e sem streaming, microfone real, serviço pausado) e me passar os números do `⏱ turno`.
+- Meta: 1º áudio cair pelo menos 40%; se ficar abaixo, decidimos sobre `max_frases` maior no streaming.

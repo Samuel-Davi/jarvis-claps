@@ -203,6 +203,12 @@ Chrome), `vocabulario.txt`, e, quando existirem, `.venv-stt/`, `debug_audio/`
 - **Editou o `USER.md` ou o `SOUL.md`?** Reinicie a API.
 - **Depois de reinstalar o OpenJarvis**, repita os dois `jarvis config set` de
   `[memory_files]` (ver README) e `traces.enabled false`.
+- **LLM em streaming (`[servidor] streaming`, padrão `false`):** só sem ferramenta.
+  Cada frase passa por `afirma_acao` antes de ser falada; se reprovar, fala só a
+  recusa e a troca não vai para a memória. Interrupção também não registra a troca.
+  Uma 2ª frase cortada aos 120 caracteres sem pontuação é descartada por
+  `encurtar_resposta`. Fluxo: `llm_nuvem.Gemini.pedir_stream` →
+  `cliente_llm.conversar_stream` → `sessao_voz.responder_streaming`.
 - **Tela cheia do Chrome (`--start-fullscreen`):** sai com F11; o Esc não sai.
 - **O `pw-record` tem um transitório de ~1,2 s ao abrir**, por isso o
   descarte de `descartar_abertura_s`.
