@@ -11,10 +11,10 @@ from unittest import mock
 import numpy as np
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 
-import claps  # noqa: E402
-import voz_fish  # noqa: E402
+from jarvis_claps import cli as claps  # noqa: E402
+from jarvis_claps.audio import voz_fish  # noqa: E402
 
 CFG = {"sample_rate": 24000, "reference_id": "voz123", "reverificar_h": 6,
        "pausa_falha_s": 300}

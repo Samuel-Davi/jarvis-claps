@@ -19,6 +19,8 @@ jobs:
       - run: pip install -r requirements.txt   # inclui o STT; sem CUDA
       - run: python -m unittest discover -s tests -v
       - run: python evals/eval_roteador.py     # determinístico, sem LLM
+      - run: python -I claps.py --help         # entradas da raiz (systemd e MCP)
+      - run: python -I mcp_voz.py --help
       - run: pip install .                     # valida o pyproject.toml
       - run: jarvis-claps --help
       - run: jarvis-voz-mcp --help

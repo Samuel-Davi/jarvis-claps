@@ -26,15 +26,14 @@ cuda = [
 ]
 
 [project.scripts]
-jarvis-claps = "claps:main"            # claps.py: def main() -> None
-jarvis-voz-mcp = "mcp_voz:main"        # mcp_voz.py: def main(argv=None) -> int (o wrapper faz sys.exit)
+jarvis-claps = "jarvis_claps.cli:main"
+jarvis-voz-mcp = "jarvis_claps.integracoes.mcp_voz:main"
 
-[tool.setuptools]
-py-modules = ["claps", "configuracao", "microfone", "palmas", "sintese", "cliente_llm", "permissao_voz",
-              "sessao_voz", "escuta", "sessao", "acoes", "agenda",
-              "ferramentas", "lembretes", "llm_nuvem", "mcp_voz", "memoria_fatos", "midia",
-              "rag_fts", "routinely", "skills", "stt_local", "tela", "voz_fish",
-              "notificacoes", "tempo", "briefing", "painel", "pc", "permissoes", "uso_claude"]
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"jarvis_claps.integracoes" = ["*.html"]
 
 [tool.ruff]
 target-version = "py313"

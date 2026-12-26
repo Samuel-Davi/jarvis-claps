@@ -12,9 +12,9 @@ import unittest
 from pathlib import Path
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 
-import notificacoes  # noqa: E402
+from jarvis_claps.integracoes import notificacoes  # noqa: E402
 
 PACOTES = ("com.whatsapp", "com.whatsapp.w4b")
 APPS = ("WhatsApp", "WhatsApp Business")

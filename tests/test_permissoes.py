@@ -11,10 +11,10 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 
-import permissoes  # noqa: E402
-from permissoes import aprovavel_por_voz, decisao, resposta  # noqa: E402
+from jarvis_claps.integracoes import permissoes  # noqa: E402
+from jarvis_claps.integracoes.permissoes import aprovavel_por_voz, decisao, resposta  # noqa: E402
 
 LP = -0.2  # logprob de fala bem reconhecida
 

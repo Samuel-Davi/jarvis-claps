@@ -17,7 +17,7 @@ from unittest import mock
 
 import numpy as np
 
-_RAIZ = Path(__file__).resolve().parent.parent
+_PACOTE = Path(__file__).resolve().parent.parent / "src" / "jarvis_claps"
 
 
 class MicrofoneFalso:
@@ -78,17 +78,17 @@ class MicrofoneFalso:
 
 
 def _modulos_do_projeto():
-    """Módulos carregados cujo arquivo está na raiz do repo (ou em <raiz>/src/)."""
+    """Módulos carregados cujo arquivo está em src/jarvis_claps/ (qualquer subpacote)."""
     achados = []
     for mod in list(sys.modules.values()):
         arq = getattr(mod, "__file__", None)
         if not arq:
             continue
         try:
-            pai = Path(arq).resolve().parent
+            arq = Path(arq).resolve()
         except (OSError, ValueError):
             continue
-        if pai == _RAIZ or pai == _RAIZ / "src":
+        if arq.is_relative_to(_PACOTE):
             achados.append(mod)
     return achados
 
@@ -105,7 +105,7 @@ def trocar(nome, valor=mock.DEFAULT, **kw):
     Levanta AttributeError se nenhum módulo do projeto tiver o nome.
     """
     mods = _modulos_do_projeto()
-    claps = sys.modules.get("claps")
+    claps = sys.modules.get("jarvis_claps.cli")
     if claps is not None and hasattr(claps, nome):
         ref = getattr(claps, nome)
     else:

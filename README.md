@@ -22,7 +22,7 @@ Assistente de voz em português, local-first, para Linux/GNOME. Duas palmas (ou 
 flowchart LR
     A["👏 Palmas ou #quot;Jarvis#quot;<br/>RMS + VAD"] --> B["🎙️ Gravação da fala<br/>RMS sem DC + mediana móvel"]
     B --> C["📝 STT local<br/>faster-whisper large-v3-turbo GPU<br/>reserva: small CPU"]
-    C --> D{"Roteador<br/>sessao.py / skills.py"}
+    C --> D{"Roteador<br/>regras.py / skills.py"}
     D -- intenção conhecida --> E["Ações locais<br/>lembretes, contas, agenda,<br/>apps, mídia, pesquisa"]
     D -- resto --> F["LLM com ferramentas<br/>Gemini → reserva qwen3.5:4b<br/>via OpenJarvis/Ollama"]
     F --> G["ferramentas.py<br/>lista fechada, validada"]
@@ -35,33 +35,36 @@ O áudio vem do `pw-record` (PipeWire) como PCM por pipe; enquanto espera, o pro
 
 ### Módulos
 
+O código fica em `src/jarvis_claps/`; os caminhos abaixo sem outra pasta são relativos a ela. Na raiz, `claps.py` e `mcp_voz.py` são só entradas finas (usadas pelo systemd e pelo registro MCP).
+
 | Arquivo | Papel |
 |---|---|
-| `claps.py` | Ponto de entrada: CLI (`main`, `--testar-*`) e fachada que reexporta os módulos abaixo. |
+| `cli.py` | Ponto de entrada: CLI (`main`, `--testar-*`) e fachada que reexporta os módulos abaixo. |
+| `caminhos.py` | `RAIZ`: pasta dos dados (raiz do repositório, ou `JARVIS_CLAPS_RAIZ`). |
 | `configuracao.py` | `config.toml`: leitura, valores padrão e gravação da calibração. |
-| `microfone.py` | `pw-record`, escuta contínua, bipe e gravação da fala até o silêncio. |
-| `palmas.py` | Detecção de duas palmas, interrupção por palmas e `--calibrar`. |
-| `sintese.py` | Voz: limpeza do texto, Piper, reserva no Fish e níveis para a tela. |
-| `cliente_llm.py` | HTTP com o OpenJarvis (STT e chat), Gemini/Routinely criados no `main` e Whisper local. |
-| `permissao_voz.py` | Pedido de permissão do Claude Code falado e respondido por voz. |
-| `sessao_voz.py` | Modo sessão (`executar_sessao`) e turno único (`responder`). |
-| `escuta.py` | Laço principal: espera palmas ou despertar por voz e abre a sessão. |
-| `stt_local.py` | faster-whisper carregado uma vez, GPU com reserva na CPU. |
-| `sessao.py` | Normalização, filtro de alucinações do Whisper, comandos fixos, memória da conversa. |
-| `skills.py`, `ferramentas.py` | Roteador de domínios (< 1 ms, sem LLM) e execução validada das ferramentas. |
-| `llm_nuvem.py` | Cliente Gemini (stdlib) com pausa por falha/cota e reserva local. |
-| `voz_fish.py` | TTS Fish Audio por stream, com reserva no Piper. |
-| `lembretes.py` | Parser de timers/lembretes em pt-BR, SQLite e disparador em thread com backoff. |
-| `memoria_fatos.py` | Memória JSONL com gravação atômica e confirmação falada. |
-| `rag_fts.py` | Indexação incremental e busca BM25 com SQLite FTS5. |
-| `acoes.py`, `agenda.py`, `routinely.py` | Contas por AST, pesquisa por URL fixa, agenda e rotina do dia. |
-| `midia.py`, `extensao-musica/` | MPRIS (`playerctl`) e ponte local para a extensão do Chrome. |
-| `mcp_voz.py` | Servidor MCP (JSON-RPC sobre stdio) + fila de avisos em `127.0.0.1:8766`. |
-| `tela.py`, `tela.html` | Servidor HTTP + SSE e visualização em canvas, sem bibliotecas nem CDN. |
-| `painel.py`, `painel.html`, `systemd/jarvis-painel` | Painel do celular (relógio, estado, tempo, agenda, lembretes) em `/painel`, só leitura, via `adb reverse` (USB ou depuração por Wi-Fi). |
-| `notificacoes.py` | Avisos de mensagens do WhatsApp via notificações do celular (GSConnect), só quem mandou; desligado por padrão (`[notificacoes] ativo`). |
+| `audio/microfone.py` | `pw-record`, escuta contínua, bipe e gravação da fala até o silêncio. |
+| `audio/palmas.py` | Detecção de duas palmas, interrupção por palmas e `--calibrar`. |
+| `audio/sintese.py` | Voz: limpeza do texto, Piper, reserva no Fish e níveis para a tela. |
+| `llm/cliente_llm.py` | HTTP com o OpenJarvis (STT e chat), Gemini/Routinely criados no `main` e Whisper local. |
+| `sessao/permissao_voz.py` | Pedido de permissão do Claude Code falado e respondido por voz. |
+| `sessao/sessao_voz.py` | Modo sessão (`executar_sessao`) e turno único (`responder`). |
+| `sessao/escuta.py` | Laço principal: espera palmas ou despertar por voz e abre a sessão. |
+| `audio/stt_local.py` | faster-whisper carregado uma vez, GPU com reserva na CPU. |
+| `sessao/regras.py` | Normalização, filtro de alucinações do Whisper, comandos fixos, memória da conversa. |
+| `sessao/skills.py`, `llm/ferramentas.py` | Roteador de domínios (< 1 ms, sem LLM) e execução validada das ferramentas. |
+| `llm/llm_nuvem.py` | Cliente Gemini (stdlib) com pausa por falha/cota e reserva local. |
+| `audio/voz_fish.py` | TTS Fish Audio por stream, com reserva no Piper. |
+| `acoes/lembretes.py` | Parser de timers/lembretes em pt-BR, SQLite e disparador em thread com backoff. |
+| `llm/memoria_fatos.py` | Memória JSONL com gravação atômica e confirmação falada. |
+| `llm/rag_fts.py` | Indexação incremental e busca BM25 com SQLite FTS5. |
+| `acoes/acoes.py`, `acoes/agenda.py`, `integracoes/routinely.py` | Contas por AST, pesquisa por URL fixa, agenda e rotina do dia. |
+| `acoes/midia.py`, `extensao-musica/` | MPRIS (`playerctl`) e ponte local para a extensão do Chrome. |
+| `integracoes/mcp_voz.py` | Servidor MCP (JSON-RPC sobre stdio) + fila de avisos em `127.0.0.1:8766`. |
+| `integracoes/tela.py`, `integracoes/tela.html` | Servidor HTTP + SSE e visualização em canvas, sem bibliotecas nem CDN. |
+| `integracoes/painel.py`, `integracoes/painel.html`, `systemd/jarvis-painel` | Painel do celular (relógio, estado, tempo, agenda, lembretes) em `/painel`, só leitura, via `adb reverse` (USB ou depuração por Wi-Fi). |
+| `integracoes/notificacoes.py` | Avisos de mensagens do WhatsApp via notificações do celular (GSConnect), só quem mandou; desligado por padrão (`[notificacoes] ativo`). |
 | `evals/` | Avaliação do roteador e das ferramentas. |
-| `tests/` | ~310 testes `unittest`, com microfone falso (`tests/microfone_falso.py`). |
+| `tests/` | ~835 testes `unittest`, com microfone falso (`tests/microfone_falso.py`). |
 
 ## Decisões técnicas e números
 
@@ -131,10 +134,10 @@ Para rodar 100% local, desative os três no `config.toml`.
 Ficam fora do git; cada um cria os seus a partir dos modelos versionados:
 
 - `.env`: chaves `GEMINI_API_KEY`, `FISH_API_KEY`, `ROUTINELY_API` e `ROUTINELY_TOKEN` (todas opcionais; ver "Instalação do zero", passo 5).
-- `~/.config/jarvis/USER.md`: perfil que o OpenJarvis injeta no prompt (modelo: `perfil.exemplo.md`).
-- `vocabulario.txt`: termos que o Whisper deve reconhecer (modelo: `vocabulario.exemplo.txt`).
-- `agenda.toml`: horários das aulas (modelo: `agenda.exemplo.toml`).
-- `comandos.local.toml`: atalhos pessoais de apps e sites (modelo: `comandos.local.exemplo.toml`).
+- `~/.config/jarvis/USER.md`: perfil que o OpenJarvis injeta no prompt (modelo: `config/perfil.exemplo.md`).
+- `vocabulario.txt`: termos que o Whisper deve reconhecer (modelo: `config/vocabulario.exemplo.txt`).
+- `agenda.toml`: horários das aulas (modelo: `config/agenda.exemplo.toml`).
+- `comandos.local.toml`: atalhos pessoais de apps e sites (modelo: `config/comandos.local.exemplo.toml`).
 - Gerados em execução: `memoria.jsonl`, `lembretes.db`, `rag.db`, `cota_nuvem.json`.
 
 ## Instalação do zero
@@ -175,7 +178,7 @@ J=~/.openjarvis/src/.venv/bin/jarvis
 $J config set server.agent simple          # sem agente que executa ferramentas sozinho
 $J config set traces.enabled false         # não guardar o texto das conversas
 mkdir -p ~/.config/jarvis
-cp perfil.exemplo.md ~/.config/jarvis/USER.md   # edite: quem você é (até 1.500 caracteres)
+cp config/perfil.exemplo.md ~/.config/jarvis/USER.md   # edite: quem você é (até 1.500 caracteres)
 $J config set memory_files.user_path "~/.config/jarvis/USER.md"
 $J config set memory_files.soul_path "~/.config/jarvis/SOUL.md"   # opcional: persona do Jarvis
 ```
@@ -191,9 +194,9 @@ uv pip install --python .venv/bin/python -r requirements.txt
 # opcional, para o Whisper na GPU (~2,2 GB de bibliotecas CUDA no .venv):
 uv pip install --python .venv/bin/python -r requirements-stt-cuda.txt
 
-cp vocabulario.exemplo.txt vocabulario.txt         # nomes e termos que o Whisper deve acertar
-cp agenda.exemplo.toml agenda.toml                 # opcional: horários das aulas
-cp comandos.local.exemplo.toml comandos.local.toml # opcional: atalhos pessoais
+cp config/vocabulario.exemplo.txt vocabulario.txt         # nomes e termos que o Whisper deve acertar
+cp config/agenda.exemplo.toml agenda.toml                 # opcional: horários das aulas
+cp config/comandos.local.exemplo.toml comandos.local.toml # opcional: atalhos pessoais
 ```
 
 Baixe as vozes do Piper (não vêm no repositório) conforme [`docs/contexto.md`](docs/contexto.md), seção "Baixar as vozes do Piper"; os comandos conferem o SHA-256.
@@ -220,7 +223,7 @@ O Routinely (`ROUTINELY_API`, `ROUTINELY_TOKEN`) é um app pessoal do autor; dei
 
 ```bash
 ~/.openjarvis/src/.venv/bin/jarvis start          # sobe a API em 127.0.0.1:8000
-JARVIS_SEM_MICROFONE=1 .venv/bin/python -m unittest discover -s tests    # ~310 testes, sem microfone
+JARVIS_SEM_MICROFONE=1 .venv/bin/python -m unittest discover -s tests    # ~835 testes, sem microfone
 .venv/bin/python claps.py --testar-servidor       # API e modelo
 .venv/bin/python claps.py --testar-voz "Olá, eu sou o Jarvis."
 .venv/bin/python claps.py --testar-nuvem          # só com GEMINI_API_KEY

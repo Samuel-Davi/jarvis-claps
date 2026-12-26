@@ -9,12 +9,12 @@ from pathlib import Path
 from unittest import mock
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import ferramentas  # noqa: E402
-import rag_fts  # noqa: E402
-import skills  # noqa: E402
+from jarvis_claps.llm import ferramentas  # noqa: E402
+from jarvis_claps.llm import rag_fts  # noqa: E402
+from jarvis_claps.sessao import skills  # noqa: E402
 from test_sessao_fluxo import CFG  # noqa: E402
 
 
@@ -224,7 +224,7 @@ class TestIndiceRAG(unittest.TestCase):
             self.assertFalse(rag_fts.eh_continuacao(nao, ctx), nao)
 
     def test_rag_continua_so_em_acompanhamento_sem_forcar_nuvem(self):
-        import claps
+        from jarvis_claps import cli as claps
         from test_sessao_fluxo import rodar_sessao
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

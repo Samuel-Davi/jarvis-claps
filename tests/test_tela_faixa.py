@@ -9,9 +9,9 @@ import urllib.request
 from pathlib import Path
 
 PASTA = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 
-from tela import Tela  # noqa: E402
+from jarvis_claps.integracoes.tela import Tela  # noqa: E402
 
 
 def porta_livre() -> int:

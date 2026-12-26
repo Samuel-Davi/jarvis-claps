@@ -18,12 +18,12 @@ from pathlib import Path
 from unittest import mock
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import acoes  # noqa: E402
-import midia  # noqa: E402
-from sessao import eh_encerramento, eh_parar  # noqa: E402
+from jarvis_claps.acoes import acoes  # noqa: E402
+from jarvis_claps.acoes import midia  # noqa: E402
+from jarvis_claps.sessao.regras import eh_encerramento, eh_parar  # noqa: E402
 from test_sessao_fluxo import CFG, rodar_sessao  # noqa: E402
 
 

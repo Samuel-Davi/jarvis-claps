@@ -19,7 +19,7 @@ microfone.py ── gravar_fala (RMS sem DC, mediana móvel, fim por silêncio)
 stt_local.py ── faster-whisper large-v3-turbo, GPU int8_float16, beam 5, VAD,
    │            initial_prompt = vocabulario.txt (reserva: small na CPU)
    ▼
-sessao.py ── filtro de transcrições falsas → comandos fixos → memória da sessão
+regras.py ── filtro de transcrições falsas → comandos fixos → memória da sessão
    │
    ▼  POST http://127.0.0.1:8000/v1/chat/completions   (texto, sem ferramentas)
 OpenJarvis (servidor, agente "simple") ──► Ollama 127.0.0.1:11434 (qwen3.5:4b, GPU)
@@ -27,7 +27,7 @@ OpenJarvis (servidor, agente "simple") ──► Ollama 127.0.0.1:11434 (qwen3.5
    ▼
 Piper (piper-tts, voices/*.onnx) ──► pw-play (por pipe, frase por frase)
 
-claps.py ──► tela.py (HTTP + SSE em 127.0.0.1:8765) ──► tela.html no Chrome --app
+cli.py ──► tela.py (HTTP + SSE em 127.0.0.1:8765) ──► tela.html no Chrome --app
              (estado, níveis de áudio, última frase do Jarvis; nunca o texto do usuário)
 ```
 
@@ -39,29 +39,34 @@ claps.py ──► tela.py (HTTP + SSE em 127.0.0.1:8765) ──► tela.html no
 
 ## 2. Arquivos
 
+O código fica em `src/jarvis_claps/` (Fase R4); na tabela, os `.py` e `.html` são relativos a ela.
+`claps.py` e `mcp_voz.py` na raiz são entradas finas que põem `src/` no `sys.path` (systemd, hooks e
+MCP funcionam sem `pip install`). Os dados (`config.toml`, `.env`, `voices/`, bancos) ficam na raiz.
+
 | Arquivo | O que faz |
 |---|---|
-| `claps.py` | Ponto de entrada (systemd e `jarvis-claps`): CLI (`main`, `--testar-*`), `verificar_perfil`, `iniciar_tela` e fachada que reexporta os módulos abaixo (as globais de `cliente_llm` via `__getattr__`). |
-| `configuracao.py` | `config.toml`: `carregar_config`, `PASTA`, `HOST`, opener HTTP sem proxy, `salvar_valores` da calibração. |
-| `microfone.py` | `pw-record` (`Microfone`, `EscutaContinua`), bipe, `gravar_fala` e as sentinelas `PALMAS`/`PEDIDO`. Trava `JARVIS_SEM_MICROFONE`. |
-| `palmas.py` | `DetectorPalmas`, `Interruptor` (palmas durante a fala) e `--calibrar`. |
-| `sintese.py` | Voz (Piper), `VozComReserva` (Fish com reserva local), limpeza do texto e níveis da tela. |
-| `cliente_llm.py` | HTTP com o OpenJarvis (`transcrever`, `conversar`), `carregar_stt` e dona única das globais `_NUVEM`, `_ROUTINELY`, `_TRANSCRITOR`, `_SO_NUVEM`, `_ULTIMO_LLM` (use sempre `cliente_llm.X`). |
-| `permissao_voz.py` | Permissão por voz (Fase 2): `atender_permissao`, `voz_permissao`. |
-| `sessao_voz.py` | Modo sessão (`executar_sessao`, medição por turno `-v`) e turno único (`responder`). |
-| `escuta.py` | `modo_escuta`: palmas, despertar por voz, avisos do `mcp_voz`, painel e notificações. |
-| `llm_nuvem.py` | Cliente do Gemini (stdlib, rota compatível com a OpenAI) com pausa por erro/cota; `cliente_llm.conversar` cai no LLM local quando ele falha. |
-| `voz_fish.py` | Cliente do TTS do Fish Audio (stdlib): stream PCM, pausa por falta de crédito ou erro, saldo da API. A reserva no Piper fica em `sintese.VozComReserva`. |
-| `sessao.py` | Lógica sem áudio do modo sessão: normalização de texto, filtro de alucinações, comandos fixos, memória, saudação, prefixo de data. |
-| `stt_local.py` | Transcrição local com faster-whisper; modelo carregado e aquecido uma vez; áudio em memória (array numpy). |
-| `tela.py` | Servidor HTTP só em 127.0.0.1 (stdlib): `/` (página) e `/eventos` (SSE). Abre e fecha o Chrome em modo app com perfil próprio. |
-| `tela.html` | Visualização em canvas (anéis e partículas, sem chat, sem bibliotecas nem CDN; CSP sem origens externas). |
-| `comparar_stt.py` | Compara modelos e dispositivos do Whisper nos WAVs de `debug_audio/`. Para usar, é preciso recriar o `.venv-stt` (`uv venv --python 3.13 .venv-stt` + `requirements-stt.txt`) e gravar WAVs com `claps.py --salvar-audio`. |
+| `cli.py` | Ponto de entrada (via `claps.py` da raiz e `jarvis-claps`): CLI (`main`, `--testar-*`), `verificar_perfil`, `iniciar_tela` e fachada que reexporta os módulos abaixo (as globais de `cliente_llm` via `__getattr__`). |
+| `caminhos.py` | `RAIZ`: pasta dos dados (raiz do repositório, ou `JARVIS_CLAPS_RAIZ`). |
+| `configuracao.py` | `config.toml`: `carregar_config`, `HOST`, opener HTTP sem proxy, `salvar_valores` da calibração. |
+| `audio/microfone.py` | `pw-record` (`Microfone`, `EscutaContinua`), bipe, `gravar_fala` e as sentinelas `PALMAS`/`PEDIDO`. Trava `JARVIS_SEM_MICROFONE`. |
+| `audio/palmas.py` | `DetectorPalmas`, `Interruptor` (palmas durante a fala) e `--calibrar`. |
+| `audio/sintese.py` | Voz (Piper), `VozComReserva` (Fish com reserva local), limpeza do texto e níveis da tela. |
+| `llm/cliente_llm.py` | HTTP com o OpenJarvis (`transcrever`, `conversar`), `carregar_stt` e dona única das globais `_NUVEM`, `_ROUTINELY`, `_TRANSCRITOR`, `_SO_NUVEM`, `_ULTIMO_LLM` (use sempre `cliente_llm.X`). |
+| `sessao/permissao_voz.py` | Permissão por voz (Fase 2): `atender_permissao`, `voz_permissao`. |
+| `sessao/sessao_voz.py` | Modo sessão (`executar_sessao`, medição por turno `-v`) e turno único (`responder`). |
+| `sessao/escuta.py` | `modo_escuta`: palmas, despertar por voz, avisos do `mcp_voz`, painel e notificações. |
+| `llm/llm_nuvem.py` | Cliente do Gemini (stdlib, rota compatível com a OpenAI) com pausa por erro/cota; `cliente_llm.conversar` cai no LLM local quando ele falha. |
+| `audio/voz_fish.py` | Cliente do TTS do Fish Audio (stdlib): stream PCM, pausa por falta de crédito ou erro, saldo da API. A reserva no Piper fica em `sintese.VozComReserva`. |
+| `sessao/regras.py` | Lógica sem áudio do modo sessão: normalização de texto, filtro de alucinações, comandos fixos, memória, saudação, prefixo de data. |
+| `audio/stt_local.py` | Transcrição local com faster-whisper; modelo carregado e aquecido uma vez; áudio em memória (array numpy). |
+| `integracoes/tela.py` | Servidor HTTP só em 127.0.0.1 (stdlib): `/` (página) e `/eventos` (SSE). Abre e fecha o Chrome em modo app com perfil próprio. |
+| `integracoes/tela.html` | Visualização em canvas (anéis e partículas, sem chat, sem bibliotecas nem CDN; CSP sem origens externas). |
+| `scripts/comparar_stt.py` | Compara modelos e dispositivos do Whisper nos WAVs de `debug_audio/`. Para usar, é preciso recriar o `.venv-stt` (`uv venv --python 3.13 .venv-stt` + `requirements-stt.txt`) e gravar WAVs com `claps.py --salvar-audio`. |
 | `config.toml` | Toda a configuração (áudio, palmas, gravação, servidor, voz, STT, sessão, filtro, tela, comandos, bipe). |
 | `requirements.txt` | Dependências do `.venv` (numpy, piper-tts, faster-whisper, ctranslate2, av), versões fixadas. |
 | `requirements-stt*.txt` | Dependências do `.venv-stt` (comparação de STT; a variante `-cuda` nunca foi instalada). |
-| `vocabulario.exemplo.txt` | Modelo do vocabulário do Whisper. O real, `vocabulario.txt`, fica fora do git. |
-| `perfil.exemplo.md` | Modelo de perfil. O perfil real é o `USER.md` do OpenJarvis (ver seção 3). |
+| `config/vocabulario.exemplo.txt` | Modelo do vocabulário do Whisper. O real, `vocabulario.txt`, fica fora do git. |
+| `config/perfil.exemplo.md` | Modelo de perfil. O perfil real é o `USER.md` do OpenJarvis (ver seção 3). |
 | `systemd/` | `jarvis-api.service`, `jarvis-claps.service` e `jarvis-escuta` (alternar a escuta). |
 
 Fora do git: `.venv/`, `voices/` (vozes do Piper), `.chrome-tela/` (perfil do
@@ -232,7 +237,7 @@ systemctl --user restart jarvis-api                  # reinicia a API
 .venv/bin/python claps.py --testar-stt arquivo.wav    # STT configurado, sem microfone
 .venv/bin/python claps.py --calibrar [--salvar]       # usa o microfone
 .venv/bin/python claps.py --salvar-audio              # grava os WAVs em debug_audio/
-.venv-stt/bin/python comparar_stt.py --modelo base small --device cpu   # precisa do .venv-stt
+.venv-stt/bin/python scripts/comparar_stt.py --modelo base small --device cpu   # precisa do .venv-stt
 ```
 
 ### Baixar as vozes do Piper

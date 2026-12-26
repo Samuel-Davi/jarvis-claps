@@ -13,12 +13,12 @@ import unittest
 from pathlib import Path
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 
-import claps  # noqa: E402
-import ferramentas  # noqa: E402
-import skills  # noqa: E402
-from sessao import achar_comando, afirma_acao, carregar_comandos, eh_encerramento, tokens  # noqa: E402
+from jarvis_claps import cli as claps  # noqa: E402
+from jarvis_claps.llm import ferramentas  # noqa: E402
+from jarvis_claps.sessao import skills  # noqa: E402
+from jarvis_claps.sessao.regras import achar_comando, afirma_acao, carregar_comandos, eh_encerramento, tokens  # noqa: E402
 
 CFG = tomllib.loads((PASTA / "config.toml").read_text(encoding="utf-8"))
 
@@ -209,13 +209,13 @@ class TestAfirmaAcao(unittest.TestCase):
 
 class TestEncurtarResposta(unittest.TestCase):
     def test_corta_nas_primeiras_frases(self):
-        from sessao import encurtar_resposta
+        from jarvis_claps.sessao.regras import encurtar_resposta
         t = "Primeira frase. Segunda frase! Terceira frase? Quarta."
         self.assertEqual(encurtar_resposta(t, 2), "Primeira frase. Segunda frase!")
         self.assertEqual(encurtar_resposta(t, 0), t)
 
     def test_tira_frase_truncada_e_colchetes(self):
-        from sessao import encurtar_resposta
+        from jarvis_claps.sessao.regras import encurtar_resposta
         self.assertEqual(encurtar_resposta("Uma frase completa. E outra que foi cort", 2),
                          "Uma frase completa.")
         self.assertEqual(encurtar_resposta("[23/11/2026, 22:25] senhor, sim.", 2), "Senhor, sim.")
@@ -257,7 +257,7 @@ class TestEncerramento(unittest.TestCase):
 
 class TestFiltroMuletas(unittest.TestCase):
     def test_so_muleta_e_recusada(self):
-        from sessao import FiltroTranscricao
+        from jarvis_claps.sessao.regras import FiltroTranscricao
         f = FiltroTranscricao(CFG)
         for t in ("Ahm...", "Hum.", "Ahn, hum", "Então..."):
             self.assertIsNotNone(f.avaliar({"text": t}), t)

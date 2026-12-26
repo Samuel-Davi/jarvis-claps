@@ -24,13 +24,13 @@ from datetime import datetime
 from pathlib import Path
 
 PASTA = Path(__file__).resolve().parent.parent
-if str(PASTA) not in sys.path:
-    sys.path.insert(0, str(PASTA))
+if str(PASTA / "src") not in sys.path:
+    sys.path.insert(0, str(PASTA / "src"))
 
-import acoes  # noqa: E402
-import agenda  # noqa: E402
-import memoria_fatos  # noqa: E402
-from sessao import (  # noqa: E402
+from jarvis_claps.acoes import acoes  # noqa: E402
+from jarvis_claps.acoes import agenda  # noqa: E402
+from jarvis_claps.llm import memoria_fatos  # noqa: E402
+from jarvis_claps.sessao.regras import (  # noqa: E402
     FiltroTranscricao,
     achar_comando,
     carregar_comandos,

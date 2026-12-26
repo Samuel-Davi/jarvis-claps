@@ -9,9 +9,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 
-from palmas import DetectorPalmas, Interruptor, limiar_palmas  # noqa: E402
+from jarvis_claps.audio.palmas import DetectorPalmas, Interruptor, limiar_palmas  # noqa: E402
 
 CFG = tomllib.loads((PASTA / "config.toml").read_text(encoding="utf-8"))
 INTERNO = "alsa_input.interno"

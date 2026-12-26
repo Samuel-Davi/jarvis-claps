@@ -2,8 +2,8 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tela import canto_superior_direito  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from jarvis_claps.integracoes.tela import canto_superior_direito  # noqa: E402
 
 XRANDR = """Screen 0: minimum 16 x 16, current 3840 x 1080, maximum 32767 x 32767
 HDMI-1 connected primary 1920x1080+1920+0 (normal left inverted right x axis y axis) 480mm x 260mm

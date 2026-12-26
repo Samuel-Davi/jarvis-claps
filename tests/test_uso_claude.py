@@ -20,12 +20,12 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 sys.path.insert(0, str(PASTA / "hooks"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import claude_statusline as sl  # noqa: E402
-import uso_claude  # noqa: E402
+from jarvis_claps.integracoes import uso_claude  # noqa: E402
 
 HOOK = PASTA / "hooks" / "claude_statusline.py"
 PY = "/usr/bin/python3" if Path("/usr/bin/python3").exists() else sys.executable

@@ -12,13 +12,13 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 PASTA = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 
-import painel  # noqa: E402
-import tempo  # noqa: E402
-from agenda import Aula  # noqa: E402
-from lembretes import Lembrete  # noqa: E402
-from tela import Tela  # noqa: E402
+from jarvis_claps.integracoes import painel  # noqa: E402
+from jarvis_claps.integracoes import tempo  # noqa: E402
+from jarvis_claps.acoes.agenda import Aula  # noqa: E402
+from jarvis_claps.acoes.lembretes import Lembrete  # noqa: E402
+from jarvis_claps.integracoes.tela import Tela  # noqa: E402
 
 FUSO = ZoneInfo("America/Manaus")
 AGORA = datetime(2026, 12, 15, 9, 30, tzinfo=FUSO)  # terça

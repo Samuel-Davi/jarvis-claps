@@ -13,13 +13,13 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 sys.path.insert(0, str(PASTA / "tests"))
 
-import claps  # noqa: E402
-import cliente_llm  # noqa: E402
+from jarvis_claps import cli as claps  # noqa: E402
+from jarvis_claps.llm import cliente_llm  # noqa: E402
 from microfone_falso import trocar  # noqa: E402
-import llm_nuvem  # noqa: E402
+from jarvis_claps.llm import llm_nuvem  # noqa: E402
 
 CFG_N = {"modelo": "gemini-3.5-flash-lite", "reasoning_effort": "minimal", "timeout_s": 4,
          "pausa_falha_s": 60, "pausa_cota_s": 600}

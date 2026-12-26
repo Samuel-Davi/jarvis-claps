@@ -15,11 +15,11 @@ from pathlib import Path
 from unittest import mock
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import ferramentas  # noqa: E402
-import lembretes  # noqa: E402
+from jarvis_claps.llm import ferramentas  # noqa: E402
+from jarvis_claps.acoes import lembretes  # noqa: E402
 from zoneinfo import ZoneInfo  # noqa: E402
 from test_sessao_fluxo import rodar_sessao  # noqa: E402
 
@@ -93,7 +93,7 @@ class TestExecutar(unittest.TestCase):
         self.assertEqual(len(self.executados), 1)
 
     def test_pc_ativo_unico_e_sem_erro(self):  # revisão F2, item 4
-        import pc
+        from jarvis_claps.acoes import pc
         self.assertIs(ferramentas.pc_ativo, pc.ativo)
         for cfg, esperado in (({"pc": {"ativo": True}}, True), ({"pc": {"ativo": False}}, False),
                               ({"pc": {"ativo": "true"}}, False), ({"pc": {}}, False), ({}, False),
@@ -239,7 +239,7 @@ class TestExecutarPcMidia(unittest.TestCase):
         return ferramentas.executar(cfg or self.cfg, chamadas, fala, self.executados.append)
 
     def test_nao_perturbe_liga_e_desliga(self):
-        with mock.patch("ferramentas.pc.executar", return_value="ok") as m:
+        with mock.patch("jarvis_claps.llm.ferramentas.pc.executar", return_value="ok") as m:
             self.assertEqual(self.ex([chamada("nao_perturbe", ligado=True)]), [("nao_perturbe", "ok")])
             self.ex([chamada("nao_perturbe", ligado=False)])
         self.assertEqual([c.args[0] for c in m.call_args_list],
@@ -247,7 +247,7 @@ class TestExecutarPcMidia(unittest.TestCase):
         self.assertEqual(m.call_args.args[1], self.cfg["pc"])
 
     def test_bloquear_e_fone(self):
-        with mock.patch("ferramentas.pc.executar", return_value="ok") as m:
+        with mock.patch("jarvis_claps.llm.ferramentas.pc.executar", return_value="ok") as m:
             self.ex([chamada("bloquear_tela")])
             self.ex([chamada("fone_bluetooth", conectar=True)])
             self.ex([chamada("fone_bluetooth", conectar=False)])
@@ -259,7 +259,7 @@ class TestExecutarPcMidia(unittest.TestCase):
                      chamada("nao_perturbe"), chamada("fone_bluetooth", conectar="sim"),
                      chamada("fone_bluetooth", conectar=None), chamada("midia", acao="apagar"),
                      chamada("midia", acao=["pausar"]), chamada("midia")]
-        with mock.patch("ferramentas.pc.executar") as mp, mock.patch("ferramentas.midia.executar") as mm:
+        with mock.patch("jarvis_claps.llm.ferramentas.pc.executar") as mp, mock.patch("jarvis_claps.llm.ferramentas.midia.executar") as mm:
             for c in invalidas:
                 r = self.ex([c])
                 self.assertEqual(r[0][1], "Não entendi o pedido, senhor.", c)
@@ -269,13 +269,13 @@ class TestExecutarPcMidia(unittest.TestCase):
     def test_pc_inativo_responde_que_nao_consegue(self):
         cfg = copy.deepcopy(self.cfg)
         cfg["pc"]["ativo"] = False
-        with mock.patch("ferramentas.pc.executar") as m:
+        with mock.patch("jarvis_claps.llm.ferramentas.pc.executar") as m:
             r = self.ex([chamada("bloquear_tela")], cfg=cfg)
         self.assertEqual(r, [("bloquear_tela", "Não consigo fazer isso por aqui, senhor.")])
         m.assert_not_called()
 
     def test_negacao_nao_perturbe(self):
-        with mock.patch("ferramentas.pc.executar", return_value="ok") as m:
+        with mock.patch("jarvis_claps.llm.ferramentas.pc.executar", return_value="ok") as m:
             r1 = self.ex([chamada("nao_perturbe", ligado=True)], "ativa o não perturbe")
             r2 = self.ex([chamada("nao_perturbe", ligado=True)], "ativa o não perturba")
             r3 = self.ex([chamada("nao_perturbe", ligado=True)], "ativa o não")  # STT truncado
@@ -288,7 +288,7 @@ class TestExecutarPcMidia(unittest.TestCase):
         self.assertEqual(m.call_count, 3)
 
     def test_midia_acoes_e_negacao(self):
-        with mock.patch("ferramentas.midia.executar", return_value="Pausado.") as m:
+        with mock.patch("jarvis_claps.llm.ferramentas.midia.executar", return_value="Pausado.") as m:
             self.assertEqual(self.ex([chamada("midia", acao="pausar")], "pausa"),
                              [("midia", "Pausado.")])
             self.assertEqual(self.ex([chamada("midia", acao="pausar")], "não pausa"),
@@ -301,14 +301,14 @@ class TestExecutarPcMidia(unittest.TestCase):
     def test_midia_sem_pc_ativo_funciona(self):
         cfg = copy.deepcopy(CFG)
         cfg["pc"] = {"ativo": False}
-        with mock.patch("ferramentas.midia.executar", return_value="ok"):
+        with mock.patch("jarvis_claps.llm.ferramentas.midia.executar", return_value="ok"):
             self.assertEqual(self.ex([chamada("midia", acao="proxima")], cfg=cfg), [("midia", "ok")])
 
 
     def test_subprocess_mockado_ate_o_fim(self):
         ok = mock.Mock(returncode=0, stdout="", stderr="")
-        with mock.patch("pc.shutil.which", return_value="/usr/bin/loginctl"), \
-                mock.patch("pc.subprocess.run", return_value=ok) as run:
+        with mock.patch("jarvis_claps.acoes.pc.shutil.which", return_value="/usr/bin/loginctl"), \
+                mock.patch("jarvis_claps.acoes.pc.subprocess.run", return_value=ok) as run:
             r = self.ex([chamada("bloquear_tela")], "bloqueia a tela")
         self.assertEqual(r, [("bloquear_tela", "Tela bloqueada, senhor.")])
         self.assertEqual(run.call_args.args[0], ["/usr/bin/loginctl", "lock-session"])
@@ -324,10 +324,10 @@ class TestEnergia(unittest.TestCase):
         pilha = contextlib.ExitStack()
         self.addCleanup(pilha.close)
         # Qualquer caminho que chegasse perto de desligar falha o teste.
-        self.agendar = pilha.enter_context(mock.patch("pc.agendar_desligamento"))
-        self.energia_real = pilha.enter_context(mock.patch("pc._executar_energia"))
-        self.run = pilha.enter_context(mock.patch("pc.subprocess.run"))
-        self.pc_exec = pilha.enter_context(mock.patch("pc.executar"))
+        self.agendar = pilha.enter_context(mock.patch("jarvis_claps.acoes.pc.agendar_desligamento"))
+        self.energia_real = pilha.enter_context(mock.patch("jarvis_claps.acoes.pc._executar_energia"))
+        self.run = pilha.enter_context(mock.patch("jarvis_claps.acoes.pc.subprocess.run"))
+        self.pc_exec = pilha.enter_context(mock.patch("jarvis_claps.acoes.pc.executar"))
 
     def tearDown(self):
         self.agendar.assert_not_called()
@@ -392,7 +392,7 @@ class TestEnergia(unittest.TestCase):
 
     def test_junto_com_outra_chamada_nao_pergunta(self):
         # energia só sozinha: um "sim" depois não pode servir a dois pedidos misturados.
-        with mock.patch("ferramentas.midia.executar", return_value="Pausado.") as mm:
+        with mock.patch("jarvis_claps.llm.ferramentas.midia.executar", return_value="Pausado.") as mm:
             r = self.ex([chamada("midia", acao="pausar"), chamada("energia", acao="desligar")],
                         "pausa a música e desliga o pc")
         self.assertEqual(r, [("midia", "Pausado."), ("energia", ferramentas.ENERGIA_SOZINHA)])
@@ -416,7 +416,7 @@ class TestEnergia(unittest.TestCase):
         self.assertEqual(self.pedidos, [])
 
     def test_codigo_nunca_agenda(self):
-        fonte = (PASTA / "ferramentas.py").read_text(encoding="utf-8")
+        fonte = (PASTA / "src" / "jarvis_claps" / "llm" / "ferramentas.py").read_text(encoding="utf-8")
         self.assertNotIn("agendar_desligamento", fonte)
         self.assertNotIn("_executar_energia", fonte)
 

@@ -7,11 +7,11 @@ import warnings
 from pathlib import Path
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import ferramentas  # noqa: E402
-import skills  # noqa: E402
+from jarvis_claps.llm import ferramentas  # noqa: E402
+from jarvis_claps.sessao import skills  # noqa: E402
 from test_sessao_fluxo import CFG, rodar_sessao  # noqa: E402
 
 
@@ -101,7 +101,7 @@ class TestRoteadorSkills(unittest.TestCase):
     def test_lembretes_falas_reais_do_log(self):  # lembretes como ferramenta do LLM
         import tempfile
 
-        import lembretes
+        from jarvis_claps.acoes import lembretes
         with tempfile.TemporaryDirectory() as tmp:
             repo = lembretes.RepositorioLembretes(Path(tmp) / "l.db")
             tools = ferramentas.definicoes(self.cfg, repo_lembretes=repo)
@@ -121,7 +121,7 @@ class TestRoteadorSkills(unittest.TestCase):
         # Eval F4 (qwen): "desliga o alarme" chegou a criar um lembrete de 7 dias.
         import tempfile
 
-        import lembretes
+        from jarvis_claps.acoes import lembretes
         with tempfile.TemporaryDirectory() as tmp:
             repo = lembretes.RepositorioLembretes(Path(tmp) / "l.db")
             tools = ferramentas.definicoes(self.cfg, repo_lembretes=repo)
@@ -133,7 +133,7 @@ class TestRoteadorSkills(unittest.TestCase):
     def test_me_lembra_de_desligar_o_computador_lembretes_ganha_de_energia(self):
         import tempfile
 
-        import lembretes
+        from jarvis_claps.acoes import lembretes
         cfg = copy.deepcopy(self.cfg)
         cfg["pc"] = {"ativo": True}
         with tempfile.TemporaryDirectory() as tmp:

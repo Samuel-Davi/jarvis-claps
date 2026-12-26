@@ -60,8 +60,8 @@ def main() -> int:
     try:
         signal.signal(signal.SIGALRM, _estourou)
         signal.alarm(prazo_do_ambiente(os.environ))
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-        import mcp_voz
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+        from jarvis_claps.integracoes import mcp_voz
         payload = json.loads(sys.stdin.buffer.read(LIMITE_STDIN).decode("utf-8"))
         if not isinstance(payload, dict):
             return 0

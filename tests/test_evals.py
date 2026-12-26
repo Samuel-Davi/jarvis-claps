@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 sys.path.insert(0, str(PASTA / "evals"))
 
 import eval_ferramentas  # noqa: E402

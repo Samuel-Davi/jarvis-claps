@@ -12,9 +12,9 @@ import unittest
 from pathlib import Path
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 
-import mcp_voz  # noqa: E402
+from jarvis_claps.integracoes import mcp_voz  # noqa: E402
 
 CFG = tomllib.loads((PASTA / "config.toml").read_text(encoding="utf-8"))
 
@@ -258,10 +258,10 @@ class TestProtocoloMCP(unittest.TestCase):
 class TestCanalProtocolo(unittest.TestCase):
     def test_print_e_subprocesso_vao_para_o_stderr(self):
         codigo = (
-            "import os, sys; sys.path.insert(0, %r); import mcp_voz; "
+            "import os, sys; sys.path.insert(0, %r); from jarvis_claps.integracoes import mcp_voz; "
             "canal = mcp_voz._canal_protocolo(); print('lixo-print'); "
             "os.system('echo lixo-sub'); canal.write('{\"ok\": 1}\\n'); canal.flush()"
-        ) % str(PASTA)
+        ) % str(PASTA / "src")
         r = subprocess.run([sys.executable, "-I", "-c", codigo],
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(r.stdout, '{"ok": 1}\n')

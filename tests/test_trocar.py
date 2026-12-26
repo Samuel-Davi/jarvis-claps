@@ -5,17 +5,17 @@ import unittest
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(RAIZ))
+sys.path.insert(0, str(RAIZ / "src"))
 sys.path.insert(0, str(RAIZ / "tests"))
 
-import claps  # noqa: E402
+from jarvis_claps import cli as claps  # noqa: E402
 from microfone_falso import trocar  # noqa: E402
 
 
 class TrocarTest(unittest.TestCase):
     def setUp(self):
         self.falso = types.ModuleType("modulo_falso_trocar")
-        self.falso.__file__ = str(RAIZ / "modulo_falso_trocar.py")
+        self.falso.__file__ = str(RAIZ / "src" / "jarvis_claps" / "modulo_falso_trocar.py")
         sys.modules["modulo_falso_trocar"] = self.falso
 
     def tearDown(self):

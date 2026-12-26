@@ -15,10 +15,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 
-import mcp_voz  # noqa: E402
-import permissoes  # noqa: E402
+from jarvis_claps.integracoes import mcp_voz  # noqa: E402
+from jarvis_claps.integracoes import permissoes  # noqa: E402
 
 MARCADOR = "segredo-marcador-xyz"
 CFG_ATIVO = {"ativo": True, "timeout_hook": 20, "janela_escuta": 8,

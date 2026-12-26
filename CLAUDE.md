@@ -12,6 +12,7 @@ Ativador por palmas e voz para o OpenJarvis local. Trabalhe só nesta pasta.
 - O serviço systemd roda desta pasta; não rode o claps.py à mão com o serviço ativo.
 
 ## Rodar e testar
+- Código em `src/jarvis_claps/` (`audio/`, `sessao/`, `llm/`, `acoes/`, `integracoes/`); imports absolutos (`from jarvis_claps.acoes import midia`). `claps.py` e `mcp_voz.py` na raiz são só entradas; dados e `config.toml` ficam na raiz.
 - Serviços: `systemctl --user status jarvis-api jarvis-claps`; log: `journalctl --user -u jarvis-claps -f`; pausar/retomar: `jarvis-escuta`.
 - À mão (pause o serviço antes): `.venv/bin/python claps.py -v`.
 - Sem microfone: `--testar-servidor`, `--testar-voz "texto"`, `--testar-stt arquivo.wav`; código novo com microfone falso.

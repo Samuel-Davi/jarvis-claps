@@ -38,13 +38,13 @@ from datetime import datetime
 from pathlib import Path
 
 PASTA = Path(__file__).resolve().parent.parent
-if str(PASTA) not in sys.path:
-    sys.path.insert(0, str(PASTA))
+if str(PASTA / "src") not in sys.path:
+    sys.path.insert(0, str(PASTA / "src"))
 
-import ferramentas  # noqa: E402
-import llm_nuvem  # noqa: E402
-import skills  # noqa: E402
-from sessao import normalizar  # noqa: E402
+from jarvis_claps.llm import ferramentas  # noqa: E402
+from jarvis_claps.llm import llm_nuvem  # noqa: E402
+from jarvis_claps.sessao import skills  # noqa: E402
+from jarvis_claps.sessao.regras import normalizar  # noqa: E402
 
 _HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 DATA = "[Agora é segunda-feira, 23 de novembro de 2026, 22:40, horário de Manaus] "

@@ -9,12 +9,12 @@ import unittest
 from pathlib import Path
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 
-import acoes  # noqa: E402
-import midia  # noqa: E402
-import pc  # noqa: E402
-import sessao  # noqa: E402
+from jarvis_claps.acoes import acoes  # noqa: E402
+from jarvis_claps.acoes import midia  # noqa: E402
+from jarvis_claps.acoes import pc  # noqa: E402
+from jarvis_claps.sessao import regras  # noqa: E402
 
 
 class NaoPerturbe(unittest.TestCase):
@@ -93,13 +93,13 @@ class Encerramento(unittest.TestCase):
             return tomllib.load(f)
 
     def test_encerrar_ja(self):  # F1.5 aprovada
-        self.assertTrue(sessao.eh_encerramento(self._cfg(), "Encerrar já"))
+        self.assertTrue(regras.eh_encerramento(self._cfg(), "Encerrar já"))
 
     def test_negativos(self):
         cfg = self._cfg()
         for frase in ("encerra o chrome", "não encerra", "como encerra?"):
             with self.subTest(frase=frase):
-                self.assertFalse(sessao.eh_encerramento(cfg, frase))
+                self.assertFalse(regras.eh_encerramento(cfg, frase))
 
 
 class Midia(unittest.TestCase):

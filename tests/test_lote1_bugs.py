@@ -18,17 +18,17 @@ from pathlib import Path
 from unittest import mock
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 sys.path.insert(0, str(PASTA / "evals"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import acoes  # noqa: E402
-import claps  # noqa: E402
+from jarvis_claps.acoes import acoes  # noqa: E402
+from jarvis_claps import cli as claps  # noqa: E402
 import eval_ferramentas  # noqa: E402
 import eval_roteador  # noqa: E402
-import llm_nuvem  # noqa: E402
-import mcp_voz  # noqa: E402
-import memoria_fatos  # noqa: E402
+from jarvis_claps.llm import llm_nuvem  # noqa: E402
+from jarvis_claps.integracoes import mcp_voz  # noqa: E402
+from jarvis_claps.llm import memoria_fatos  # noqa: E402
 from microfone_falso import MicrofoneFalso, trocar  # noqa: E402
 from test_sessao_fluxo import CFG, rodar_sessao  # noqa: E402
 

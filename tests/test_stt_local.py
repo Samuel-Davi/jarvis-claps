@@ -9,9 +9,9 @@ from pathlib import Path
 from unittest import mock
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 
-import stt_local  # noqa: E402
+from jarvis_claps.audio import stt_local  # noqa: E402
 
 
 class _Info:

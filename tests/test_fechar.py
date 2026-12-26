@@ -16,16 +16,16 @@ from pathlib import Path
 from unittest import mock
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import claps  # noqa: E402
+from jarvis_claps import cli as claps  # noqa: E402
 from microfone_falso import trocar  # noqa: E402
-import memoria_fatos  # noqa: E402
-import midia  # noqa: E402
-import sessao  # noqa: E402
-from sessao import (Comando, carregar_comandos, escopos_ativos, executar_comando,  # noqa: E402
-                    fechar_escopos, limpar_escopos, pedido_fechar, pedido_fechar_aba, url_comando)
+from jarvis_claps.llm import memoria_fatos  # noqa: E402
+from jarvis_claps.acoes import midia  # noqa: E402
+from jarvis_claps.sessao import regras  # noqa: E402
+from jarvis_claps.sessao.regras import (Comando, carregar_comandos, escopos_ativos, executar_comando,  # noqa: E402
+                                        fechar_escopos, limpar_escopos, pedido_fechar, pedido_fechar_aba, url_comando)
 from test_sessao_fluxo import CFG, rodar_sessao  # noqa: E402
 
 
@@ -58,21 +58,21 @@ class TestConfigEArgvEscopo(unittest.TestCase):
 
         # 1) No serviço + fechar=True -> recebe --unit=jarvis-app-calculadora-<ns>-1 e registra escopo
         with (mock.patch.dict(os.environ, {"INVOCATION_ID": "abc123"}, clear=False),
-              mock.patch.object(sessao.shutil, "which", side_effect=which_falso),
-              mock.patch.object(sessao.subprocess, "Popen") as m_popen):
+              mock.patch.object(regras.shutil, "which", side_effect=which_falso),
+              mock.patch.object(regras.subprocess, "Popen") as m_popen):
             executar_comando(cmd_fechavel)
             argv_f = m_popen.call_args.args[0]
             self.assertEqual(argv_f[:5], ["systemd-run", "--user", "--scope", "--quiet", "--collect"])
             self.assertRegex(argv_f[5], r"^--unit=jarvis-app-calculadora-\d+-1$")
             unit_1 = argv_f[5].split("=", 1)[1]
             self.assertEqual(argv_f[6:], ["--", "/usr/bin/gnome-calculator"])
-            self.assertEqual(sessao._ESCOPOS, {"calculadora": [unit_1]})
+            self.assertEqual(regras._ESCOPOS, {"calculadora": [unit_1]})
 
             # 2) No serviço + fechar=False -> systemd-run SEM --unit e sem registro
             executar_comando(cmd_normal)
             argv_n = m_popen.call_args.args[0]
             self.assertFalse(any(a.startswith("--unit=") for a in argv_n))
-            self.assertNotIn("terminal", sessao._ESCOPOS)
+            self.assertNotIn("terminal", regras._ESCOPOS)
 
             # 3) Após reiniciar (limpar_escopos zera contador), o nome NÃO colide com o anterior
             limpar_escopos()
@@ -85,11 +85,11 @@ class TestConfigEArgvEscopo(unittest.TestCase):
         limpar_escopos()
         env_sem = {k: v for k, v in os.environ.items() if k != "INVOCATION_ID"}
         with (mock.patch.dict(os.environ, env_sem, clear=True),
-              mock.patch.object(sessao.shutil, "which", side_effect=which_falso),
-              mock.patch.object(sessao.subprocess, "Popen") as m_popen):
+              mock.patch.object(regras.shutil, "which", side_effect=which_falso),
+              mock.patch.object(regras.subprocess, "Popen") as m_popen):
             executar_comando(cmd_fechavel)
             self.assertEqual(m_popen.call_args.args[0], ["/usr/bin/gnome-calculator"])
-            self.assertEqual(sessao._ESCOPOS, {})
+            self.assertEqual(regras._ESCOPOS, {})
 
 
 class TestPedidoFechar(unittest.TestCase):
@@ -131,7 +131,7 @@ class TestEscoposSystemctl(unittest.TestCase):
         limpar_escopos()
 
     def test_escopos_ativos_e_fechar_escopos(self):
-        sessao._ESCOPOS["vscode"] = ["jarvis-app-vscode-1", "jarvis-app-vscode-2"]
+        regras._ESCOPOS["vscode"] = ["jarvis-app-vscode-1", "jarvis-app-vscode-2"]
         estado_2 = ["active"]
 
         def run_falso(argv, **_kw):
@@ -146,8 +146,8 @@ class TestEscoposSystemctl(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0, "", "")
             raise AssertionError(argv)
 
-        with (mock.patch.object(sessao.shutil, "which", return_value="/usr/bin/systemctl"),
-              mock.patch.object(sessao.subprocess, "run", side_effect=run_falso) as m_run):
+        with (mock.patch.object(regras.shutil, "which", return_value="/usr/bin/systemctl"),
+              mock.patch.object(regras.subprocess, "run", side_effect=run_falso) as m_run):
             self.assertEqual(escopos_ativos("vscode"), ["jarvis-app-vscode-2"])
             self.assertTrue(fechar_escopos("vscode"))
             self.assertEqual(
@@ -155,21 +155,21 @@ class TestEscoposSystemctl(unittest.TestCase):
                 ["/usr/bin/systemctl", "--user", "stop", "--no-block", "jarvis-app-vscode-2.scope"],
             )
             # Com --no-block, a unidade permanece no registro caso a parada falhe depois...
-            self.assertEqual(sessao._ESCOPOS.get("vscode"), ["jarvis-app-vscode-2"])
+            self.assertEqual(regras._ESCOPOS.get("vscode"), ["jarvis-app-vscode-2"])
             self.assertEqual(escopos_ativos("vscode"), ["jarvis-app-vscode-2"])
             # ...e é removida assim que o systemd confirmar que o escopo ficou inativo.
             estado_2[0] = "inactive"
             self.assertEqual(escopos_ativos("vscode"), [])
-            self.assertNotIn("vscode", sessao._ESCOPOS)
+            self.assertNotIn("vscode", regras._ESCOPOS)
 
     def test_timeout_em_is_active_mantem_unidade_no_registro(self):
-        sessao._ESCOPOS["vscode"] = ["jarvis-app-vscode-999-1"]
-        with (mock.patch.object(sessao.shutil, "which", return_value="/usr/bin/systemctl"),
-              mock.patch.object(sessao.subprocess, "run",
+        regras._ESCOPOS["vscode"] = ["jarvis-app-vscode-999-1"]
+        with (mock.patch.object(regras.shutil, "which", return_value="/usr/bin/systemctl"),
+              mock.patch.object(regras.subprocess, "run",
                                 side_effect=subprocess.TimeoutExpired("systemctl", 2))):
             self.assertEqual(escopos_ativos("vscode"), [])
         # A unidade não pode ser descartada do registro após erro transitório/timeout.
-        self.assertEqual(sessao._ESCOPOS.get("vscode"), ["jarvis-app-vscode-999-1"])
+        self.assertEqual(regras._ESCOPOS.get("vscode"), ["jarvis-app-vscode-999-1"])
 
 
 class TestFluxoFecharNaSessao(unittest.TestCase):

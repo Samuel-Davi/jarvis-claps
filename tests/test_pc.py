@@ -11,9 +11,9 @@ from pathlib import Path
 from unittest import mock
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 
-import pc  # noqa: E402
+from jarvis_claps.acoes import pc  # noqa: E402
 
 MAC = "AA:BB:CC:DD:EE:FF"  # valor fictício de teste
 CFG = {"bluetooth": {"fone": MAC}}
@@ -92,8 +92,8 @@ class IntencaoNegativa(unittest.TestCase):
 
 class ExecutarGsettings(unittest.TestCase):
     def _rodar(self, acao):
-        with mock.patch("pc.shutil.which", return_value="/usr/bin/x") as w, \
-             mock.patch("pc.subprocess.run", return_value=_ok()) as run:
+        with mock.patch("jarvis_claps.acoes.pc.shutil.which", return_value="/usr/bin/x") as w, \
+             mock.patch("jarvis_claps.acoes.pc.subprocess.run", return_value=_ok()) as run:
             fala = pc.executar(acao)
         return fala, run, w
 
@@ -119,8 +119,8 @@ class ExecutarGsettings(unittest.TestCase):
         self.assertLessEqual(run.call_args.kwargs["timeout"], 15)
 
     def test_executavel_ausente(self):
-        with mock.patch("pc.shutil.which", return_value=None), \
-             mock.patch("pc.subprocess.run") as run:
+        with mock.patch("jarvis_claps.acoes.pc.shutil.which", return_value=None), \
+             mock.patch("jarvis_claps.acoes.pc.subprocess.run") as run:
             fala = pc.executar("bloquear")
         run.assert_not_called()
         self.assertIn("senhor", fala)
@@ -128,12 +128,12 @@ class ExecutarGsettings(unittest.TestCase):
     def test_timeout_e_erro(self):
         for exc in (subprocess.TimeoutExpired("x", 3), OSError("boom"), FileNotFoundError("x")):
             with self.subTest(exc=type(exc).__name__), \
-                 mock.patch("pc.shutil.which", return_value="/usr/bin/x"), \
-                 mock.patch("pc.subprocess.run", side_effect=exc):
+                 mock.patch("jarvis_claps.acoes.pc.shutil.which", return_value="/usr/bin/x"), \
+                 mock.patch("jarvis_claps.acoes.pc.subprocess.run", side_effect=exc):
                 fala = pc.executar("nao_perturbe_on")
                 self.assertTrue(fala.endswith("senhor."))
-        with mock.patch("pc.shutil.which", return_value="/usr/bin/x"), \
-             mock.patch("pc.subprocess.run", return_value=_ok(returncode=1)):
+        with mock.patch("jarvis_claps.acoes.pc.shutil.which", return_value="/usr/bin/x"), \
+             mock.patch("jarvis_claps.acoes.pc.subprocess.run", return_value=_ok(returncode=1)):
             self.assertIn("Não consegui", pc.executar("bloquear"))
 
     def test_acao_desconhecida_ou_reservada(self):
@@ -144,8 +144,8 @@ class ExecutarGsettings(unittest.TestCase):
 
 class ExecutarFone(unittest.TestCase):
     def _rodar(self, acao, cfg, saida="Connection successful"):
-        with mock.patch("pc.shutil.which", return_value="/usr/bin/btctl"), \
-             mock.patch("pc.subprocess.run", return_value=_ok(saida)) as run:
+        with mock.patch("jarvis_claps.acoes.pc.shutil.which", return_value="/usr/bin/btctl"), \
+             mock.patch("jarvis_claps.acoes.pc.subprocess.run", return_value=_ok(saida)) as run:
             fala = pc.executar(acao, cfg)
         return fala, run
 
@@ -167,8 +167,8 @@ class ExecutarFone(unittest.TestCase):
                     {"bluetooth": {"fone": MAC + ";rm -rf"}}, {"bluetooth": {"fone": 123}},
                     {"bluetooth": "x"}):
             with self.subTest(cfg=cfg), \
-                 mock.patch("pc.shutil.which", return_value="/usr/bin/btctl"), \
-                 mock.patch("pc.subprocess.run") as run:
+                 mock.patch("jarvis_claps.acoes.pc.shutil.which", return_value="/usr/bin/btctl"), \
+                 mock.patch("jarvis_claps.acoes.pc.subprocess.run") as run:
                 fala = pc.executar("fone_conectar", cfg)
                 run.assert_not_called()
                 self.assertEqual(fala, "Não tenho o fone configurado, senhor.")
@@ -177,15 +177,15 @@ class ExecutarFone(unittest.TestCase):
         fala, _ = self._rodar("fone_conectar", CFG, f"Failed to connect: org.bluez {MAC}")
         self.assertNotIn(MAC, fala)
         self.assertIn("Não consegui", fala)
-        with mock.patch("pc.shutil.which", return_value="/usr/bin/btctl"), \
-             mock.patch("pc.subprocess.run",
+        with mock.patch("jarvis_claps.acoes.pc.shutil.which", return_value="/usr/bin/btctl"), \
+             mock.patch("jarvis_claps.acoes.pc.subprocess.run",
                         side_effect=subprocess.TimeoutExpired(["btctl", "connect", MAC], 10)):
             fala = pc.executar("fone_conectar", CFG)
         self.assertNotIn(MAC, fala)
         self.assertTrue(fala.endswith("senhor."))
 
     def test_bluetoothctl_ausente(self):
-        with mock.patch("pc.shutil.which", return_value=None):
+        with mock.patch("jarvis_claps.acoes.pc.shutil.which", return_value=None):
             fala = pc.executar("fone_conectar", CFG)
         self.assertNotIn(MAC, fala)
 

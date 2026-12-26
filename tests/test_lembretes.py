@@ -18,13 +18,13 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import acoes  # noqa: E402
-import claps  # noqa: E402
-import lembretes  # noqa: E402
-import mcp_voz  # noqa: E402
+from jarvis_claps.acoes import acoes  # noqa: E402
+from jarvis_claps import cli as claps  # noqa: E402
+from jarvis_claps.acoes import lembretes  # noqa: E402
+from jarvis_claps.integracoes import mcp_voz  # noqa: E402
 from microfone_falso import trocar  # noqa: E402
 from test_sessao_fluxo import CFG, rodar_sessao  # noqa: E402
 

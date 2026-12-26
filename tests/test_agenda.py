@@ -12,16 +12,16 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import agenda  # noqa: E402
-import claps  # noqa: E402
+from jarvis_claps.acoes import agenda  # noqa: E402
+from jarvis_claps import cli as claps  # noqa: E402
 from microfone_falso import trocar  # noqa: E402
 from test_sessao_fluxo import CFG, rodar_sessao  # noqa: E402
 
 MANAUS = ZoneInfo("America/Manaus")
-AULAS = agenda.carregar_agenda(PASTA / "agenda.exemplo.toml")
+AULAS = agenda.carregar_agenda(PASTA / "config" / "agenda.exemplo.toml")
 QUARTA_15H = datetime(2026, 10, 28, 15, 0, tzinfo=MANAUS)  # quarta-feira
 DOMINGO_10H = datetime(2026, 11, 1, 10, 0, tzinfo=MANAUS)
 
@@ -153,7 +153,7 @@ class TestAgendaNaSessao(unittest.TestCase):
 
     def test_pergunta_respondida_sem_llm(self):
         cfg = copy.deepcopy(CFG)
-        cfg["agenda"] = {"arquivo": "agenda.exemplo.toml"}
+        cfg["agenda"] = {"arquivo": "config/agenda.exemplo.toml"}
         with trocar("agora_no_fuso", lambda fuso: QUARTA_15H):
             saida, executados, ao_llm = rodar_sessao(cfg, ["Jarvis, qual minha próxima aula?",
                                                            "tchau"])

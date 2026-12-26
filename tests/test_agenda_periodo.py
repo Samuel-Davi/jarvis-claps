@@ -14,14 +14,14 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import agenda  # noqa: E402
-import claps  # noqa: E402
-import cliente_llm  # noqa: E402
-import routinely  # noqa: E402
-from sessao import FiltroTranscricao, eh_encerramento  # noqa: E402
+from jarvis_claps.acoes import agenda  # noqa: E402
+from jarvis_claps import cli as claps  # noqa: E402
+from jarvis_claps.llm import cliente_llm  # noqa: E402
+from jarvis_claps.integracoes import routinely  # noqa: E402
+from jarvis_claps.sessao.regras import FiltroTranscricao, eh_encerramento  # noqa: E402
 from test_sessao_fluxo import CFG, rodar_sessao  # noqa: E402
 
 DIA = date(2026, 11, 24)

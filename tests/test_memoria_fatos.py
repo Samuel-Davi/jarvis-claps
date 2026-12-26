@@ -11,11 +11,11 @@ from pathlib import Path
 from unittest import mock
 
 PASTA = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PASTA))
+sys.path.insert(0, str(PASTA / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import claps  # noqa: E402
-import memoria_fatos  # noqa: E402
+from jarvis_claps import cli as claps  # noqa: E402
+from jarvis_claps.llm import memoria_fatos  # noqa: E402
 from test_sessao_fluxo import CFG, rodar_sessao  # noqa: E402
 
 
