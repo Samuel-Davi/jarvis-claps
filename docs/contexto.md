@@ -208,7 +208,9 @@ Chrome), `vocabulario.txt`, e, quando existirem, `.venv-stt/`, `debug_audio/`
 - **Editou o `USER.md` ou o `SOUL.md`?** Reinicie a API.
 - **Depois de reinstalar o OpenJarvis**, repita os dois `jarvis config set` de
   `[memory_files]` (ver README) e `traces.enabled false`.
-- **LLM em streaming (`[servidor] streaming`, padrão `false`):** só sem ferramenta.
+- **LLM em streaming (`[servidor] streaming`, ligado desde 2026-12-26):** só sem
+  ferramenta. Medido: não reduz a espera (3,62 s sem, 3,61 s com), porque a 1ª frase
+  chega junto com o fim da resposta. Fica ligado por decisão do Samuel.
   Cada frase passa por `afirma_acao` antes de ser falada; se reprovar, fala só a
   recusa e a troca não vai para a memória. Interrupção também não registra a troca.
   Uma 2ª frase cortada aos 120 caracteres sem pontuação é descartada por
@@ -269,11 +271,10 @@ versionado (ver pendências).
 - **Voz**: ainda não agrada. Opções: outras vozes ou ajustes em `[voz]` com
   `--testar-voz`; não há voz pt_BR de qualidade `high` no repositório oficial
   do Piper; avaliar outro TTS local.
-- **Latência** (veja a linha `⏱ turno` no `-v`): espera do silêncio
-  (`silencio_s`), reabertura do microfone (~1,5 s), STT (~1,3–1,7 s), LLM
-  (alguns segundos) e Piper. Ideias: `silencio_s` menor; manter o microfone
-  aberto durante a fala e drenar o pipe; LLM em streaming falando frase a
-  frase; STT em CUDA (bibliotecas CUDA 12, ~2,5 GB); modelo menor.
+- **Latência** (veja a linha `⏱ turno` no `-v`), medida em 2026-12-26: ~3,6 s entre
+  parar de falar e ouvir a resposta, sendo 1,5 s de `silencio_s`, ~0,35 s de STT,
+  ~0,95 s de LLM e ~0,8 s não medidos (provável: espera pela rede do Fish, em
+  `VozComReserva.falar`). Plano: `docs/plans/2026-12-26-latencia-silencio-voz.md`.
 - **Testes versionados**: criar `tests/` com o microfone falso (fluxo da
   sessão, filtro, tela/SSE, agenda de níveis), para não depender do `/tmp`.
 - **Ideias futuras**:

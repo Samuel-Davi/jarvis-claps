@@ -114,7 +114,8 @@ Baseado na arquitetura atual (Ubuntu + GNOME Wayland + PipeWire + OpenJarvis/Oll
 - [ ] PoC do **Discord** (testar deep link vs IPC/RPC local para entrar em canais de voz favoritos).
 
 ### Fase 4 — Latência, Voz e Expansão
-- [ ] Streaming de resposta do LLM frase a frase para reduzir latência percebida.
+- [x] Streaming de resposta do LLM frase a frase para reduzir latência percebida. *(ligado; sem ganho medido: 3,62 s → 3,61 s)*
+- [ ] Reduzir a espera do silêncio e o tempo não medido da voz (`docs/plans/2026-12-26-latencia-silencio-voz.md`).
 - [ ] Avaliação de novo TTS local de maior naturalidade em pt-BR.
 - [ ] Integração do vault do Obsidian no RAG FTS5 (e eventual suporte a PDFs).
 - [ ] Adaptador Google Calendar / Tasks (com confirmação falada para escrita).

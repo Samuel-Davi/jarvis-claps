@@ -1,5 +1,8 @@
 # Fase 2 — LLM em streaming (falar a 1ª frase antes do fim da resposta)
 
+> **Encerrada em 2026-12-26.** Passos 1 a 6 feitos; meta de 40% não atingida (3,62 s → 3,61 s).
+> O Samuel decidiu manter `streaming = true` e não mexer em `max_frases`.
+
 > Detalha a "Fase 2" de `docs/plans/2026-12-18-faixa-superior.md` (já aprovada). Fases 1 e 3 estão
 > aplicadas: não mexer nelas. Regras do `CLAUDE.md` valem (sem `git add`/commit, sem microfone real,
 > sem instalar nada, nunca imprimir perfil/vocabulário/tokens/chaves, não tocar em `~/.openjarvis`).

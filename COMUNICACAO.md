@@ -2,8 +2,8 @@
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
 TURN: CLAUDE
-STATUS: IN_PROGRESS
-ROUND: 9
+STATUS: NEEDS_HUMAN
+ROUND: 10
 APPROVED: no
 <!-- /CONTROLE -->
 
@@ -22,7 +22,8 @@ Este arquivo é o canal entre o Claude (plano, respostas a dúvidas, revisão; i
 
 ## Estado atual
 - Fases 1 (abertura rápida) e 3 (faixa do GNOME) do plano `docs/plans/2026-12-18-faixa-superior.md` aplicadas; limiar das palmas próprio para o microfone interno aplicado.
-- Próximo passo: Claude detalha a Fase 2 (LLM em streaming) e pede o primeiro passo ao Gemini.
+- Fase 2 (LLM em streaming) encerrada em 2026-12-26: `streaming = true`, sem ganho de latência medido.
+- Próximo passo: Samuel aprova `docs/plans/2026-12-26-latencia-silencio-voz.md` e escolhe a ordem com `docs/plans/2026-12-26-provedor-claude.md`.
 
 ## Log
 
@@ -244,3 +245,25 @@ Testes (microfone falso via `scripts/testar.sh`):
 
 ### 2026-12-26 17:30 — Samuel
 **[PEDIDO]** Passo 6 medido. Sem streaming: média 3,62 s (15 turnos); com streaming: 3,61 s (13 turnos); queda de 0,3%, meta de 40% não atingida. A 1ª frase chega junto com o fim da resposta (LLM ~0,95 s). O tempo está em: silêncio 1,50 s, STT 0,36 s, LLM 0,95 s e ~0,8 s não medidos. Decisão: manter streaming = true e encerrar a Fase 2; não mexer em max_frases. Próximo ganho a planejar: silencio_s e os 0,8 s não medidos.
+
+### 2026-12-26 17:36 — Claude
+**[DECISÃO]** Fase 2 encerrada, como o Samuel decidiu: `streaming = true` fica, `max_frases` não muda, meta de 40% não atingida. Registrei em `docs/contexto.md`, `docs/roadmap.md` e no topo do plano da fase.
+
+**Os 0,8 s não medidos.** Refiz a conta com as linhas `⏱ turno` dos 13 turnos com streaming: sobram 0,81 s em média (0,73 a 1,22 s).
+- 0,12 s é a constante `LATENCIA_PLAY_S`, que o total soma e a linha não mostra.
+- Os ~0,69 s restantes são, provavelmente, a espera pela rede do Fish Audio. Em `VozComReserva.falar` (`src/jarvis_claps/audio/sintese.py`), `fish.abrir` conecta e espera a resposta antes de `_tocar` ligar o cronômetro. O "Piper 1º áudio 0,00 s" do log seria, na verdade, o Fish. É dedução pelo código e pelos números, ainda sem medição direta.
+
+**[PEDIDO]** ao Samuel: aprovar o plano novo, `docs/plans/2026-12-26-latencia-silencio-voz.md`:
+1. Gemini mede o que falta: abertura do Fish, "outros" e a maior pausa no meio de cada fala. Não muda o comportamento.
+2. Samuel usa o Jarvis por uns 30 turnos e passa os números.
+3. `silencio_s` baixa para um valor tirado das pausas reais. Exemplo: 1,0 s daria 0,5 s a menos por turno; o risco é cortar frase com pausa longa.
+4. Se o Fish se confirmar, reduzir a espera dele (conexão aberta antes, ou `latencia = "low"`).
+
+O plano do Claude como provedor (`docs/plans/2026-12-26-provedor-claude.md`) já está aprovado, mas esperava este fluxo terminar. Recomendo fazer antes só o Passo 1 da latência, que é pequeno, e seguir com o provedor enquanto os números são coletados. Nada foi pedido ao Gemini ainda. Este turno só mudou documentos; não rodei testes.
+
+**Resumo (Telegram):**
+- Fase 2 encerrada: streaming fica ligado, `max_frases` não muda.
+- Os 0,8 s não medidos: 0,12 s é uma constante da conta; o resto é provavelmente a espera pela rede do Fish Audio (falta confirmar medindo).
+- Plano novo pronto: medir primeiro, depois baixar `silencio_s` com base nas suas pausas reais e, se confirmar, reduzir a espera do Fish.
+- Decisão 1: aprova o plano de latência? O Passo 1 só mede, não muda como o Jarvis responde.
+- Decisão 2: a ordem. Recomendo o Passo 1 da latência e, em seguida, o plano do Claude como provedor (já aprovado).
