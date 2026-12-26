@@ -2,7 +2,7 @@
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
 TURN: CLAUDE
-STATUS: NEEDS_HUMAN
+STATUS: IN_PROGRESS
 ROUND: 9
 APPROVED: no
 <!-- /CONTROLE -->
@@ -241,3 +241,6 @@ Testes (microfone falso via `scripts/testar.sh`):
 - O streaming está desligado por padrão: nada muda no Jarvis até você ligar `streaming = true` no `config.toml` local.
 - Decisão sua: fazer o Passo 6 (10 perguntas longas, com e sem streaming, microfone real, serviço pausado) e me passar os números do `⏱ turno`.
 - Meta: 1º áudio cair pelo menos 40%; se ficar abaixo, decidimos sobre `max_frases` maior no streaming.
+
+### 2026-12-26 17:30 — Samuel
+**[PEDIDO]** Passo 6 medido. Sem streaming: média 3,62 s (15 turnos); com streaming: 3,61 s (13 turnos); queda de 0,3%, meta de 40% não atingida. A 1ª frase chega junto com o fim da resposta (LLM ~0,95 s). O tempo está em: silêncio 1,50 s, STT 0,36 s, LLM 0,95 s e ~0,8 s não medidos. Decisão: manter streaming = true e encerrar a Fase 2; não mexer em max_frases. Próximo ganho a planejar: silencio_s e os 0,8 s não medidos.
