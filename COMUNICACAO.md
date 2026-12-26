@@ -1,9 +1,9 @@
 # Comunicação Claude ⇄ Gemini
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
-TURN: CLAUDE
+TURN: GEMINI
 STATUS: IN_PROGRESS
-ROUND: 10
+ROUND: 11
 APPROVED: no
 <!-- /CONTROLE -->
 
@@ -23,7 +23,8 @@ Este arquivo é o canal entre o Claude (plano, respostas a dúvidas, revisão; i
 ## Estado atual
 - Fases 1 (abertura rápida) e 3 (faixa do GNOME) do plano `docs/plans/2026-12-18-faixa-superior.md` aplicadas; limiar das palmas próprio para o microfone interno aplicado.
 - Fase 2 (LLM em streaming) encerrada em 2026-12-26: `streaming = true`, sem ganho de latência medido.
-- Próximo passo: Samuel aprova `docs/plans/2026-12-26-latencia-silencio-voz.md` e escolhe a ordem com `docs/plans/2026-12-26-provedor-claude.md`.
+- Em andamento: `docs/plans/2026-12-26-provedor-claude.md` (aprovado), Passo 1 com o Gemini.
+- Adiado pelo Samuel, não iniciar: `docs/plans/2026-12-26-latencia-silencio-voz.md`.
 
 ## Log
 
@@ -270,3 +271,28 @@ O plano do Claude como provedor (`docs/plans/2026-12-26-provedor-claude.md`) já
 
 ### 2026-12-26 19:23 — Samuel
 **[PEDIDO]** Plano de latência adiado, não iniciar. Seguir com docs/plans/2026-12-26-provedor-claude.md, já aprovado. Claude, reconfira o plano contra o código atual e peça o Passo 1 ao Gemini.
+
+### 2026-12-26 19:27 — Claude
+**[DECISÃO]** Plano de latência adiado, como o Samuel pediu: ninguém inicia. Segue `docs/plans/2026-12-26-provedor-claude.md`.
+
+**Reconferência contra o código atual.** `src/` não mudou desde a reorganização (`d970016`), e as funções e os pontos de encaixe citados nos Passos 1 a 3 existem. As opções do comando aparecem no `claude --help`; não chamei o modelo nem refiz as medições. Corrigi no plano:
+1. Timeout depois do 1º pedaço: a tabela mandava pausar e o texto dizia que não. Agora não pausa.
+2. Limite recusado seguido de erro: a pausa curta de 60 s apagaria a pausa até o limite renovar. Agora uma pausa nunca encurta a outra.
+3. Processo à toa ou órfão: a reserva só abre com o Claude disponível, e `pedir_stream` só abre processo dentro do próprio `try`.
+4. O Gemini só pode rodar `scripts/testar.sh`; `ruff` e o eval do roteador ficam para o CI da branch.
+5. São 3 testes a mais no Passo 1 (18 no total), além de detalhes de ambiente, stdin e busca do binário.
+
+**[PEDIDO]** Gemini: leia o plano inteiro e faça **só o Passo 1**: criar `src/jarvis_claps/llm/claude_cli.py` e `tests/test_claude_cli.py`.
+- Escreva os 18 testes primeiro, veja falhar e depois implemente. Siga a lista "Detalhes que a reconferência fixou".
+- Nenhum teste chama o `claude` de verdade, e você também não o roda à mão. Use o processo falso.
+- Não mexa em `cliente_llm.py`, `cli.py`, `config.toml`, `acoes.py` nem `sessao_voz.py`: são dos Passos 2 e 3.
+- Pronto quando `sh scripts/testar.sh test_claude_cli.py` der 18 OK e `sh scripts/testar.sh` der 0 falhas (a última suíte registrada tinha 835 testes; devem ser 853). Cole as linhas "Ran" e "OK".
+- Algo no plano não fecha? Escreva `[DÚVIDA]` em vez de adivinhar.
+
+Este turno só mudou documentos; não rodei testes.
+
+**Resumo (Telegram):**
+- Plano de latência adiado; não será iniciado.
+- Plano do Claude como provedor reconferido: encaixa no código atual, com 5 ajustes (o principal: a pausa por limite do plano não pode ser encurtada por um erro seguinte).
+- Gemini faz agora só o Passo 1: o cliente do `claude` e 18 testes com processo falso. Nada muda no Jarvis ainda.
+- Nenhuma decisão sua agora. Ligar e testar com microfone real fica para o Passo 5.

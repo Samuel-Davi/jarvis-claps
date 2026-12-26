@@ -1,7 +1,8 @@
 # Conversa no Claude (assinatura), ferramentas no Gemini, troca por voz
 
 > **Para quem executa:** plano autocontido, um passo por vez, na ordem. Marque os `- [ ]`.
-> Situação: **aguardando aprovação do Samuel**. Nenhum código foi escrito.
+> Situação: **aprovado pelo Samuel em 2026-12-26**. Reconferido contra o código de `f3b6485` no mesmo dia.
+> Em execução pelo agentbridge, um passo por turno, a partir do Passo 1.
 
 **Objetivo:** as perguntas de conversa passam a ser respondidas pelo Claude Sonnet, usando o login da
 assinatura, e o Samuel troca entre Claude, Gemini e local pelo `config.toml` ou por voz.
@@ -58,13 +59,16 @@ resposta. O ganho esperado é de qualidade.
 
 ## Regras que valem em todos os passos
 
-- Não faça `git add`, commit nem push. Mostre o diff completo antes de aplicar.
+- Não faça `git add`, commit nem push. Mostre o diff completo antes de aplicar (no agentbridge, o diff do
+  turno é revisado pelo Claude antes do passo seguinte).
 - Não toque em `~/.openjarvis`, não instale nada, não use microfone real nem abra o Chrome.
 - Nunca imprima falas, perfil, vocabulário, tokens ou chaves. Nos logs, só nomes e números.
 - **Os testes nunca chamam o `claude` de verdade:** use o processo falso do Passo 1.
-- O `config.toml` tem uma alteração local do Samuel sem commit. Preserve-a.
+- No `config.toml`, só acrescente as seções do Passo 2; não mude nenhum valor existente.
 - Testes são `unittest`: `sh scripts/testar.sh test_x.py` (um arquivo) ou `sh scripts/testar.sh`
-  (tudo, ~6 min; rode em segundo plano). Lint: `ruff check .`.
+  (tudo, ~6 min; rode em segundo plano).
+- O Gemini só tem permissão para `scripts/testar.sh`. `ruff check .` e `evals/eval_roteador.py` rodam no CI da
+  branch depois do push do orquestrador: não tente rodá-los, e diga no Log que ficaram para o CI.
 - O código está no pacote `src/jarvis_claps/` desde `d970016`. Ancore pelos nomes de função; as linhas mudam.
 
 ## Casos que mais podem dar problema
@@ -142,21 +146,45 @@ O campo é `rate_limit_info`, com `status`, `resetsAt` (segundos Unix), `isUsing
 | alguma janela com `utilization >= uso_max` | pausa até o `resetsAt` dessa janela |
 | `result` de erro com `api_error_status` 400, 401, 403 ou 404, ou texto com `Not logged in` | `desligado = True` até reiniciar |
 | outro erro, fim sem `result`, `OSError` ao abrir ou escrever | pausa de `pausa_falha_s` |
-| nenhum pedaço em `timeout_s`, ou entre dois pedaços | mata o processo, pausa de `pausa_falha_s` |
+| nenhuma linha nova em `timeout_s`, antes ou depois do 1º pedaço | mata o processo; pausa de `pausa_falha_s` só se ainda não veio pedaço |
 
 Só o `status` `allowed` foi visto nos testes; o formato quando o limite estoura não foi observado. Por
 isso a regra é "diferente de `allowed`". Campo ausente ou de tipo errado: ignore, sem exceção.
 
-Falha antes ou depois do 1º pedaço levanta `SemNuvem`, como `Gemini.pedir_stream`; depois do 1º pedaço
-não pausa. Aviso no log, uma linha: `  ⚠ Claude: <motivo>; uso o Gemini por N min` (ou
+Falha antes ou depois do 1º pedaço levanta `SemNuvem`, como `Gemini.pedir_stream`. Depois do 1º pedaço,
+uma falha (erro, corte, timeout) não pausa; as regras de limite e de `desligado` valem sempre. O limite
+sozinho não levanta `SemNuvem`: se o texto veio inteiro, a resposta vale e a pausa começa no próximo pedido.
+
+Uma pausa nova nunca encurta a que já vale: `self._pausado_ate = max(self._pausado_ate, ...)`. Sem isso, um
+`rate_limit_event` recusado (pausa até `resetsAt`) seguido do `result` de erro viraria uma pausa de 60 s.
+Limite recusado sem `resetsAt` válido: pausa de `pausa_falha_s`. Aviso no log, uma linha: `  ⚠ Claude: <motivo>; uso o Gemini por N min` (ou
 `até reiniciar`). O motivo nunca inclui a resposta nem a pergunta.
 
 **Concorrência:** a reserva é trocada sob um `threading.Lock`, e cada `pedir_stream` é dono do seu
 processo. A leitura usa uma thread e uma `queue.Queue`, para o `timeout_s` funcionar. O `finally` do
 gerador sempre faz `kill()` e `wait()` e, se a sessão ainda estiver aberta, abre a próxima reserva.
 
+Detalhes que a reconferência fixou:
+
+- `pedir_stream` é ele mesmo um gerador: só pega ou abre o processo dentro do `try` do corpo. Se pegasse antes,
+  fechar o gerador sem consumi-lo não rodaria o `finally` e sobraria um órfão.
+- Com `disponivel()` falso, `pedir_stream` levanta `SemNuvem` sem abrir processo nem repetir o aviso.
+- A reserva só é aberta com a sessão aberta, `disponivel()` verdadeiro e nenhuma outra reserva viva. Vale para
+  `aquecer()` e para o `finally`: com login expirado ou em pausa, nenhum processo fica à toa.
+- Erro ao abrir a reserva não sai de `aquecer()`: pausa e avisa, para a sessão de voz não cair.
+- No stdin: `write` e `flush`, sem fechar antes do `result`. Depois de `kill()` e `wait()`, feche `stdin` e
+  `stdout` (ignore `OSError`), para o serviço não acumular descritores. A thread de leitura é `daemon`.
+- Ambiente: `HOME` e `LANG` do processo atual (`LANG` ausente: `C.UTF-8`); `PATH` é a pasta do `binario`
+  seguida de `/usr/bin:/bin`.
+- `achar_binario`: `binario` preenchido e não executável devolve `None`, sem procurar em outro lugar. No nvm,
+  compare as versões como números (`v9` vem antes de `v20`). `cliente` avisa uma vez se `ativo = true` e não achou.
+- A pasta temporária é um `tempfile.TemporaryDirectory` guardado na instância.
+
 - [ ] **1.1 Escrever os testes.** O processo falso (`_ProcFalso`) tem `stdin` (`io.StringIO`), `stdout`
-  (iterável de linhas, com pausa opcional), `poll()`, `kill()` e `wait()`, e registra as chamadas.
+  (iterável de linhas, com pausa opcional), `poll()`, `kill()` e `wait()`, e registra as chamadas. A pausa
+  é um `threading.Event` que `kill()` libera, para não sobrar thread presa. Guarde o texto do `stdin` antes de
+  ele ser fechado (`StringIO` fechado não devolve o conteúdo). Os testes de `achar_binario` usam `HOME`
+  temporário e `shutil.which` falso, porque o CI não tem o `claude`.
 
 | Teste | Verifica |
 |---|---|
@@ -174,11 +202,14 @@ gerador sempre faz `kill()` e `wait()` e, se a sessão ainda estiver aberta, abr
 | `test_corte_no_meio_nao_pausa` | 1 pedaço e fim do stdout: entrega o pedaço, `SemNuvem`, `disponivel()` verdadeiro |
 | `test_limite_pausa_ate_renovar` | casos `status="rejected"`, `isUsingOverage=True` e `utilization=0.91`: pausa até o `resetsAt` |
 | `test_limite_malformado_e_ignorado` | `rate_limit_info` `None`, lista e número: resposta normal, sem pausa |
-| `test_achar_binario` | ordem: `binario` do config, `shutil.which`, `~/.local/bin/claude`, `~/.nvm/versions/node/*/bin/claude` (o mais recente); nenhum → `None` |
+| `test_achar_binario` | ordem: `binario` do config, `shutil.which`, `~/.local/bin/claude`, `~/.nvm/versions/node/*/bin/claude` (o mais recente, com `v9` e `v20`); nenhum → `None` |
+| `test_limite_recusado_nao_e_encurtado` | `status="rejected"` com `resetsAt` em 1 h e depois `result` de erro: `SemNuvem`, e com o relógio +61 s `disponivel()` continua falso |
+| `test_indisponivel_nao_abre_processo` | desligado, com a sessão aberta: `pedir_stream` levanta `SemNuvem` e `aquecer()` não chama `abrir` |
+| `test_gerador_nao_consumido_nao_abre_processo` | `pedir_stream(...)` seguido de `close()` sem `next`: `abrir` não chamado |
 
 - [ ] **1.2 Rodar e ver falhar:** `sh scripts/testar.sh test_claude_cli.py` → erro de importação.
 - [ ] **1.3 Implementar** `claude_cli.py` com a interface acima.
-- [ ] **1.4 Rodar de novo:** 15 testes OK, e `ruff check .` limpo.
+- [ ] **1.4 Rodar de novo:** 18 testes OK, e a suíte completa com 0 falhas (`ruff` fica para o CI).
 
 ## Passo 2 — Escolha do provedor
 
@@ -307,9 +338,9 @@ _LLM_QUAL = re.compile(r"(?:qual|que) (?:modelo|ia|inteligencia)(?: (?:e que )?(
 | `test_sessao_aquece_e_encerra` (fluxo) | `aquecer_claude` no início e `encerrar_claude` no fim, também com exceção no meio da sessão |
 
 - [ ] **3.2 Rodar e ver falhar**, depois **3.3 implementar**.
-- [ ] **3.4 Rodar** `test_provedor.py`, `test_sessao_fluxo.py`, `test_pendentes.py` e
-  `.venv/bin/python evals/eval_roteador.py`: tudo OK e roteador 77/77.
-- [ ] **3.5 Suíte completa e `ruff check .`:** 0 falhas.
+- [ ] **3.4 Rodar** `test_provedor.py`, `test_sessao_fluxo.py` e `test_pendentes.py`: tudo OK. O roteador
+  (`evals/eval_roteador.py`, 77/77) roda no CI.
+- [ ] **3.5 Suíte completa:** 0 falhas (`ruff` fica para o CI).
 
 ## Passo 4 — Documentação
 
