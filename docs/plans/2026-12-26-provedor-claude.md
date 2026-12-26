@@ -142,14 +142,17 @@ O campo é `rate_limit_info`, com `status`, `resetsAt` (segundos Unix), `isUsing
 
 | Situação | Reação |
 |---|---|
-| `status` diferente de `allowed`, ou `isUsingOverage` verdadeiro | pausa até `resetsAt` |
+| `status` diferente de `allowed` e de `allowed_warning`, ou `isUsingOverage` verdadeiro | pausa até `resetsAt` |
 | alguma janela com `utilization >= uso_max` | pausa até o `resetsAt` dessa janela |
 | `result` de erro com `api_error_status` 400, 401, 403 ou 404, ou texto com `Not logged in` | `desligado = True` até reiniciar |
 | outro erro, fim sem `result`, `OSError` ao abrir ou escrever | pausa de `pausa_falha_s` |
-| nenhuma linha nova em `timeout_s`, antes ou depois do 1º pedaço | mata o processo; pausa de `pausa_falha_s` só se ainda não veio pedaço |
+| `timeout_s` sem **pedaço de texto**, contado do envio da pergunta ou do último pedaço | mata o processo; pausa de `pausa_falha_s` só se ainda não veio pedaço |
 
-Só o `status` `allowed` foi visto nos testes; o formato quando o limite estoura não foi observado. Por
-isso a regra é "diferente de `allowed`". Campo ausente ou de tipo errado: ignore, sem exceção.
+O prazo do timeout é absoluto (`time.monotonic()`) e só um pedaço de texto o renova. Outros eventos não contam:
+com a API sobrecarregada, o CLI emite `system/api_retry` a cada nova tentativa, e o Jarvis ficaria mudo.
+
+Só o `status` `allowed` foi visto nos testes. A documentação lista também `allowed_warning` (aviso, o pedido
+passou: quem decide é o `uso_max`) e `rejected`. Campo ausente ou de tipo errado: ignore, sem exceção.
 
 Falha antes ou depois do 1º pedaço levanta `SemNuvem`, como `Gemini.pedir_stream`. Depois do 1º pedaço,
 uma falha (erro, corte, timeout) não pausa; as regras de limite e de `desligado` valem sempre. O limite
@@ -178,9 +181,10 @@ Detalhes que a reconferência fixou:
   seguida de `/usr/bin:/bin`.
 - `achar_binario`: `binario` preenchido e não executável devolve `None`, sem procurar em outro lugar. No nvm,
   compare as versões como números (`v9` vem antes de `v20`). `cliente` avisa uma vez se `ativo = true` e não achou.
-- A pasta temporária é um `tempfile.TemporaryDirectory` guardado na instância.
+- A pasta temporária é um `tempfile.TemporaryDirectory` guardado na instância, recriada antes de cada `Popen` se
+  tiver sumido: o sistema pode limpar o `/tmp` com o serviço ligado há dias, e todo pedido falharia.
 
-- [ ] **1.1 Escrever os testes.** O processo falso (`_ProcFalso`) tem `stdin` (`io.StringIO`), `stdout`
+- [x] **1.1 Escrever os testes.** O processo falso (`_ProcFalso`) tem `stdin` (`io.StringIO`), `stdout`
   (iterável de linhas, com pausa opcional), `poll()`, `kill()` e `wait()`, e registra as chamadas. A pausa
   é um `threading.Event` que `kill()` libera, para não sobrar thread presa. Guarde o texto do `stdin` antes de
   ele ser fechado (`StringIO` fechado não devolve o conteúdo). Os testes de `achar_binario` usam `HOME`
@@ -206,10 +210,15 @@ Detalhes que a reconferência fixou:
 | `test_limite_recusado_nao_e_encurtado` | `status="rejected"` com `resetsAt` em 1 h e depois `result` de erro: `SemNuvem`, e com o relógio +61 s `disponivel()` continua falso |
 | `test_indisponivel_nao_abre_processo` | desligado, com a sessão aberta: `pedir_stream` levanta `SemNuvem` e `aquecer()` não chama `abrir` |
 | `test_gerador_nao_consumido_nao_abre_processo` | `pedir_stream(...)` seguido de `close()` sem `next`: `abrir` não chamado |
+| `test_aviso_de_limite_nao_pausa` | `allowed_warning` com `utilization` 0.80 e `resetsAt` futuro: resposta normal, `disponivel()` verdadeiro; com 0.91, pausa |
+| `test_eventos_sem_texto_nao_renovam_o_prazo` | linhas `system/api_retry` a cada 0,02 s, com `timeout_s = 0.05`: `SemNuvem` logo, `kill` e pausa |
+| `test_pasta_temporaria_recriada` | pasta apagada depois de criar o cliente: `abrir` recebe um `cwd` que existe |
 
-- [ ] **1.2 Rodar e ver falhar:** `sh scripts/testar.sh test_claude_cli.py` → erro de importação.
-- [ ] **1.3 Implementar** `claude_cli.py` com a interface acima.
-- [ ] **1.4 Rodar de novo:** 18 testes OK, e a suíte completa com 0 falhas (`ruff` fica para o CI).
+- [x] **1.2 Rodar e ver falhar:** `sh scripts/testar.sh test_claude_cli.py` → erro de importação.
+- [x] **1.3 Implementar** `claude_cli.py` com a interface acima.
+- [x] **1.4 Rodar de novo:** 18 testes OK, e a suíte completa com 0 falhas (`ruff` fica para o CI).
+- [ ] **1.5 Correções da revisão de 2026-12-26** (`allowed_warning`, prazo absoluto, pasta temporária): os 3
+  últimos testes da tabela primeiro, depois o código; 21 testes OK.
 
 ## Passo 2 — Escolha do provedor
 

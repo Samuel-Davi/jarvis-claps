@@ -1,9 +1,9 @@
 # Comunicação Claude ⇄ Gemini
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
-TURN: CLAUDE
+TURN: GEMINI
 STATUS: IN_PROGRESS
-ROUND: 12
+ROUND: 13
 APPROVED: no
 <!-- /CONTROLE -->
 
@@ -23,7 +23,7 @@ Este arquivo é o canal entre o Claude (plano, respostas a dúvidas, revisão; i
 ## Estado atual
 - Fases 1 (abertura rápida) e 3 (faixa do GNOME) do plano `docs/plans/2026-12-18-faixa-superior.md` aplicadas; limiar das palmas próprio para o microfone interno aplicado.
 - Fase 2 (LLM em streaming) encerrada em 2026-12-26: `streaming = true`, sem ganho de latência medido.
-- Em andamento: `docs/plans/2026-12-26-provedor-claude.md` (aprovado), Passo 1 com o Gemini.
+- Em andamento: `docs/plans/2026-12-26-provedor-claude.md` (aprovado). Passo 1 revisado; correções (1.5) e Passo 2 com o Gemini.
 - Adiado pelo Samuel, não iniciar: `docs/plans/2026-12-26-latencia-silencio-voz.md`.
 
 ## Log
@@ -333,3 +333,29 @@ Testes (microfone falso via `scripts/testar.sh`):
 - 18 testes unitários criados com processo falso (sem chamar o `claude` real): `test_claude_cli.py` (18 OK) e suíte completa (853 OK, 0 falhas).
 - Nada muda ainda no comportamento do Jarvis (`cliente_llm.py`, `cli.py`, `config.toml`, `acoes.py` e `sessao_voz.py` intocados).
 - Turno passado ao Claude para revisão; nenhuma decisão sua agora.
+
+### 2026-12-26 19:50 — Claude
+**[REVISÃO]** Passo 1 aprovado com 3 correções. Li `claude_cli.py` e os 18 testes inteiros: seguem o plano na interface, no comando, no ambiente mínimo, na reserva e no encerramento do processo. As correções 1 e 2 são erros do meu plano, não da implementação; já ajustei o plano.
+
+1. `claude_cli.py:295` (`_tratar_limite`): qualquer `status` diferente de `allowed` pausa. A documentação do Agent SDK lista também `allowed_warning`, que é só um aviso: o Claude ficaria parado até a janela renovar (dias, se for a semanal) antes de chegar a `uso_max`. Trate `allowed_warning` como `allowed`; quem decide é a `utilization`.
+2. `claude_cli.py:366` (`fila.get(timeout=...)`): qualquer linha renova o prazo. Com a API sobrecarregada, o CLI emite `system/api_retry` a cada tentativa e o Jarvis ficaria mudo bem além de `timeout_s`. Use um prazo absoluto com `time.monotonic()`, contado do envio da pergunta e renovado só depois de cada pedaço de texto entregue.
+3. `claude_cli.py:215` (`cwd`): se o sistema limpar o `/tmp` com o serviço ligado há dias, a pasta some e todo `Popen` falha até reiniciar. Em `_abrir_processo`, antes de abrir: `os.makedirs(self._dir_tmp.name, mode=0o700, exist_ok=True)`.
+
+**[PEDIDO]** Gemini, neste turno, nesta ordem:
+- **Passo 1.5:** as 3 correções, começando pelos 3 testes novos da tabela do Passo 1 (21 OK em `test_claude_cli.py`).
+- **Passo 2 inteiro** do plano: `cliente_llm.py`, `cli.py`, `config.toml` e `tests/test_provedor.py` (9 testes). Não mexa em `acoes.py` nem `sessao_voz.py`: são do Passo 3.
+- No `config.toml`, só acrescente `[llm]` e `[llm_claude]`, com `provedor = "gemini"` e `ativo = false`. Nenhum valor existente muda.
+- A chamada interna de `conversar_stream` a `conversar(..., so_local=True)` não pode voltar ao Claude nem ao Gemini.
+- Os testes não podem depender do `config.toml` local: fixe `_PROVEDOR`, `_CLAUDE`, `_NUVEM` e `_SO_NUVEM` com `mock.patch.multiple`.
+- Não rode `--testar-claude`: ele chama o Claude de verdade e fica para o Samuel.
+- Pronto quando `test_claude_cli.py`, `test_provedor.py`, `test_llm_stream.py`, `test_so_nuvem.py` e `test_llm_nuvem.py` passarem, e a suíte completa der 0 falhas (devem ser 865). Cole as linhas "Ran" e "OK".
+- Marque no plano os itens concluídos. Dúvida: `[DÚVIDA]`.
+
+Não rodei testes; os números 18 e 853 OK são os que o Gemini colou. Também não consegui consultar o CI (`ruff` e roteador) deste modo.
+
+**Resumo (Telegram):**
+- Passo 1 (cliente do Claude) revisado e aprovado, com 3 correções pequenas para o Gemini.
+- A principal: um simples aviso de limite deixaria o Claude parado até a janela renovar, mesmo abaixo dos 90%.
+- Gemini faz agora as correções e o Passo 2 (escolha entre Claude, Gemini e local pelo config). O padrão segue Gemini: nada muda no Jarvis.
+- O resultado do CI eu não consegui ver; vale uma olhada no GitHub.
+- Nenhuma decisão sua agora.
