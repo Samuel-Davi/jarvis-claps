@@ -1,0 +1,352 @@
+# Conversa no Claude (assinatura), ferramentas no Gemini, troca por voz
+
+> **Para quem executa:** plano autocontido, um passo por vez, na ordem. Marque os `- [ ]`.
+> Situação: **aguardando aprovação do Samuel**. Nenhum código foi escrito.
+
+**Objetivo:** as perguntas de conversa passam a ser respondidas pelo Claude Sonnet, usando o login da
+assinatura, e o Samuel troca entre Claude, Gemini e local pelo `config.toml` ou por voz.
+
+**Arquitetura:** um cliente novo (`llm/claude_cli.py`) conversa com o programa oficial `claude` por
+stdin/stdout e oferece o mesmo `pedir_stream` do Gemini. `cliente_llm` escolhe quem responde. A sessão
+de voz só abre e fecha o processo de reserva e entende o comando de troca.
+
+**Tecnologia:** Python 3.13, só biblioteca padrão. Nada para instalar: o `claude` 2.1.357 já existe.
+
+## Quem responde o quê
+
+| `provedor` | Conversa (sem ferramenta) | Turno com ferramenta |
+|---|---|---|
+| `claude` | Claude → Gemini → local | Gemini → local |
+| `gemini` (padrão, igual a hoje) | Gemini → local | Gemini → local |
+| `local` | só local | só local |
+
+"→" é a reserva, usada quando o anterior falha antes do 1º pedaço de texto. Em `local` nada vai à
+nuvem, nem como reserva.
+
+## O que foi medido (2026-12-26, nesta máquina)
+
+| Medida | Resultado |
+|---|---|
+| Processo já aberto, 1 pergunta por processo, histórico junto | 1º texto em 0,68–1,23 s (13 de 14 abaixo de 0,9 s); total 0,8–1,3 s |
+| Processo aberto só na hora da pergunta | 1º texto em ~1,4 s |
+| Gemini hoje (`⏱ turno` de 18/12) | mediana 0,95 s |
+| Sonnet em `eval_ferramentas.py --suite conversa` | 8/8 |
+| Sonnet em `--suite agenda_memoria` | 6/6 (qwen local: 3/6) |
+| Haiku escolhendo ferramentas pelo CLI | 6/8, por isso ferramentas ficam no Gemini |
+| Memória de um processo aberto e parado | ~134 MB |
+
+**Não espere o Jarvis mais rápido:** o LLM é ~0,95 s dos ~3,6 s entre parar de falar e ouvir a
+resposta. O ganho esperado é de qualidade.
+
+## Decisões de desenho
+
+1. **Um processo por pergunta, sempre com o próximo já aberto.** O processo recebe instruções,
+   histórico e pergunta numa mensagem só, responde e é encerrado. Assim a `Memoria` da sessão continua
+   a única dona do histórico: respostas interrompidas ou reprovadas por `afirma_acao` não ficam
+   guardadas do lado do Claude.
+2. **Processo de reserva só durante a sessão de voz.** Fora dela, nenhum `claude` fica aberto.
+3. **Nada pessoal na linha de comando.** Qualquer usuário da máquina vê argumentos no `ps`. O
+   `--system-prompt` leva só um texto fixo; perfil, fatos, agenda e falas vão pelo stdin.
+4. **Só o programa oficial, sem ler o token.** O código nunca abre `~/.claude/` nem usa o token do
+   login. A Anthropic permite o uso individual pelo `claude`, mas não oferecer login do Claude a
+   terceiros: quem clonar o repositório usa a própria conta. Por isso o padrão é desligado.
+5. **Ambiente mínimo.** O processo recebe só `HOME`, `PATH` e `LANG`. Sem `ANTHROPIC_API_KEY`, não há
+   como cobrar na API por engano, e as chaves do `.env` não vazam para ele.
+6. **Limite do plano protegido.** O Claude Code divide o mesmo limite. Ao passar de `uso_max` (90%) da
+   janela de 5 horas ou da semanal, o Jarvis volta ao Gemini até a janela renovar.
+7. **A troca por voz vale até o serviço reiniciar.** Para fixar, mude o `config.toml`.
+
+## Regras que valem em todos os passos
+
+- Não faça `git add`, commit nem push. Mostre o diff completo antes de aplicar.
+- Não toque em `~/.openjarvis`, não instale nada, não use microfone real nem abra o Chrome.
+- Nunca imprima falas, perfil, vocabulário, tokens ou chaves. Nos logs, só nomes e números.
+- **Os testes nunca chamam o `claude` de verdade:** use o processo falso do Passo 1.
+- O `config.toml` tem uma alteração local do Samuel sem commit. Preserve-a.
+- Testes são `unittest`: `sh scripts/testar.sh test_x.py` (um arquivo) ou `sh scripts/testar.sh`
+  (tudo, ~6 min; rode em segundo plano). Lint: `ruff check .`.
+- O código está no pacote `src/jarvis_claps/` desde `d970016`. Ancore pelos nomes de função; as linhas mudam.
+
+## Casos que mais podem dar problema
+
+Cada um tem teste no passo indicado.
+
+1. O serviço do systemd não tem o `claude` no `PATH` (ele está em `~/.nvm`): achar mesmo assim (Passo 1).
+2. Login expirado: um aviso só, segue no Gemini, sem tentar de novo a cada pergunta (Passo 1).
+3. Resposta cortada em `max_frases` ou interrompida: o processo morre, sem sobrar órfão (Passo 1).
+4. O processo de reserva morreu enquanto esperava: abrir outro, sem erro para o usuário (Passo 1).
+5. "não usa o Claude" ou "usa o Claude pra me explicar DNS": não trocar de provedor (Passo 3).
+
+---
+
+## Passo 1 — Cliente do `claude` por stdin/stdout
+
+**Arquivos:** criar `src/jarvis_claps/llm/claude_cli.py` e `tests/test_claude_cli.py`.
+
+**Usa:** `llm_nuvem.SemNuvem` (já existe; quem chama cai na próxima opção).
+
+**Entrega:**
+
+```python
+def achar_binario(cfg_claude: dict) -> str | None
+def montar_texto(mensagens: list[dict]) -> str
+def cliente(cfg: dict) -> "ClaudeCLI | None"     # None se [llm_claude] ativo = false ou sem binário
+
+class ClaudeCLI:
+    modelo: str
+    desligado: bool
+    def __init__(self, cfg: dict, binario: str, abrir=subprocess.Popen, relogio=time.time)
+    def disponivel(self) -> bool                 # não desligado e fora de pausa
+    def aquecer(self) -> None                    # marca sessão aberta e abre a reserva, se faltar
+    def encerrar(self) -> None                   # marca sessão fechada e mata a reserva
+    def pedir_stream(self, payload: dict) -> Iterator[str]   # pedaços de texto; SemNuvem se falhar
+```
+
+**Comando exato** (testado com `PATH=/usr/bin:/bin`, como no systemd):
+
+```python
+[binario, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+ "--include-partial-messages", "--model", modelo, "--effort", effort, "--tools", "",
+ "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence",
+ "--system-prompt", SISTEMA_FIXO]
+```
+
+`cwd` é uma pasta temporária vazia da instância, `stderr` vai para `DEVNULL` e o modo é texto UTF-8.
+Com essas opções o processo abre sem ferramentas, MCP, hooks nem o `CLAUDE.md` do usuário.
+
+```python
+SISTEMA_FIXO = ("Você é a voz do assistente Jarvis. Siga as regras do bloco <instrucoes>. O bloco "
+                "<conversa> traz as falas anteriores. Responda só à <pergunta>, com o texto que será falado.")
+```
+
+**Formato de `montar_texto`:** o `system` das mensagens em `<instrucoes>`; as trocas em `<conversa>`,
+uma por linha, com `Senhor: ` ou `Jarvis: `; a última mensagem em `<pergunta>`. Bloco vazio não aparece.
+A linha enviada ao stdin é `{"type": "user", "message": {"role": "user", "content": <texto>}}` + `\n`.
+
+**Eventos lidos do stdout** (uma linha JSON cada; ignore linha inválida ou tipo desconhecido):
+
+| Evento | O que fazer |
+|---|---|
+| `stream_event` com `event.delta.type == "text_delta"` | `yield event.delta.text` |
+| `result` com `is_error` falso | fim normal |
+| `result` com `is_error` verdadeiro | erro (tabela abaixo) |
+| `rate_limit_event` | aplicar a regra de limite |
+
+O `rate_limit_event` chega **depois** do texto. Leia até o `result` quando o consumidor não cortar antes.
+O campo é `rate_limit_info`, com `status`, `resetsAt` (segundos Unix), `isUsingOverage` e
+`unifiedWindows.{five_hour,seven_day}.{utilization,resetsAt}` (`utilization` de 0 a 1).
+
+| Situação | Reação |
+|---|---|
+| `status` diferente de `allowed`, ou `isUsingOverage` verdadeiro | pausa até `resetsAt` |
+| alguma janela com `utilization >= uso_max` | pausa até o `resetsAt` dessa janela |
+| `result` de erro com `api_error_status` 400, 401, 403 ou 404, ou texto com `Not logged in` | `desligado = True` até reiniciar |
+| outro erro, fim sem `result`, `OSError` ao abrir ou escrever | pausa de `pausa_falha_s` |
+| nenhum pedaço em `timeout_s`, ou entre dois pedaços | mata o processo, pausa de `pausa_falha_s` |
+
+Só o `status` `allowed` foi visto nos testes; o formato quando o limite estoura não foi observado. Por
+isso a regra é "diferente de `allowed`". Campo ausente ou de tipo errado: ignore, sem exceção.
+
+Falha antes ou depois do 1º pedaço levanta `SemNuvem`, como `Gemini.pedir_stream`; depois do 1º pedaço
+não pausa. Aviso no log, uma linha: `  ⚠ Claude: <motivo>; uso o Gemini por N min` (ou
+`até reiniciar`). O motivo nunca inclui a resposta nem a pergunta.
+
+**Concorrência:** a reserva é trocada sob um `threading.Lock`, e cada `pedir_stream` é dono do seu
+processo. A leitura usa uma thread e uma `queue.Queue`, para o `timeout_s` funcionar. O `finally` do
+gerador sempre faz `kill()` e `wait()` e, se a sessão ainda estiver aberta, abre a próxima reserva.
+
+- [ ] **1.1 Escrever os testes.** O processo falso (`_ProcFalso`) tem `stdin` (`io.StringIO`), `stdout`
+  (iterável de linhas, com pausa opcional), `poll()`, `kill()` e `wait()`, e registra as chamadas.
+
+| Teste | Verifica |
+|---|---|
+| `test_pedacos_saem_na_ordem` | 3 `text_delta` + `result` → `["Oi", ", ", "senhor."]` |
+| `test_nada_pessoal_na_linha_de_comando` | system com `"fato secreto"`: não aparece em nenhum argumento e aparece no stdin |
+| `test_ambiente_minimo` | com `ANTHROPIC_API_KEY` e `GEMINI_API_KEY` no ambiente, `set(env) == {"HOME", "PATH", "LANG"}` |
+| `test_montar_texto` | texto completo esperado para system + 1 troca + pergunta; sem trocas, não há `<conversa>` |
+| `test_usa_a_reserva_e_abre_outra` | `aquecer()` e um pedido: `abrir` chamado 2 vezes, e o pedido usou o 1º processo |
+| `test_reserva_morta_abre_outra` | `poll()` da reserva devolve 1: a resposta sai normal, por um processo novo |
+| `test_fechar_o_gerador_mata_o_processo` | `gen.close()` após o 1º pedaço: `kill` e `wait` chamados |
+| `test_encerrar_nao_deixa_reserva` | `encerrar()` durante um pedido: ao terminar, nenhuma reserva é aberta |
+| `test_sem_login_desliga` | erro `Not logged in`: `SemNuvem`, `desligado`, e só 1 aviso em 2 tentativas |
+| `test_modelo_invalido_desliga` | `api_error_status` 404: `desligado` |
+| `test_timeout_pausa` | stdout parado com `timeout_s = 0.05`: `SemNuvem`, `kill`, `disponivel()` falso; com o relógio +61 s, verdadeiro |
+| `test_corte_no_meio_nao_pausa` | 1 pedaço e fim do stdout: entrega o pedaço, `SemNuvem`, `disponivel()` verdadeiro |
+| `test_limite_pausa_ate_renovar` | casos `status="rejected"`, `isUsingOverage=True` e `utilization=0.91`: pausa até o `resetsAt` |
+| `test_limite_malformado_e_ignorado` | `rate_limit_info` `None`, lista e número: resposta normal, sem pausa |
+| `test_achar_binario` | ordem: `binario` do config, `shutil.which`, `~/.local/bin/claude`, `~/.nvm/versions/node/*/bin/claude` (o mais recente); nenhum → `None` |
+
+- [ ] **1.2 Rodar e ver falhar:** `sh scripts/testar.sh test_claude_cli.py` → erro de importação.
+- [ ] **1.3 Implementar** `claude_cli.py` com a interface acima.
+- [ ] **1.4 Rodar de novo:** 15 testes OK, e `ruff check .` limpo.
+
+## Passo 2 — Escolha do provedor
+
+**Arquivos:** `src/jarvis_claps/llm/cliente_llm.py`, `src/jarvis_claps/cli.py`, `config.toml`;
+testes em `tests/test_provedor.py` (novo).
+
+**Usa:** tudo do Passo 1.
+
+**Entrega em `cliente_llm`** (as globais seguem a regra do módulo: sempre `cliente_llm.X`):
+
+```python
+PROVEDORES = ("claude", "gemini", "local")
+_CLAUDE = None            # claude_cli.ClaudeCLI, criado em main()
+_PROVEDOR = "gemini"
+def definir_provedor(nome: str) -> bool   # False, sem mudar nada, se o provedor não puder ser usado
+def aquecer_claude() -> None              # só com _PROVEDOR == "claude" e _CLAUDE disponível
+def encerrar_claude() -> None             # seguro sem _CLAUDE
+```
+
+`definir_provedor` recusa: `claude` sem `_CLAUDE` ou com ele indisponível; `gemini` com `_NUVEM` nulo;
+`local` com `_SO_NUVEM`; e nome fora de `PROVEDORES`. Ao sair do `claude`, chama `encerrar_claude()`.
+
+Mudanças no fluxo:
+
+- `_stream_nuvem(payload)` vira `_stream_de(cliente, nome, payload)`, com o mesmo corpo. `nome` vai para
+  `_ULTIMO_LLM` (`"claude"` ou `"nuvem"`).
+- `conversar_stream`: com `_PROVEDOR == "claude"`, sem `so_local` e com `_CLAUDE.disponivel()`, tenta o
+  Claude primeiro. Se ele não entregou nada, segue o caminho atual do Gemini.
+- `conversar`: o mesmo, só quando **não há `ferramentas`**, juntando as frases com espaço. Com
+  ferramentas, o Claude nunca é chamado.
+- Nas duas, `_PROVEDOR == "local"` equivale a `so_local=True`.
+- `_SO_NUVEM` não muda: Claude e Gemini falhando, `SemLLM`.
+
+**`config.toml`**, antes de `[llm_nuvem]`:
+
+```toml
+[llm]
+# Quem responde a conversa: "claude", "gemini" ou "local". Ferramentas usam sempre o Gemini
+# (com o local de reserva); em "local" nada vai à nuvem. Por voz: "usa o Claude".
+provedor = "gemini"
+
+[llm_claude]
+# Claude pelo programa oficial `claude`, com o login da sua assinatura (gasta o limite do plano, o mesmo
+# do Claude Code). O histórico da sessão (perfil, agenda, notas, falas) vai para a Anthropic.
+ativo = false
+modelo = "sonnet"
+effort = "low"
+binario = ""          # vazio: procura no PATH, em ~/.local/bin e no nvm
+timeout_s = 3         # sem texto neste tempo, o pedido vai ao Gemini
+pausa_falha_s = 60
+uso_max = 0.90        # acima disso do limite de 5 h ou semanal, usa o Gemini até renovar
+```
+
+**`cli.py`:** em `main()`, logo depois de criar `_NUVEM`, criar `_CLAUDE = claude_cli.cliente(cfg)` e
+ler `[llm] provedor` (ausente = `gemini`). Nome inválido: `sys.exit("Erro no config: ...")`. Provedor
+indisponível: avisar e seguir com `gemini`, ou `local` se não houver Gemini. Imprimir
+`  Conversa: Claude sonnet (reserva: Gemini)` quando for o caso. Incluir `_CLAUDE` e `_PROVEDOR` em
+`_GLOBAIS_VIVAS`. Criar a opção `--testar-claude`, no molde de `--testar-nuvem`: manda "Responda só:
+ok.", mostra modelo e tempo, e funciona com `ativo = false`.
+
+- [ ] **2.1 Escrever os testes**, com `_CLAUDE` e `_NUVEM` falsos via `mock.patch.multiple(cliente_llm, ...)`:
+
+| Teste | Verifica |
+|---|---|
+| `test_claude_responde_a_conversa` | frases do Claude, `_ULTIMO_LLM == "claude"`, `_NUVEM` não chamada |
+| `test_ferramentas_nunca_vao_ao_claude` | `conversar(..., ferramentas=[...])` com provedor `claude`: só `_NUVEM.pedir` |
+| `test_conversar_sem_ferramenta_usa_o_claude` | sem streaming, devolve as frases unidas por espaço |
+| `test_claude_falha_cai_no_gemini` | `SemNuvem` antes do 1º pedaço: frases do Gemini, `_ULTIMO_LLM == "nuvem"` |
+| `test_claude_e_gemini_falham_cai_no_local` | resposta do local, `_ULTIMO_LLM == "local"` |
+| `test_claude_cortado_no_meio_nao_repete` | uma frase e `SemNuvem`: só essa frase; Gemini não chamado |
+| `test_local_nao_chama_nuvem_nem_se_falhar` | local fora do ar: `SemLLM`, com `_CLAUDE` e `_NUVEM` intocados |
+| `test_gemini_padrao_nao_toca_no_claude` | provedor `gemini`: `_CLAUDE.pedir_stream` nunca chamado |
+| `test_definir_provedor` | cada recusa listada acima devolve `False` e mantém o valor; sair do `claude` encerra a reserva |
+
+- [ ] **2.2 Rodar e ver falhar:** `sh scripts/testar.sh test_provedor.py`.
+- [ ] **2.3 Implementar.**
+- [ ] **2.4 Rodar** `test_provedor.py`, `test_llm_stream.py`, `test_so_nuvem.py` e `test_llm_nuvem.py`: todos
+  OK, os três últimos sem alteração. Se algum citar `_stream_nuvem`, ajuste só o nome.
+
+## Passo 3 — Troca por voz e reserva aberta na sessão
+
+**Arquivos:** `src/jarvis_claps/acoes/acoes.py`, `src/jarvis_claps/sessao/sessao_voz.py`; testes em
+`tests/test_provedor.py` e `tests/test_sessao_fluxo.py`.
+
+**Usa:** `cliente_llm.definir_provedor`, `aquecer_claude`, `encerrar_claude` e `_PROVEDOR`.
+
+**Entrega:** `acoes.pedido_llm(texto) -> str | None`, que devolve `"claude"`, `"gemini"`, `"local"`, `"qual"` ou
+`None`. A fala **inteira** tem de ser o pedido, como em `pergunta_status`, com a mesma limpeza
+(`_STATUS_PONTUACAO`, `_STATUS_BORDAS`). As variações cobrem erros prováveis do Whisper:
+
+```python
+_LLM_NOMES = {"claude": r"(?:claude|claud|clode|cloud|claudio)",
+              "gemini": r"(?:gemini|gemine|jemini|geminai)",
+              "local": r"(?:(?:modelo )?local|qwen)"}
+_LLM_VERBO = (r"(?:usa|use|usar|troca|troque|trocar|muda|mude|mudar|volta|volte|voltar)"
+              r"(?: (?:para|pra|pro|por|a|ao))?(?: (?:o|a))?(?: modelo)? ")
+_LLM_QUAL = re.compile(r"(?:qual|que) (?:modelo|ia|inteligencia)(?: (?:e que )?(?:voce|tu))?"
+                       r"(?: (?:esta|ta))? (?:usando|usa)")
+```
+
+**Em `sessao_voz.py`:**
+
+- Em `processar_texto`, logo depois do bloco `status == "pendentes"`: tratar `pedido_llm`, no mesmo molde
+  dos blocos vizinhos (`print("  turno: provedor")`, `medidas["sem_llm"] = "provedor"`, `dizer`,
+  `mostrar_turno` e `ultimo[0]`). Trocou para `claude`: chamar `aquecer_claude()` antes de falar.
+- Em `executar_sessao`: `cliente_llm.aquecer_claude()` logo antes do `try:` que contém `encerrar = False`, e
+  `cliente_llm.encerrar_claude()` como primeira linha do `finally` correspondente.
+
+| Situação | Fala |
+|---|---|
+| Trocou para `claude` | `Certo, senhor, agora converso pelo Claude.` |
+| Trocou para `gemini` | `Certo, senhor, agora converso pelo Gemini.` |
+| Trocou para `local` | `Certo, senhor, agora uso só o modelo local.` |
+| Recusado | `Esse modelo não está disponível agora, senhor.` |
+| `qual` | `Estou usando o Claude, senhor.` / `o Gemini` / `o modelo local` |
+
+- [ ] **3.1 Escrever os testes:**
+
+| Teste | Verifica |
+|---|---|
+| `test_pedido_llm_positivos` | "Jarvis, usa o Claude", "muda pro Gemini", "volta para o Claude", "usa o modelo local", "troca pro cloud", "qual modelo você está usando?" |
+| `test_pedido_llm_negativos` | "não usa o Claude", "usa o Claude pra me explicar DNS", "uso do Claude", "quanto custa o Claude", "abre o Claude", "muda a música", "volta a música", `""`, `None` → `None` |
+| `test_frases_do_eval_do_roteador_nao_casam` | nenhum caso de `eval_roteador.CASOS` casa (copie o teste homônimo de `test_pendentes.py`) |
+| `test_troca_por_voz_nao_chama_llm` (fluxo) | "usa o Claude": fala a confirmação, `conversar*` não chamado, memória sem a troca |
+| `test_troca_recusada_mantem_o_provedor` (fluxo) | `definir_provedor` devolve `False`: fala a recusa |
+| `test_sessao_aquece_e_encerra` (fluxo) | `aquecer_claude` no início e `encerrar_claude` no fim, também com exceção no meio da sessão |
+
+- [ ] **3.2 Rodar e ver falhar**, depois **3.3 implementar**.
+- [ ] **3.4 Rodar** `test_provedor.py`, `test_sessao_fluxo.py`, `test_pendentes.py` e
+  `.venv/bin/python evals/eval_roteador.py`: tudo OK e roteador 77/77.
+- [ ] **3.5 Suíte completa e `ruff check .`:** 0 falhas.
+
+## Passo 4 — Documentação
+
+**Arquivos:** `README.md`, `docs/contexto.md`, `.context/session.md`.
+
+- [ ] **4.1 `README.md`:** linha de `llm/claude_cli.py` na tabela de módulos; linha do Claude na tabela do que
+  sai da máquina (dados enviados, e `ativo = false` para desligar); os comandos de voz; e o aviso de que
+  cada pessoa usa a própria conta do Claude.
+- [ ] **4.2 `docs/contexto.md`:** o módulo na tabela, a decisão "um processo por pergunta com reserva aberta"
+  e as armadilhas (PATH do systemd, `rate_limit_event` depois do texto, nada pessoal nos argumentos).
+  Retirar de "Ideias futuras" o item "Claude como reserva".
+- [ ] **4.3 `.context/session.md`:** feito, pendente e próximo passo (máximo 20 linhas).
+
+## Passo 5 — Ligar e medir (Samuel; usa microfone real)
+
+1. `.venv/bin/python claps.py --testar-claude` → responde "ok" em até ~2 s.
+2. No `config.toml` local: `[llm_claude] ativo = true` e `[llm] provedor = "claude"`. Reiniciar o serviço.
+3. No log, conferir `Conversa: Claude sonnet`. Se aparecer aviso de que não achou o `claude`, preencher `binario`.
+4. Fazer 10 perguntas de conversa com `-v` e comparar `LLM 1ª frase` e `total parou→falou` com o Gemini.
+5. Deixar uma sessão aberta e parada por alguns minutos e perguntar de novo. A espera da reserva só foi testada
+   por 6 s.
+6. Dizer "usa o Gemini", "usa o Claude" e "qual modelo você está usando".
+7. Com a sessão encerrada, conferir se não sobrou processo: `pgrep -fa "assistente Jarvis"` não mostra nada.
+
+**Pronto quando:** a mediana de `LLM 1ª frase` fica em até 1,3 s, as ferramentas seguem funcionando pelo
+Gemini, não sobra processo e o Samuel prefere as respostas. Se não preferir, volte com `provedor = "gemini"`.
+
+## Fora do escopo
+
+- Ferramentas pelo Claude, API paga da Anthropic e login do ChatGPT.
+- Mudar `silencio_s`, `max_frases` ou o texto do prompt. Vale testar depois, em separado: são os
+  ajustes que mais afetam a velocidade e o tamanho das respostas.
+- Painel ou faixa mostrando o provedor.
+
+## Fontes
+
+- Uso do `claude -p` com o plano: https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan
+  (a mudança de cobrança anunciada para 15/06/2026 está pausada; confira se algo mudou)
+- Regras de login: https://code.claude.com/docs/en/legal-and-compliance
+- Opções do modo `-p`: https://code.claude.com/docs/en/headless
