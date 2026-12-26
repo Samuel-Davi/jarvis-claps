@@ -40,6 +40,7 @@ def rodar_sessao(cfg: dict, falas: list[str], ritmo: float = 0.05,
     o microfone falso dorme ritmo x 20 ms por bloco (a escuta lê numa thread).
     """
     cfg = copy.deepcopy(cfg)
+    cfg["servidor"]["streaming"] = False  # não depende do config.toml; o falso é o conversar
     if mic_aberto is None:
         cfg["gravacao"]["descartar_abertura_s"] = 0.1  # transitório real não existe aqui
     restantes = list(falas)
