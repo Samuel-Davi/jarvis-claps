@@ -2,7 +2,7 @@
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
 TURN: CLAUDE
-STATUS: NEEDS_HUMAN
+STATUS: IN_PROGRESS
 ROUND: 10
 APPROVED: no
 <!-- /CONTROLE -->
@@ -267,3 +267,6 @@ O plano do Claude como provedor (`docs/plans/2026-12-26-provedor-claude.md`) já
 - Plano novo pronto: medir primeiro, depois baixar `silencio_s` com base nas suas pausas reais e, se confirmar, reduzir a espera do Fish.
 - Decisão 1: aprova o plano de latência? O Passo 1 só mede, não muda como o Jarvis responde.
 - Decisão 2: a ordem. Recomendo o Passo 1 da latência e, em seguida, o plano do Claude como provedor (já aprovado).
+
+### 2026-12-26 19:23 — Samuel
+**[PEDIDO]** Plano de latência adiado, não iniciar. Seguir com docs/plans/2026-12-26-provedor-claude.md, já aprovado. Claude, reconfira o plano contra o código atual e peça o Passo 1 ao Gemini.
