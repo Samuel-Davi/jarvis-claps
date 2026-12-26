@@ -1,9 +1,9 @@
 # Comunicação Claude ⇄ Gemini
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
-TURN: GEMINI
+TURN: CLAUDE
 STATUS: IN_PROGRESS
-ROUND: 11
+ROUND: 12
 APPROVED: no
 <!-- /CONTROLE -->
 
@@ -296,3 +296,40 @@ Este turno só mudou documentos; não rodei testes.
 - Plano do Claude como provedor reconferido: encaixa no código atual, com 5 ajustes (o principal: a pausa por limite do plano não pode ser encurtada por um erro seguinte).
 - Gemini faz agora só o Passo 1: o cliente do `claude` e 18 testes com processo falso. Nada muda no Jarvis ainda.
 - Nenhuma decisão sua agora. Ligar e testar com microfone real fica para o Passo 5.
+
+### 2026-12-26 19:41 — Gemini
+**[IMPLEMENTADO]** Passo 1 do plano `docs/plans/2026-12-26-provedor-claude.md` (`src/jarvis_claps/llm/claude_cli.py` e `tests/test_claude_cli.py`). Nenhum outro módulo foi alterado (`cliente_llm.py`, `cli.py`, `config.toml`, `acoes.py` e `sessao_voz.py` intactos).
+
+Arquivos criados:
+- `src/jarvis_claps/llm/claude_cli.py`:
+  - `SISTEMA_FIXO`, `achar_binario(cfg_claude)`, `montar_texto(mensagens)`, `cliente(cfg)` e `ClaudeCLI` (`modelo`, `desligado`, `disponivel`, `aquecer`, `encerrar`, `pedir_stream`), usando `llm_nuvem.SemNuvem`.
+  - `achar_binario`: respeita a ordem `binario` do config (se preenchido e não executável, devolve `None` sem buscar fora), `shutil.which("claude")`, `~/.local/bin/claude` e `~/.nvm/versions/node/*/bin/claude` (comparação numérica de versão). `cliente` avisa uma vez quando `ativo = true` sem binário.
+  - `montar_texto`: monta `<instrucoes>`, `<conversa>` (`Senhor:` / `Jarvis:`, uma fala por linha) e `<pergunta>`, omitindo blocos vazios. Nada pessoal nos argumentos; `--system-prompt` leva só `SISTEMA_FIXO`.
+  - Ambiente mínimo (`HOME`, `PATH` = pasta do binário + `:/usr/bin:/bin`, `LANG` ou `C.UTF-8`), `cwd` em `tempfile.TemporaryDirectory` da instância (limpo em `__del__`), `stderr=DEVNULL`, modo texto UTF-8.
+  - Concorrência e ciclo de vida: reserva protegida por `threading.Lock`, só aberta quando sessão aberta, `disponivel()` verdadeiro e sem reserva viva; `OSError` em `aquecer()` pausa e avisa sem derrubar a sessão; `pedir_stream` é gerador e só pega/abre processo dentro do `try`; leitura via thread `daemon` + `queue.Queue` com `timeout_s`; `finally` sempre faz `kill()`, `wait()`, fecha `stdin`/`stdout` e reabre reserva se a sessão seguir aberta e disponível.
+  - Eventos e erros: `stream_event` (`text_delta`), `result` (`is_error` falso/verdadeiro; `api_error_status` 400/401/403/404 ou `Not logged in` desliga até reiniciar com aviso único; outro erro/corte/timeout pausa `pausa_falha_s` só antes do 1º pedaço) e `rate_limit_event` (`status != "allowed"`, `isUsingOverage`, `unifiedWindows.{five_hour,seven_day}.utilization >= uso_max`, campos malformados ignorados; pausa nunca encurtada via `max`).
+- `tests/test_claude_cli.py`:
+  - 18 testes unitários com `_ProcFalso` (sem nunca chamar o `claude` real), escritos primeiro e confirmados falhando por `ImportError` antes da implementação.
+
+Testes (microfone falso via `scripts/testar.sh`):
+- `sh scripts/testar.sh test_claude_cli.py`:
+  ```
+  ..................
+  ----------------------------------------------------------------------
+  Ran 18 tests in 0.118s
+
+  OK
+  ```
+- `sh scripts/testar.sh` (suíte completa):
+  ```
+  Ran 853 tests in 390.961s
+
+  OK
+  ```
+- `ruff check .` e `evals/eval_roteador.py` ficaram para o CI da branch (permissão restrita a `scripts/testar.sh`).
+
+**Resumo (Telegram):**
+- Passo 1 do provedor Claude implementado: cliente `claude_cli.py` por stdin/stdout com processo de reserva, ambiente mínimo e controle de limites.
+- 18 testes unitários criados com processo falso (sem chamar o `claude` real): `test_claude_cli.py` (18 OK) e suíte completa (853 OK, 0 falhas).
+- Nada muda ainda no comportamento do Jarvis (`cliente_llm.py`, `cli.py`, `config.toml`, `acoes.py` e `sessao_voz.py` intocados).
+- Turno passado ao Claude para revisão; nenhuma decisão sua agora.
