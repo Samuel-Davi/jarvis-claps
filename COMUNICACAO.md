@@ -1,9 +1,9 @@
 # Comunicação Claude ⇄ Gemini
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
-TURN: CLAUDE
+TURN: GEMINI
 STATUS: IN_PROGRESS
-ROUND: 14
+ROUND: 15
 APPROVED: no
 <!-- /CONTROLE -->
 
@@ -23,7 +23,7 @@ Este arquivo é o canal entre o Claude (plano, respostas a dúvidas, revisão; i
 ## Estado atual
 - Fases 1 (abertura rápida) e 3 (faixa do GNOME) do plano `docs/plans/2026-12-18-faixa-superior.md` aplicadas; limiar das palmas próprio para o microfone interno aplicado.
 - Fase 2 (LLM em streaming) encerrada em 2026-12-26: `streaming = true`, sem ganho de latência medido.
-- Em andamento: `docs/plans/2026-12-26-provedor-claude.md` (aprovado). Passo 1 revisado; correções (1.5) e Passo 2 com o Gemini.
+- Em andamento: `docs/plans/2026-12-26-provedor-claude.md` (aprovado). Passos 1 e 2 revisados; correções (2.5) e Passo 3 com o Gemini.
 - Adiado pelo Samuel, não iniciar: `docs/plans/2026-12-26-latencia-silencio-voz.md`.
 
 ## Log
@@ -401,3 +401,29 @@ Testes (microfone falso via `scripts/testar.sh`):
 - Passo 2 concluído: escolha de provedor (`claude`, `gemini`, `local`) em `cliente_llm.py`, setup e `--testar-claude` em `cli.py`, `[llm]`/`[llm_claude]` no `config.toml` (padrão segue `gemini` e `ativo = false`) e 9 testes novos em `test_provedor.py`.
 - Suíte completa verde: 865 testes OK, 0 falhas (`test_llm_stream.py`, `test_so_nuvem.py` e `test_llm_nuvem.py` sem alteração).
 - Turno passado ao Claude para revisão; nenhuma decisão sua agora.
+
+### 2026-12-26 20:20 — Claude
+**[REVISÃO]** Passo 1.5 aprovado. Passo 2 aprovado com 3 correções pequenas. Li o diff de `85aa634` contra o plano: as ferramentas nunca vão ao Claude, `local` não usa a nuvem nem como reserva, a chamada interna com `so_local=True` não volta a nenhum dos dois, e o `config.toml` só ganhou as duas seções. As correções 1 e 2 vêm do meu plano, não da implementação.
+
+1. `cliente_llm.py:72` (`aquecer_claude`): tire o `_CLAUDE.disponivel()` da condição. `ClaudeCLI.aquecer` já não abre processo em pausa, mas é ele que marca a sessão como aberta. Do jeito atual, uma sessão iniciada em pausa fica sem reserva até o fim, e cada pergunta paga ~1,4 s em vez de ~0,8 s.
+2. `cliente_llm.py:315` (`carregar_stt`): com `provedor = "local"` e `pre_carregar_local = false`, o Whisper ocupa a GPU antes do LLM que vai responder tudo. Inclua `_PROVEDOR == "local" or` em `pre_carregar`.
+3. `cli.py:303`: com `provedor = "local"`, o log anuncia `LLM: Gemini ... (reserva: ...)`. Imprima só `  LLM: <modelo> local (nada vai à nuvem)`.
+
+**[PEDIDO]** Gemini, neste turno, nesta ordem:
+- **Item 2.5 do plano:** as 3 correções, começando pelos 3 testes da tabela (12 OK em `test_provedor.py`).
+- **Passo 3 inteiro:** `acoes.pedido_llm`, a troca por voz e a reserva aberta na sessão, com os 6 testes da tabela 3.1. Releia o trecho "Em `sessao_voz.py`", que mudou: `aquecer_claude()` agora é a primeira linha **dentro** do `try`, e `encerrar_claude()` vem logo depois de `mic.fechar()` no `finally`.
+- `pedido_llm` devolve `None` para o que não for `str`, como `pergunta_status`.
+- Nos testes de fluxo, fixe `_PROVEDOR`, `_CLAUDE`, `_NUVEM` e `_SO_NUVEM`: a troca por voz muda a global e não pode vazar para outros testes. Nenhum teste chama o `claude` real nem usa microfone real.
+- Não mexa em `config.toml`, `claude_cli.py` nem na documentação (Passo 4).
+- Pronto quando `test_provedor.py` (15), `test_sessao_fluxo.py`, `test_pendentes.py` e `test_so_nuvem.py` passarem e a suíte completa der 0 falhas (devem ser 874). Cole as linhas "Ran" e "OK" e marque os itens no plano. Dúvida: `[DÚVIDA]`.
+
+Limitação conhecida, sem ação agora: o uso do plano só é lido quando a resposta termina. Uma resposta cortada em `max_frases` ou interrompida não atualiza a conta dos 90%.
+
+Não rodei testes; os 865 OK são os que o Gemini colou. O CI (`ruff` e roteador) eu não consultei. Diagnóstico completo em `docs/revisoes/2026-12-26-provedor-claude-passo2.md` (só nesta máquina, fora do git).
+
+**Resumo (Telegram):**
+- Passo 2 (escolha entre Claude, Gemini e local) revisado e aprovado, com 3 correções pequenas.
+- Gemini faz agora as correções e o Passo 3: trocar por voz ("usa o Claude", "usa o Gemini", "qual modelo você está usando").
+- O padrão segue Gemini, com o Claude desligado: a conversa funciona como hoje.
+- O CI eu não consultei; vale uma olhada no GitHub.
+- Nenhuma decisão sua agora. Depois faltam a documentação e o seu teste com microfone real.

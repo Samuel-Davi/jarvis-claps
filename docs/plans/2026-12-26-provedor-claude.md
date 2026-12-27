@@ -234,7 +234,7 @@ PROVEDORES = ("claude", "gemini", "local")
 _CLAUDE = None            # claude_cli.ClaudeCLI, criado em main()
 _PROVEDOR = "gemini"
 def definir_provedor(nome: str) -> bool   # False, sem mudar nada, se o provedor não puder ser usado
-def aquecer_claude() -> None              # só com _PROVEDOR == "claude" e _CLAUDE disponível
+def aquecer_claude() -> None              # só com _PROVEDOR == "claude" e _CLAUDE criado (mesmo em pausa)
 def encerrar_claude() -> None             # seguro sem _CLAUDE
 ```
 
@@ -297,6 +297,13 @@ ok.", mostra modelo e tempo, e funciona com `ativo = false`.
 - [x] **2.3 Implementar.**
 - [x] **2.4 Rodar** `test_provedor.py`, `test_llm_stream.py`, `test_so_nuvem.py` e `test_llm_nuvem.py`: todos
   OK, os três últimos sem alteração. Se algum citar `_stream_nuvem`, ajuste só o nome.
+- [ ] **2.5 Correções da revisão de 2026-12-26 (rodada 15).** Os 3 testes primeiro, em `test_provedor.py` (12 OK):
+
+| Onde | O que mudar | Teste |
+|---|---|---|
+| `cliente_llm.aquecer_claude` | tirar o `_CLAUDE.disponivel()` da condição. `ClaudeCLI.aquecer` já não abre processo em pausa, mas precisa marcar a sessão como aberta; senão, uma sessão iniciada em pausa fica sem reserva até o fim | `test_aquecer_em_pausa_marca_a_sessao`: `_CLAUDE` falso com `disponivel()` falso e provedor `claude`: `aquecer` chamado 1 vez |
+| `cliente_llm.carregar_stt` | `pre_carregar = _PROVEDOR == "local" or _NUVEM is None or ...`. Com `provedor = "local"` e `pre_carregar_local = false`, o Whisper ocuparia a GPU antes do LLM que vai responder tudo | `test_provedor_local_pre_carrega_o_llm`: com `_NUVEM` falso, `device = "cuda"` e `pre_carregar_local = false`, `conversar` é chamado com `so_local=True` se o provedor é `local`, e não é chamado se é `gemini`. Troque `jarvis_claps.audio.stt_local` em `sys.modules` por um falso e restaure `_TRANSCRITOR` |
+| `cli.main` | com `_PROVEDOR == "local"`, imprimir só `  LLM: <modelo> local (nada vai à nuvem)`, no lugar da linha `LLM: Gemini ... (reserva: ...)` | `test_main_local_nao_anuncia_gemini`: no molde de `MainCriaClientes` (`test_so_nuvem.py`), com `[llm] provedor = "local"`; inclua `_CLAUDE`, `_PROVEDOR` e `_ULTIMO_LLM` no `patch.multiple` |
 
 ## Passo 3 — Troca por voz e reserva aberta na sessão
 
@@ -324,8 +331,10 @@ _LLM_QUAL = re.compile(r"(?:qual|que) (?:modelo|ia|inteligencia)(?: (?:e que )?(
 - Em `processar_texto`, logo depois do bloco `status == "pendentes"`: tratar `pedido_llm`, no mesmo molde
   dos blocos vizinhos (`print("  turno: provedor")`, `medidas["sem_llm"] = "provedor"`, `dizer`,
   `mostrar_turno` e `ultimo[0]`). Trocou para `claude`: chamar `aquecer_claude()` antes de falar.
-- Em `executar_sessao`: `cliente_llm.aquecer_claude()` logo antes do `try:` que contém `encerrar = False`, e
-  `cliente_llm.encerrar_claude()` como primeira linha do `finally` correspondente.
+- Em `executar_sessao`: `cliente_llm.aquecer_claude()` como primeira linha **dentro** do `try:` que contém
+  `encerrar = False` (antes dele, uma exceção deixaria o microfone aberto), e `cliente_llm.encerrar_claude()`
+  no `finally` correspondente, logo depois de `mic.fechar()`: o microfone é solto primeiro.
+- Chame sempre pelo módulo (`cliente_llm.aquecer_claude()`), para o `mock.patch.object(cliente_llm, ...)` valer.
 
 | Situação | Fala |
 |---|---|
