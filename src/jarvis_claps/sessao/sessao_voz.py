@@ -856,12 +856,20 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
         llm_ped = acoes.pedido_llm(texto)
         if llm_ped is not None:
             print("  turno: provedor")
+            limpar_pendencias()
             medidas["sem_llm"] = "provedor"
             medidas["t_resposta"] = time.monotonic()
             if llm_ped == "qual":
-                rotulos = {"claude": "o Claude", "gemini": "o Gemini", "local": "o modelo local"}
-                rotulo = rotulos.get(cliente_llm._PROVEDOR, cliente_llm._PROVEDOR)
-                fala_llm = f"Estou usando {rotulo}, senhor."
+                if (
+                    cliente_llm._PROVEDOR == "claude"
+                    and (cliente_llm._CLAUDE is None or not cliente_llm._CLAUDE.disponivel())
+                ):
+                    reserva = "pelo Gemini" if cliente_llm._NUVEM is not None else "pelo modelo local"
+                    fala_llm = f"O Claude está em pausa, senhor. Por enquanto respondo {reserva}."
+                else:
+                    rotulos = {"claude": "o Claude", "gemini": "o Gemini", "local": "o modelo local"}
+                    rotulo = rotulos.get(cliente_llm._PROVEDOR, cliente_llm._PROVEDOR)
+                    fala_llm = f"Estou usando {rotulo}, senhor."
             elif cliente_llm.definir_provedor(llm_ped):
                 if llm_ped == "claude":
                     cliente_llm.aquecer_claude()

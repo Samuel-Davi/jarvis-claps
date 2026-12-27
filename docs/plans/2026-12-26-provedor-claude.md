@@ -359,7 +359,7 @@ _LLM_QUAL = re.compile(r"(?:qual|que) (?:modelo|ia|inteligencia)(?: (?:e que )?(
 - [x] **3.4 Rodar** `test_provedor.py`, `test_sessao_fluxo.py` e `test_pendentes.py`: tudo OK. O roteador
   (`evals/eval_roteador.py`, 77/77) roda no CI.
 - [x] **3.5 Suíte completa:** 0 falhas (`ruff` fica para o CI).
-- [ ] **3.6 Correções da revisão de 2026-12-26 (rodada 17).** Os 2 testes primeiro (vê-los falhar), depois o
+- [x] **3.6 Correções da revisão de 2026-12-26 (rodada 17).** Os 2 testes primeiro (vê-los falhar), depois o
   código, só no bloco `llm_ped` de `sessao_voz.processar_texto`:
 
 | O que mudar | Teste |
@@ -372,7 +372,7 @@ _LLM_QUAL = re.compile(r"(?:qual|que) (?:modelo|ia|inteligencia)(?: (?:e que )?(
 **Arquivos:** `README.md`, `docs/contexto.md`. Ajustado em 2026-12-26 (rodada 17): o `.context/session.md` saiu,
 porque no agentbridge o `COMUNICACAO.md` o substitui. Não altere outras seções.
 
-- [ ] **4.1 `README.md`:**
+- [x] **4.1 `README.md`:**
   - Módulos: linha de `llm/claude_cli.py` (cliente do programa oficial `claude`, um processo por pergunta com
     reserva aberta na sessão); em `llm/cliente_llm.py`, citar a escolha do provedor.
   - "O que ele faz", item "Com LLM": Claude opcional para a conversa, desligado por padrão; ferramentas seguem
@@ -385,7 +385,7 @@ porque no agentbridge o `COMUNICACAO.md` o substitui. Não altere outras seçõe
   - "Serviços na nuvem": como ligar (`[llm_claude] ativo = true` e `[llm] provedor = "claude"`),
     `--testar-claude`, e o aviso de que cada pessoa usa a própria conta do Claude, gastando o limite do
     próprio plano.
-- [ ] **4.2 `docs/contexto.md`:**
+- [x] **4.2 `docs/contexto.md`:**
   - Seção 2: linha de `llm/claude_cli.py`; em `llm/cliente_llm.py`, somar `_CLAUDE` e `_PROVEDOR` às globais.
   - Seção 3: decisão "um processo por pergunta, com reserva aberta só na sessão" e o motivo; ferramentas ficam
     no Gemini (Haiku fez 6/8). Copie os números de "O que foi medido" deste plano, sem inventar outros.

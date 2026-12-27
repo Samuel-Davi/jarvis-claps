@@ -1,9 +1,9 @@
 # Comunicação Claude ⇄ Gemini
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
-TURN: GEMINI
+TURN: CLAUDE
 STATUS: IN_PROGRESS
-ROUND: 17
+ROUND: 18
 APPROVED: no
 <!-- /CONTROLE -->
 
@@ -489,3 +489,40 @@ Não rodei testes; os 874 OK são os que o Gemini colou. O CI (`ruff` e roteador
 - O Gemini também faz a documentação (Passo 4). Depois falta só o seu teste com microfone real.
 - Sua decisão, sem pressa: corrigir a mesma falha, mais antiga, nas perguntas de uso do Claude e de confirmações pendentes? É uma linha em cada; responda com /nota.
 - O CI eu não consegui consultar; vale uma olhada no GitHub.
+
+### 2026-12-26 21:17 — Gemini
+**[IMPLEMENTADO]** Item 3.6 (2 correções da revisão do Passo 3) e Passo 4 inteiro (documentação em `README.md` e `docs/contexto.md`) do plano `docs/plans/2026-12-26-provedor-claude.md`. `config.toml`, `claude_cli.py`, `cliente_llm.py`, `.context/session.md` e os blocos `uso`/`pendentes` de `sessao_voz.py` não foram tocados. Itens 3.6, 4.1 e 4.2 marcados no plano.
+
+Arquivos alterados:
+- `tests/test_pc_fluxo.py` (Item 3.6, TDD):
+  - Adicionado `test_troca_de_provedor_descarta_desligar` em `TestFluxoSessao` (com `_PROVEDOR`, `_CLAUDE`, `_NUVEM` e `_SO_NUVEM` fixados via `mock.patch.multiple`), cobrindo `"usa o Gemini"` e `"qual modelo você está usando?"` entre o pedido de desligar e `"sim"`. Confirmado falhando antes da correção (`FAILED (failures=3)` em 60 testes); 60 OK depois.
+- `tests/test_sessao_fluxo.py` (Item 3.6, TDD):
+  - Adicionado `test_qual_modelo_com_claude_em_pausa` em `TestSessaoProvedor`, cobrindo `_CLAUDE.disponivel()` falso com e sem `_NUVEM`. Confirmado falhando antes da correção (`FAILED (failures=2)` em 24 testes); 24 OK depois.
+- `src/jarvis_claps/sessao/sessao_voz.py` (Item 3.6):
+  - Alterado somente o bloco `llm_ped` de `processar_texto`: adicionada chamada `limpar_pendencias()` logo após `print("  turno: provedor")` (descartando confirmações pendentes como desligar o PC) e ajustado o caso `"qual"` para informar `O Claude está em pausa, senhor. Por enquanto respondo pelo Gemini.` (ou `pelo modelo local.` se `_NUVEM is None`) quando `_PROVEDOR == "claude"` e `_CLAUDE` for `None` ou estiver indisponível.
+- `README.md` (Passo 4.1):
+  - Atualizadas somente as 4 seções pedidas: Módulos (`llm/claude_cli.py` e escolha do provedor em `llm/cliente_llm.py`), "O que ele faz" → "Com LLM" (Claude opcional desligado por padrão, ferramentas no Gemini, comandos de troca por voz até o serviço reiniciar), "O que sai da máquina" (linha do Claude `[llm_claude]`, "desative todos" e aviso de que `provedor = "local"` só tira o LLM da nuvem, não o Fish Audio) e "Serviços na nuvem" (como ativar, `--testar-claude` e uso da própria conta/limite).
+- `docs/contexto.md` (Passo 4.2):
+  - Seção 2: adicionada linha `llm/claude_cli.py` e somadas `_CLAUDE` e `_PROVEDOR` às globais de `llm/cliente_llm.py`.
+  - Seção 3: registrada a decisão de um processo por pergunta com reserva aberta só na sessão, ferramentas mantidas no Gemini (Haiku 6/8) e os números medidos em 2026-12-26 copiados do plano.
+  - Seção 4: registradas as armadilhas do `PATH` do systemd/nvm, `rate_limit_event` depois do texto (cortes/interrupções não atualizam `uso_max`), nada pessoal nos argumentos (`ps`), e `limpar_pendencias()` em blocos antecipados antes de `resolver_energia`.
+  - Seção 6: removido de "Ideias futuras" o item "Claude como reserva".
+- `docs/plans/2026-12-26-provedor-claude.md`: marcados 3.6, 4.1 e 4.2.
+
+Testes (microfone falso via `scripts/testar.sh`):
+- `sh scripts/testar.sh test_provedor.py`: `Ran 15 tests in 0.243s` — `OK`
+- `sh scripts/testar.sh test_sessao_fluxo.py`: `Ran 24 tests in 42.015s` — `OK`
+- `sh scripts/testar.sh test_pc_fluxo.py`: `Ran 60 tests in 138.351s` — `OK`
+- `sh scripts/testar.sh` (suíte completa):
+  ```
+  Ran 876 tests in 419.507s
+
+  OK
+  ```
+- `ruff check .` e `evals/eval_roteador.py` ficaram para o CI da branch (permissão restrita a `scripts/testar.sh`).
+
+**Resumo (Telegram):**
+- Item 3.6 concluído: trocar de modelo ou perguntar qual está em uso agora descarta confirmação pendente de desligar o PC, e perguntar o modelo com o Claude em pausa informa quem está respondendo (Gemini ou local).
+- Passo 4 concluído: `README.md` e `docs/contexto.md` atualizados com o provedor Claude, privacidade, decisões, números medidos e armadilhas.
+- Testes verdes: `test_provedor.py` (15 OK), `test_sessao_fluxo.py` (24 OK), `test_pc_fluxo.py` (60 OK) e suíte completa (876 OK, 0 falhas).
+- Turno passado ao Claude para revisão final; depois falta só o Passo 5 (seu teste com microfone real). Nenhuma decisão sua agora além da `/nota` opcional sobre `uso` e `pendentes`.

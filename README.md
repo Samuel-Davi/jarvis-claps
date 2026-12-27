@@ -12,7 +12,7 @@ Assistente de voz em português, local-first, para Linux/GNOME. Duas palmas (ou 
 
 - **Ativação:** duas palmas; depois da 1ª sessão, também a palavra "Jarvis" (Silero VAD + Whisper). Sessão contínua, encerrada por voz, palmas ou inatividade; interrupção por palmas ou voz (com fone).
 - **Sem LLM (determinístico):** timers e lembretes persistentes, contas faladas, hora, agenda de aulas, rotina do dia (Routinely, só leitura), pesquisa em sites (YouTube, GitHub, Wikipédia...), abrir e fechar apps e abas abertos pelo Jarvis, controle de mídia (MPRIS), pedidos compostos na mesma frase.
-- **Com LLM:** Gemini na frente, com controle de cota e reserva automática no `qwen3.5:4b` local; roteador de skills que envia ao modelo só as ferramentas do domínio da fala (abrir programa, pesquisar, estado do PC, volume).
+- **Com LLM:** Gemini na frente, com controle de cota e reserva automática no `qwen3.5:4b` local; Claude opcional para a conversa (desligado por padrão; ferramentas seguem no Gemini), com troca por voz ("usa o Claude", "usa o Gemini", "usa o modelo local" e "qual modelo você está usando", válida até o serviço reiniciar); roteador de skills que envia ao modelo só as ferramentas do domínio da fala (abrir programa, pesquisar, estado do PC, volume).
 - **Memória e notas:** fatos persistentes entre sessões, gravados só após confirmação falada; RAG local com SQLite FTS5 + BM25 sobre `docs/` e notas.
 - **Integrações:** servidor MCP `jarvis-voz` (outros agentes, como o Claude Code, avisam por voz, sem falar por cima de uma sessão); extensão Chrome MV3 para reutilizar a aba do YouTube Music e fechar abas abertas pelo Jarvis.
 
@@ -45,7 +45,7 @@ O código fica em `src/jarvis_claps/`; os caminhos abaixo sem outra pasta são r
 | `audio/microfone.py` | `pw-record`, escuta contínua, bipe e gravação da fala até o silêncio. |
 | `audio/palmas.py` | Detecção de duas palmas, interrupção por palmas e `--calibrar`. |
 | `audio/sintese.py` | Voz: limpeza do texto, Piper, reserva no Fish e níveis para a tela. |
-| `llm/cliente_llm.py` | HTTP com o OpenJarvis (STT e chat), Gemini/Routinely criados no `main` e Whisper local. |
+| `llm/cliente_llm.py` | HTTP com o OpenJarvis (STT e chat), escolha do provedor (`claude`, `gemini`, `local`), Gemini/Claude/Routinely criados no `main` e Whisper local. |
 | `sessao/permissao_voz.py` | Pedido de permissão do Claude Code falado e respondido por voz. |
 | `sessao/sessao_voz.py` | Modo sessão (`executar_sessao`) e turno único (`responder`). |
 | `sessao/escuta.py` | Laço principal: espera palmas ou despertar por voz e abre a sessão. |
@@ -53,6 +53,7 @@ O código fica em `src/jarvis_claps/`; os caminhos abaixo sem outra pasta são r
 | `sessao/regras.py` | Normalização, filtro de alucinações do Whisper, comandos fixos, memória da conversa. |
 | `sessao/skills.py`, `llm/ferramentas.py` | Roteador de domínios (< 1 ms, sem LLM) e execução validada das ferramentas. |
 | `llm/llm_nuvem.py` | Cliente Gemini (stdlib) com pausa por falha/cota e reserva local. |
+| `llm/claude_cli.py` | Cliente do programa oficial `claude` (stdin/stdout), um processo por pergunta com reserva aberta só na sessão. |
 | `audio/voz_fish.py` | TTS Fish Audio por stream, com reserva no Piper. |
 | `acoes/lembretes.py` | Parser de timers/lembretes em pt-BR, SQLite e disparador em thread com backoff. |
 | `llm/memoria_fatos.py` | Memória JSONL com gravação atômica e confirmação falada. |
@@ -97,11 +98,12 @@ Por padrão o projeto usa serviços externos, todos opcionais e com reserva loca
 
 | Serviço | O que recebe | Sem ele |
 |---|---|---|
+| Claude (`[llm_claude]`, desligado por padrão) | Instruções, histórico da sessão, perfil, fatos e trechos do RAG usados no turno | Gemini ou `qwen3.5:4b` local (`ativo = false`) |
 | Gemini (`[llm_nuvem]`) | Histórico da sessão, perfil, fatos e trechos do RAG usados no turno | `qwen3.5:4b` local (`estrategia = "so_local"`) |
 | Fish Audio (`[voz.fish]`) | Texto das respostas | Piper local |
 | Routinely (`[routinely]`) | Pedido da rotina do dia (só leitura) | `agenda.toml` |
 
-Para rodar 100% local, desative os três no `config.toml`.
+Para rodar 100% local, desative todos no `config.toml`. Note que `[llm] provedor = "local"` só tira o **LLM** da nuvem: o texto das respostas ainda vai ao Fish Audio se `[voz.fish]` estiver ativo.
 
 ## Limitações
 
@@ -216,6 +218,8 @@ FISH_API_KEY=...
 FIM
 chmod 600 .env
 ```
+
+Para conversar pelo Claude usando o programa oficial `claude` (desligado por padrão), ative `[llm_claude] ativo = true` e `[llm] provedor = "claude"` no `config.toml`, e teste com `.venv/bin/python claps.py --testar-claude`. Cada pessoa usa a própria conta do Claude, gastando o limite do próprio plano (o mesmo do Claude Code); o código não lê token de login nem usa chave da API.
 
 O Routinely (`ROUTINELY_API`, `ROUTINELY_TOKEN`) é um app pessoal do autor; deixe `[routinely] ativo = false`. Para rodar 100% local, desative também `[llm_nuvem]` e `[voz.fish]`.
 

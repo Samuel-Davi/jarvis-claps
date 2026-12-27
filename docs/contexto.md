@@ -51,11 +51,12 @@ MCP funcionam sem `pip install`). Os dados (`config.toml`, `.env`, `voices/`, ba
 | `audio/microfone.py` | `pw-record` (`Microfone`, `EscutaContinua`), bipe, `gravar_fala` e as sentinelas `PALMAS`/`PEDIDO`. Trava `JARVIS_SEM_MICROFONE`. |
 | `audio/palmas.py` | `DetectorPalmas`, `Interruptor` (palmas durante a fala) e `--calibrar`. |
 | `audio/sintese.py` | Voz (Piper), `VozComReserva` (Fish com reserva local), limpeza do texto e níveis da tela. |
-| `llm/cliente_llm.py` | HTTP com o OpenJarvis (`transcrever`, `conversar`), `carregar_stt` e dona única das globais `_NUVEM`, `_ROUTINELY`, `_TRANSCRITOR`, `_SO_NUVEM`, `_ULTIMO_LLM` (use sempre `cliente_llm.X`). |
+| `llm/cliente_llm.py` | HTTP com o OpenJarvis (`transcrever`, `conversar`), `carregar_stt`, escolha do provedor (`claude`, `gemini`, `local`) e dona única das globais `_NUVEM`, `_CLAUDE`, `_PROVEDOR`, `_ROUTINELY`, `_TRANSCRITOR`, `_SO_NUVEM`, `_ULTIMO_LLM` (use sempre `cliente_llm.X`). |
 | `sessao/permissao_voz.py` | Permissão por voz (Fase 2): `atender_permissao`, `voz_permissao`. |
 | `sessao/sessao_voz.py` | Modo sessão (`executar_sessao`, medição por turno `-v`) e turno único (`responder`). |
 | `sessao/escuta.py` | `modo_escuta`: palmas, despertar por voz, avisos do `mcp_voz`, painel e notificações. |
 | `llm/llm_nuvem.py` | Cliente do Gemini (stdlib, rota compatível com a OpenAI) com pausa por erro/cota; `cliente_llm.conversar` cai no LLM local quando ele falha. |
+| `llm/claude_cli.py` | Cliente do programa oficial `claude` por stdin/stdout (`ClaudeCLI`, `achar_binario`, `montar_texto`), com processo de reserva só na sessão e pausa por limite do plano. |
 | `audio/voz_fish.py` | Cliente do TTS do Fish Audio (stdlib): stream PCM, pausa por falta de crédito ou erro, saldo da API. A reserva no Piper fica em `sintese.VozComReserva`. |
 | `sessao/regras.py` | Lógica sem áudio do modo sessão: normalização de texto, filtro de alucinações, comandos fixos, memória, saudação, prefixo de data. |
 | `audio/stt_local.py` | Transcrição local com faster-whisper; modelo carregado e aquecido uma vez; áudio em memória (array numpy). |
@@ -107,6 +108,22 @@ Chrome), `vocabulario.txt`, e, quando existirem, `.venv-stt/`, `debug_audio/`
   400/401/403/404 desligam até reiniciar. No plano grátis houve muitos 503 e
   timeouts (2026-11-24), por isso o qwen continua pré-carregado
   (`pre_carregar_local`). O histórico da sessão vai para o Google.
+- **Claude opcional para a conversa (`[llm]`, `[llm_claude]`, `claude_cli.py`).**
+  Um processo oficial `claude -p` por pergunta (stdin/stdout, sem ferramentas, MCP,
+  hooks nem `CLAUDE.md`), com o próximo processo de reserva aberto só durante a
+  sessão de voz: assim a `Memoria` da sessão segue como única dona do histórico
+  (respostas interrompidas ou reprovadas por `afirma_acao` não ficam guardadas do
+  lado do Claude) e nenhum processo fica aberto fora da sessão (~134 MB parado).
+  O ambiente é mínimo (`HOME`, `PATH`, `LANG`, sem `ANTHROPIC_API_KEY`). As
+  ferramentas ficam no Gemini (o Haiku pelo CLI fez 6/8 escolhendo ferramentas).
+  Medido nesta máquina (2026-12-26): processo já aberto, 1 pergunta por processo
+  com histórico junto: 1º texto em 0,68–1,23 s (13 de 14 abaixo de 0,9 s), total
+  0,8–1,3 s; processo aberto só na hora da pergunta: 1º texto em ~1,4 s (Gemini
+  no `⏱ turno` de 18/12: mediana 0,95 s); Sonnet em `eval_ferramentas.py --suite
+  conversa`: 8/8; em `--suite agenda_memoria`: 6/6 (qwen local: 3/6). Desligado
+  por padrão (`provedor = "gemini"`, `ativo = false`); troca por voz vale até o
+  serviço reiniciar; acima de `uso_max` (90%) da janela de 5 h ou semanal, volta
+  ao Gemini até renovar.
 - **Fish Audio na frente do Piper (opcional, `[voz.fish]`).** Voz da nuvem
   paga, em PCM por stream (`voz_fish.py`), enquanto houver crédito; o Piper
   continua carregado e assume por fala: 402 (crédito acabou) pausa o Fish por
@@ -216,6 +233,17 @@ Chrome), `vocabulario.txt`, e, quando existirem, `.venv-stt/`, `debug_audio/`
   Uma 2ª frase cortada aos 120 caracteres sem pontuação é descartada por
   `encurtar_resposta`. Fluxo: `llm_nuvem.Gemini.pedir_stream` →
   `cliente_llm.conversar_stream` → `sessao_voz.responder_streaming`.
+- **Claude CLI (`llm/claude_cli.py`):**
+  - O `PATH` do serviço systemd não tem o `claude` (ele fica no nvm); `achar_binario`
+    procura em `binario`, `PATH`, `~/.local/bin/claude` e `~/.nvm/versions/node/*/bin/claude`.
+  - O `rate_limit_event` chega **depois** do texto; uma resposta cortada em
+    `max_frases` ou interrompida não lê esse evento e não atualiza a conta de `uso_max`.
+  - Nada pessoal vai nos argumentos da linha de comando (o `ps` expõe argumentos);
+    `--system-prompt` leva só um texto fixo, e perfil, fatos, agenda e falas vão só
+    pelo stdin.
+- **Turnos antecipados em `sessao_voz.processar_texto`:** qualquer bloco que retorne
+  antes de `resolver_energia` precisa chamar `limpar_pendencias()`, senão uma
+  confirmação pendente (ex.: desligar o PC) continua armada no turno seguinte.
 - **Tela cheia do Chrome (`--start-fullscreen`):** sai com F11; o Esc não sai.
 - **O `pw-record` tem um transitório de ~1,2 s ao abrir**, por isso o
   descarte de `descartar_abertura_s`.
@@ -285,8 +313,6 @@ versionado (ver pendências).
     Qualquer escrita exige confirmação falada antes de executar.
   - Google Calendar/Tasks como outro adaptador da mesma interface, com as
     mesmas regras (confirmação falada; credenciais fora do git).
-  - Claude como reserva quando o modelo local não der conta: opt-in, chave por
-    variável de ambiente, ciente de que o texto sai da máquina.
   - Celular: exigiria sair do 127.0.0.1 (autenticação, VPN ou túnel).
   - Docker: não adotado, porque o projeto depende de PipeWire, GPU e da sessão
     gráfica do host.

@@ -661,6 +661,36 @@ class TestSessaoProvedor(unittest.TestCase):
         enc2.assert_called_once()
         self.assertEqual(eventos, ["aquecer", "mic_fechar", "encerrar"])
 
+    def test_qual_modelo_com_claude_em_pausa(self):
+        claude = mock.Mock(modelo="sonnet")
+        claude.disponivel.return_value = False
+        nuvem = mock.Mock(modelo="gemini-teste")
+        casos = [
+            (nuvem, "O Claude está em pausa, senhor. Por enquanto respondo pelo Gemini."),
+            (None, "O Claude está em pausa, senhor. Por enquanto respondo pelo modelo local."),
+        ]
+        for n, esperado in casos:
+            with self.subTest(com_nuvem=n is not None):
+                voz = _VozStreamingFalsa()
+                restantes = ["qual modelo você está usando?", "tchau"]
+                conv = mock.Mock(side_effect=AssertionError("conversar não deveria ser chamado"))
+                conv_stream = mock.Mock(side_effect=AssertionError("conversar_stream não deveria ser chamado"))
+                with mock.patch.multiple(
+                    sessao_voz.cliente_llm, _PROVEDOR="claude", _CLAUDE=claude,
+                    _NUVEM=n, _SO_NUVEM=False,
+                ), trocar("Microfone", lambda c: MicrofoneFalso(c, ritmo=0.05)), \
+                        trocar("tocar_bipe", lambda c: None), \
+                        trocar("transcrever", lambda _c, _w: {"text": restantes.pop(0) if restantes else "tchau",
+                                                              "language": "pt", "confidence": 1.0}), \
+                        trocar("conversar", conv), \
+                        trocar("conversar_stream", conv_stream), \
+                        trocar("fone_conectado", lambda: False), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    claps.executar_sessao(self.cfg, voz=voz, tela=None)
+                conv.assert_not_called()
+                conv_stream.assert_not_called()
+                self.assertEqual(voz.falas[0], esperado)
+
 
 if __name__ == "__main__":
     unittest.main()

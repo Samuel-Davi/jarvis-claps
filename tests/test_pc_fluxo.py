@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from jarvis_claps import cli as claps  # noqa: E402
 from jarvis_claps.acoes import midia  # noqa: E402
 from jarvis_claps.acoes import pc  # noqa: E402
+from jarvis_claps.llm import cliente_llm  # noqa: E402
 from microfone_falso import trocar  # noqa: E402
 from test_sessao_fluxo import CFG, rodar_sessao  # noqa: E402
 
@@ -337,6 +338,22 @@ class TestFluxoSessao(BaseEnergia):
             with self.subTest(resposta=resposta):
                 TimerFalso.criados = []
                 saida, _ = self._rodar(["desliga o notebook", resposta, "sim", "tchau"])
+                self.assertEqual(TimerFalso.criados, [])
+                self.assertNotIn("Desligando em", saida)
+        self.run.assert_not_called()
+
+    def test_troca_de_provedor_descarta_desligar(self):
+        claude = mock.Mock(modelo="sonnet")
+        claude.disponivel.return_value = True
+        nuvem = mock.Mock(modelo="gemini-teste")
+        for resposta in ("usa o Gemini", "qual modelo você está usando?"):
+            with self.subTest(resposta=resposta), mock.patch.multiple(
+                cliente_llm, _PROVEDOR="claude", _CLAUDE=claude,
+                _NUVEM=nuvem, _SO_NUVEM=False,
+            ):
+                TimerFalso.criados = []
+                saida, _ = self._rodar(["desliga o notebook", resposta, "sim", "tchau"])
+                self.assertIn("turno: provedor", saida)
                 self.assertEqual(TimerFalso.criados, [])
                 self.assertNotIn("Desligando em", saida)
         self.run.assert_not_called()
