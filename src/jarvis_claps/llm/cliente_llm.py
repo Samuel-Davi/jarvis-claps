@@ -1,7 +1,8 @@
-"""Cliente do OpenJarvis (só 127.0.0.1), Gemini/Routinely criados em main e o STT.
+"""Cliente do OpenJarvis (só 127.0.0.1), Claude/Gemini/Routinely criados em main e o STT.
 
-Donas únicas das globais _TRANSCRITOR, _ROUTINELY, _NUVEM, _SO_NUVEM e _ULTIMO_LLM: fora
-daqui, leia e escreva sempre `cliente_llm.X` (nunca importe o valor por nome, que copia)."""
+Donas únicas das globais _TRANSCRITOR, _ROUTINELY, _NUVEM, _CLAUDE, _PROVEDOR, _SO_NUVEM e
+_ULTIMO_LLM: fora daqui, leia e escreva sempre `cliente_llm.X` (nunca importe o valor por nome,
+que copia)."""
 
 from __future__ import annotations
 
@@ -39,10 +40,43 @@ def _requisitar(req: urllib.request.Request, timeout: float) -> dict:
         raise RuntimeError(f"Resposta que não é JSON válido de {req.full_url}: {e}") from None
 
 
+PROVEDORES = ("claude", "gemini", "local")
 _TRANSCRITOR = None  # TranscritorLocal, carregado em main() quando [stt] backend = "local"
 _ROUTINELY = None  # routinely.ClienteRoutinely, criado em main() com [routinely] ativo e o .env
 _NUVEM = None  # llm_nuvem.Gemini, criado em main() com [llm_nuvem] ativo e a chave no .env
+_CLAUDE = None  # claude_cli.ClaudeCLI, criado em main() com [llm_claude] ativo e o binário
+_PROVEDOR = "gemini"  # quem responde a conversa: "claude", "gemini" ou "local"
 _SO_NUVEM = False  # --so-nuvem / JARVIS_SO_NUVEM=1: sem GPU e sem cair para o LLM local
+
+
+def definir_provedor(nome: str) -> bool:
+    """Troca o provedor da conversa; devolve False sem mudar nada se indisponível."""
+    global _PROVEDOR
+    if nome not in PROVEDORES:
+        return False
+    if nome == "claude" and (_CLAUDE is None or not _CLAUDE.disponivel()):
+        return False
+    if nome == "gemini" and _NUVEM is None:
+        return False
+    if nome == "local" and _SO_NUVEM:
+        return False
+    anterior = _PROVEDOR
+    _PROVEDOR = nome
+    if anterior == "claude" and nome != "claude":
+        encerrar_claude()
+    return True
+
+
+def aquecer_claude() -> None:
+    """Abre o processo de reserva do Claude só quando ele é o provedor ativo e está disponível."""
+    if _PROVEDOR == "claude" and _CLAUDE is not None and _CLAUDE.disponivel():
+        _CLAUDE.aquecer()
+
+
+def encerrar_claude() -> None:
+    """Encerra o processo de reserva do Claude (seguro quando _CLAUDE é None)."""
+    if _CLAUDE is not None:
+        _CLAUDE.encerrar()
 
 
 def aplicar_so_nuvem(cfg: dict) -> dict:
@@ -57,7 +91,7 @@ def aplicar_so_nuvem(cfg: dict) -> dict:
     return {**cfg, "stt": st, "llm_nuvem": nuvem}
 
 
-_ULTIMO_LLM = ""  # quem respondeu o último conversar(): "nuvem" ou "local" (só para o -v)
+_ULTIMO_LLM = ""  # quem respondeu o último conversar(): "claude", "nuvem" ou "local" (só para o -v)
 
 
 def transcrever(cfg: dict, wav: bytes) -> dict:
@@ -135,8 +169,8 @@ def _extrair_frases(buf: str) -> tuple[list[str], str]:
     return frases, buf
 
 
-def _stream_nuvem(payload: dict) -> Generator[str, None, bool]:
-    """Consome `_NUVEM.pedir_stream` emitindo frases completas; fecha a conexão no finally.
+def _stream_de(cliente, nome: str, payload: dict) -> Generator[str, None, bool]:
+    """Consome `cliente.pedir_stream` emitindo frases completas; fecha a conexão no finally.
 
     Devolve True se chegou ao menos um pedaço útil (mesmo que o stream corte no meio);
     devolve False se falhou ou terminou vazio antes do 1º pedaço.
@@ -146,13 +180,13 @@ def _stream_nuvem(payload: dict) -> Generator[str, None, bool]:
     buf = ""
     stream = None
     try:
-        stream = _NUVEM.pedir_stream(payload)
+        stream = cliente.pedir_stream(payload)
         for pedaco in stream:
             if not recebeu and not pedaco.strip():
                 continue
             if not recebeu:
                 recebeu = True
-                _ULTIMO_LLM = "nuvem"
+                _ULTIMO_LLM = nome
             buf += pedaco
             frases, buf = _extrair_frases(buf)
             for frase in frases:
@@ -175,13 +209,19 @@ def conversar(cfg: dict, texto: str, mensagens: list[dict] | None = None,
     Com `ferramentas` (formato OpenAI), devolve {"content": ..., "tool_calls": [...]}: o
     OpenJarvis repassa as tools ao modelo e devolve a escolha sem executar nada
     (server/routes.py, caminho com request_body.tools). Sem elas, devolve o texto.
-    Com [llm_nuvem] ligado, tenta o Gemini primeiro; se ele falhar, o mesmo pedido vai ao
-    LLM local. `so_local` pula a nuvem (pré-carregar o modelo local na GPU)."""
+    Com `_PROVEDOR == "claude"` (e sem ferramentas), tenta o Claude primeiro; se falhar, cai no
+    Gemini e depois no local. `so_local` (ou `_PROVEDOR == "local"`) pula toda a nuvem."""
     global _ULTIMO_LLM
+    so_local = so_local or _PROVEDOR == "local"
     s = cfg["servidor"]
     mensagens, payload = _montar_pedido(cfg, texto, mensagens)
     if ferramentas:
         payload["tools"] = ferramentas
+    if (not so_local and not ferramentas and _PROVEDOR == "claude"
+            and _CLAUDE is not None and _CLAUDE.disponivel()):
+        frases = list(_stream_de(_CLAUDE, "claude", payload))
+        if frases:
+            return " ".join(frases)
     msg = None
     if not so_local and _NUVEM is not None and _NUVEM.deve_usar(mensagens, ferramentas, motivos):
         try:
@@ -221,15 +261,19 @@ def conversar(cfg: dict, texto: str, mensagens: list[dict] | None = None,
 def conversar_stream(cfg: dict, texto: str, mensagens: list[dict] | None = None,
                      so_local: bool = False,
                      motivos: frozenset[str] = frozenset()) -> Iterator[str]:
-    """Gera frases completas da resposta (sem ferramentas), começando pela nuvem em streaming.
+    """Gera frases completas da resposta (sem ferramentas), seguindo `_PROVEDOR`.
 
-    Falha ou stream vazio antes do 1º pedaço cai no LLM local (não-streaming, dividido em
-    frases) ou levanta SemLLM com _SO_NUVEM. Falha depois do 1º pedaço encerra normalmente
+    Falha ou stream vazio antes do 1º pedaço cai para o próximo provedor (Claude -> Gemini ->
+    local) ou levanta SemLLM com _SO_NUVEM. Falha depois do 1º pedaço encerra normalmente
     descartando a frase parcial pendente.
     """
+    so_local = so_local or _PROVEDOR == "local"
     mensagens, payload = _montar_pedido(cfg, texto, mensagens)
+    if not so_local and _PROVEDOR == "claude" and _CLAUDE is not None and _CLAUDE.disponivel():
+        if (yield from _stream_de(_CLAUDE, "claude", payload)):
+            return
     if not so_local and _NUVEM is not None and _NUVEM.deve_usar(mensagens, None, motivos):
-        if (yield from _stream_nuvem(payload)):
+        if (yield from _stream_de(_NUVEM, "nuvem", payload)):
             return
     if _SO_NUVEM and not so_local:
         raise SemLLM("a nuvem não respondeu e o modo só nuvem desliga o LLM local")
@@ -238,7 +282,7 @@ def conversar_stream(cfg: dict, texto: str, mensagens: list[dict] | None = None,
     except SemLLM:
         if so_local or _NUVEM is None or not _NUVEM.pode_retentar():
             raise
-        if not (yield from _stream_nuvem(payload)):
+        if not (yield from _stream_de(_NUVEM, "nuvem", payload)):
             raise
         return
     frases, resto = _extrair_frases(resp if isinstance(resp, str) else "")

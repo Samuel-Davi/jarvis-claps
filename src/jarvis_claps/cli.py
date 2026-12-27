@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING
 
 # Usados por main() e, pelo atributo, pelos testes (mock.patch.object(claps.<módulo>, ...)).
 from jarvis_claps.acoes import agenda
+from jarvis_claps.llm import claude_cli
 from jarvis_claps.llm import cliente_llm
 from jarvis_claps.llm import ferramentas  # noqa: F401
 from jarvis_claps.acoes import lembretes  # noqa: F401
@@ -123,7 +124,9 @@ def iniciar_tela(cfg: dict) -> "Tela | None":
     return tela
 
 
-_GLOBAIS_VIVAS = frozenset({"_NUVEM", "_ROUTINELY", "_TRANSCRITOR", "_ULTIMO_LLM", "_SO_NUVEM"})
+_GLOBAIS_VIVAS = frozenset({
+    "_CLAUDE", "_NUVEM", "_PROVEDOR", "_ROUTINELY", "_SO_NUVEM", "_TRANSCRITOR", "_ULTIMO_LLM",
+})
 
 
 def __getattr__(nome):  # PEP 562: claps.<global> lê o valor atual de cliente_llm (nunca uma cópia)
@@ -147,6 +150,8 @@ def main() -> None:
                     help="só fala TEXTO com a voz configurada (sem microfone nem servidor)")
     ap.add_argument("--testar-nuvem", action="store_true",
                     help="manda um pedido curto ao Gemini de [llm_nuvem] (gasta 1 pedido da cota)")
+    ap.add_argument("--testar-claude", action="store_true",
+                    help="manda um pedido curto ao Claude de [llm_claude] (usa o login da assinatura)")
     ap.add_argument("--testar-fish", action="store_true",
                     help="confere a FISH_API_KEY e mostra o crédito da API (não gasta crédito)")
     ap.add_argument("--testar-routinely", action="store_true",
@@ -201,6 +206,21 @@ def main() -> None:
         c = nuvem.cota.resumo()
         print(f"  Gemini {nuvem.modelo}: {time.monotonic() - t0:.2f}s -> {msg.get('content')!r} "
               f"(cota hoje: {c['usados_dia']}/{c['max_dia']})")
+        return
+    if args.testar_claude:
+        cli_claude = claude_cli.cliente(
+            {**cfg, "llm_claude": {**cfg.get("llm_claude", {}), "ativo": True}}
+        )
+        if cli_claude is None:
+            sys.exit("Binário `claude` não encontrado.")
+        t0 = time.monotonic()
+        try:
+            texto = "".join(cli_claude.pedir_stream(
+                {"messages": [{"role": "user", "content": "Responda só: ok."}]}
+            )).strip()
+        except llm_nuvem.SemNuvem:
+            sys.exit("Claude não respondeu (motivo acima).")
+        print(f"  Claude {cli_claude.modelo}: {time.monotonic() - t0:.2f}s -> {texto!r}")
         return
     if args.testar_fish:
         k = voz_fish.chave(RAIZ)
@@ -267,10 +287,25 @@ def main() -> None:
             cliente_llm._NUVEM = llm_nuvem.cliente(cfg, RAIZ)
             if cliente_llm._SO_NUVEM and cliente_llm._NUVEM is None:
                 sys.exit("Modo só nuvem precisa da GEMINI_API_KEY no .env.")
+            cliente_llm._CLAUDE = claude_cli.cliente(cfg)
+            provedor = (cfg.get("llm") or {}).get("provedor", "gemini")
+            if provedor not in cliente_llm.PROVEDORES:
+                sys.exit(
+                    f"Erro no config: [llm] provedor={provedor!r} inválido "
+                    f"(use {', '.join(cliente_llm.PROVEDORES)})."
+                )
+            if not cliente_llm.definir_provedor(provedor):
+                fallback = "gemini" if cliente_llm._NUVEM is not None else "local"
+                print(f"  ⚠ [llm] provedor={provedor!r} indisponível; usando {fallback}")
+                cliente_llm._PROVEDOR = fallback
             if cliente_llm._SO_NUVEM:
                 print(f"  LLM: Gemini {cliente_llm._NUVEM.modelo} (sem reserva local)")
             elif cliente_llm._NUVEM is not None:
                 print(f"  LLM: Gemini {cliente_llm._NUVEM.modelo} (reserva: {cfg['servidor']['modelo']} local)")
+            if cliente_llm._PROVEDOR == "claude" and cliente_llm._CLAUDE is not None:
+                reserva = ("Gemini" if cliente_llm._NUVEM is not None
+                           else f"{cfg['servidor']['modelo']} local")
+                print(f"  Conversa: Claude {cliente_llm._CLAUDE.modelo} (reserva: {reserva})")
             carregar_stt(cfg, args.verboso)
             cliente_llm._ROUTINELY = routinely.cliente(cfg, RAIZ)
             if cliente_llm._ROUTINELY is not None:  # mantém o dia de hoje em cache (o Render dorme)

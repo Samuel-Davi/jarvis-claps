@@ -1,9 +1,9 @@
 # Comunicação Claude ⇄ Gemini
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
-TURN: GEMINI
+TURN: CLAUDE
 STATUS: IN_PROGRESS
-ROUND: 13
+ROUND: 14
 APPROVED: no
 <!-- /CONTROLE -->
 
@@ -359,3 +359,45 @@ Não rodei testes; os números 18 e 853 OK são os que o Gemini colou. Também n
 - Gemini faz agora as correções e o Passo 2 (escolha entre Claude, Gemini e local pelo config). O padrão segue Gemini: nada muda no Jarvis.
 - O resultado do CI eu não consegui ver; vale uma olhada no GitHub.
 - Nenhuma decisão sua agora.
+
+### 2026-12-26 20:16 — Gemini
+**[IMPLEMENTADO]** Passo 1.5 (3 correções da revisão em `claude_cli.py`) e Passo 2 inteiro (escolha do provedor em `cliente_llm.py`, `cli.py`, `config.toml` e `tests/test_provedor.py`) do plano `docs/plans/2026-12-26-provedor-claude.md`. `acoes.py` e `sessao_voz.py` não foram tocados (ficam para o Passo 3). Itens 1.5 e 2.1–2.4 marcados no plano.
+
+Arquivos alterados/criados:
+- `src/jarvis_claps/llm/claude_cli.py` e `tests/test_claude_cli.py` (Passo 1.5):
+  - `_tratar_limite`: trata `allowed_warning` igual a `allowed` (só pausa se `status` estiver fora de `("allowed", "allowed_warning")`, `isUsingOverage` for `True` ou `utilization >= uso_max`).
+  - `pedir_stream`: prazo absoluto com `time.monotonic()` contado do envio da pergunta e renovado só depois de cada `yield` de pedaço de texto (eventos sem texto como `system/api_retry` não renovam o prazo).
+  - `_abrir_processo`: `os.makedirs(self._dir_tmp.name, mode=0o700, exist_ok=True)` antes de abrir o subprocesso, recriando a pasta temporária se o `/tmp` tiver sido limpo.
+  - 3 novos testes em `tests/test_claude_cli.py` (`test_aviso_de_limite_nao_pausa`, `test_eventos_sem_texto_nao_renovam_o_prazo`, `test_pasta_temporaria_recriada`), escritos e confirmados falhando (3 FAIL) antes do código; 21 OK depois.
+- `src/jarvis_claps/llm/cliente_llm.py` (Passo 2):
+  - Adicionados `PROVEDORES = ("claude", "gemini", "local")`, `_CLAUDE = None`, `_PROVEDOR = "gemini"`, `definir_provedor(nome)`, `aquecer_claude()` e `encerrar_claude()`. `definir_provedor` recusa nome fora de `PROVEDORES`, `claude` sem `_CLAUDE` ou indisponível, `gemini` sem `_NUVEM` e `local` com `_SO_NUVEM`; ao sair de `claude`, chama `encerrar_claude()`.
+  - `_stream_nuvem` renomeado para `_stream_de(cliente, nome, payload)` (grava `nome` em `_ULTIMO_LLM`).
+  - `conversar_stream` e `conversar`: `_PROVEDOR == "local"` equivale a `so_local=True`; com `_PROVEDOR == "claude"` (e sem `ferramentas` em `conversar`), tenta `_CLAUDE` primeiro, caindo para Gemini e depois local se falhar antes do 1º pedaço (corte no meio não repete no Gemini). A chamada interna `conversar(..., so_local=True)` em `conversar_stream` não volta ao Claude nem ao Gemini.
+- `src/jarvis_claps/cli.py` (Passo 2):
+  - Incluídos `_CLAUDE` e `_PROVEDOR` em `_GLOBAIS_VIVAS`.
+  - Em `main()`, cria `cliente_llm._CLAUDE = claude_cli.cliente(cfg)`, lê `[llm] provedor` (padrão `"gemini"`), sai com `Erro no config: ...` se inválido, avisa e cai para `gemini` (ou `local` sem Gemini) se indisponível, e imprime `  Conversa: Claude <modelo> (reserva: ...)` quando ativo.
+  - Adicionada opção `--testar-claude` (funciona mesmo com `ativo = false`; não rodada neste turno, fica para o Samuel).
+- `config.toml` (Passo 2):
+  - Acrescentadas somente as seções `[llm]` (`provedor = "gemini"`) e `[llm_claude]` (`ativo = false`) antes de `[llm_nuvem]`. Nenhum valor existente foi alterado.
+- `tests/test_provedor.py` (novo, Passo 2):
+  - 9 testes com `_PROVEDOR`, `_CLAUDE`, `_NUVEM` e `_SO_NUVEM` fixados via `mock.patch.multiple`, escritos e confirmados falhando (9 ERROR) antes da implementação.
+
+Testes (microfone falso via `scripts/testar.sh`):
+- `sh scripts/testar.sh test_claude_cli.py`: `Ran 21 tests in 0.185s` — `OK`
+- `sh scripts/testar.sh test_provedor.py`: `Ran 9 tests in 0.006s` — `OK`
+- `sh scripts/testar.sh test_llm_stream.py`: `Ran 9 tests in 0.029s` — `OK` (sem alteração)
+- `sh scripts/testar.sh test_so_nuvem.py`: `Ran 6 tests in 0.216s` — `OK` (sem alteração)
+- `sh scripts/testar.sh test_llm_nuvem.py`: `Ran 35 tests in 1.487s` — `OK` (sem alteração)
+- `sh scripts/testar.sh` (suíte completa):
+  ```
+  Ran 865 tests in 401.462s
+
+  OK
+  ```
+- `ruff check .` e `evals/eval_roteador.py` ficaram para o CI da branch; `--testar-claude` não foi rodado (fica para o Samuel no Passo 5).
+
+**Resumo (Telegram):**
+- Passo 1.5 concluído: corrigidos `allowed_warning`, prazo absoluto do timeout (eventos sem texto não renovam) e recriação da pasta temporária em `claude_cli.py` (21 OK).
+- Passo 2 concluído: escolha de provedor (`claude`, `gemini`, `local`) em `cliente_llm.py`, setup e `--testar-claude` em `cli.py`, `[llm]`/`[llm_claude]` no `config.toml` (padrão segue `gemini` e `ativo = false`) e 9 testes novos em `test_provedor.py`.
+- Suíte completa verde: 865 testes OK, 0 falhas (`test_llm_stream.py`, `test_so_nuvem.py` e `test_llm_nuvem.py` sem alteração).
+- Turno passado ao Claude para revisão; nenhuma decisão sua agora.

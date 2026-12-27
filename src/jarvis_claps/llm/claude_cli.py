@@ -207,6 +207,7 @@ class ClaudeCLI:
         }
 
     def _abrir_processo(self):
+        os.makedirs(self._dir_tmp.name, mode=0o700, exist_ok=True)
         return self._abrir(
             self._comando(),
             stdin=subprocess.PIPE,
@@ -292,7 +293,7 @@ class ClaudeCLI:
         agora = self._relogio()
         status = info.get("status")
         overage = info.get("isUsingOverage")
-        if (isinstance(status, str) and status != "allowed") or overage is True:
+        if (isinstance(status, str) and status not in ("allowed", "allowed_warning")) or overage is True:
             ate = _resets_valido(info.get("resetsAt"), agora)
             if ate is None:
                 ate = agora + self._pausa_falha_s
@@ -361,9 +362,15 @@ class ClaudeCLI:
             threading.Thread(target=_ler, daemon=True).start()
 
             recebeu = False
+            prazo = time.monotonic() + self._timeout_s
             while True:
+                restante = prazo - time.monotonic()
+                if restante <= 0:
+                    if not recebeu:
+                        self._pausar_por(self._pausa_falha_s, "tempo esgotado")
+                    raise SemNuvem from None
                 try:
-                    linha = fila.get(timeout=self._timeout_s)
+                    linha = fila.get(timeout=restante)
                 except queue.Empty:
                     if not recebeu:
                         self._pausar_por(self._pausa_falha_s, "tempo esgotado")
@@ -390,6 +397,7 @@ class ClaudeCLI:
                         if isinstance(pedaco, str) and pedaco:
                             recebeu = True
                             yield pedaco
+                            prazo = time.monotonic() + self._timeout_s
                 elif tipo == "rate_limit_event":
                     self._tratar_limite(ev.get("rate_limit_info"))
                 elif tipo == "result":

@@ -217,7 +217,7 @@ Detalhes que a reconferência fixou:
 - [x] **1.2 Rodar e ver falhar:** `sh scripts/testar.sh test_claude_cli.py` → erro de importação.
 - [x] **1.3 Implementar** `claude_cli.py` com a interface acima.
 - [x] **1.4 Rodar de novo:** 18 testes OK, e a suíte completa com 0 falhas (`ruff` fica para o CI).
-- [ ] **1.5 Correções da revisão de 2026-12-26** (`allowed_warning`, prazo absoluto, pasta temporária): os 3
+- [x] **1.5 Correções da revisão de 2026-12-26** (`allowed_warning`, prazo absoluto, pasta temporária): os 3
   últimos testes da tabela primeiro, depois o código; 21 testes OK.
 
 ## Passo 2 — Escolha do provedor
@@ -279,7 +279,7 @@ indisponível: avisar e seguir com `gemini`, ou `local` se não houver Gemini. I
 `_GLOBAIS_VIVAS`. Criar a opção `--testar-claude`, no molde de `--testar-nuvem`: manda "Responda só:
 ok.", mostra modelo e tempo, e funciona com `ativo = false`.
 
-- [ ] **2.1 Escrever os testes**, com `_CLAUDE` e `_NUVEM` falsos via `mock.patch.multiple(cliente_llm, ...)`:
+- [x] **2.1 Escrever os testes**, com `_CLAUDE` e `_NUVEM` falsos via `mock.patch.multiple(cliente_llm, ...)`:
 
 | Teste | Verifica |
 |---|---|
@@ -293,9 +293,9 @@ ok.", mostra modelo e tempo, e funciona com `ativo = false`.
 | `test_gemini_padrao_nao_toca_no_claude` | provedor `gemini`: `_CLAUDE.pedir_stream` nunca chamado |
 | `test_definir_provedor` | cada recusa listada acima devolve `False` e mantém o valor; sair do `claude` encerra a reserva |
 
-- [ ] **2.2 Rodar e ver falhar:** `sh scripts/testar.sh test_provedor.py`.
-- [ ] **2.3 Implementar.**
-- [ ] **2.4 Rodar** `test_provedor.py`, `test_llm_stream.py`, `test_so_nuvem.py` e `test_llm_nuvem.py`: todos
+- [x] **2.2 Rodar e ver falhar:** `sh scripts/testar.sh test_provedor.py`.
+- [x] **2.3 Implementar.**
+- [x] **2.4 Rodar** `test_provedor.py`, `test_llm_stream.py`, `test_so_nuvem.py` e `test_llm_nuvem.py`: todos
   OK, os três últimos sem alteração. Se algum citar `_stream_nuvem`, ajuste só o nome.
 
 ## Passo 3 — Troca por voz e reserva aberta na sessão

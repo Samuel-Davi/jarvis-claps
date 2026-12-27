@@ -8,6 +8,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -64,17 +65,27 @@ class _StdinFalso(io.StringIO):
 
 
 class _StdoutFalso:
-    def __init__(self, linhas: list[str], travar: threading.Event | None = None) -> None:
+    def __init__(self, linhas: list[str], travar: threading.Event | None = None,
+                 atraso_s: float = 0.0) -> None:
         self._linhas = list(linhas)
         self._travar = travar
+        self._atraso_s = atraso_s
         self.fechado = False
 
     def __iter__(self):
         for linha in self._linhas:
             if self.fechado:
                 break
+            if self._atraso_s > 0:
+                if self._travar is not None:
+                    if self._travar.wait(timeout=self._atraso_s):
+                        break
+                else:
+                    time.sleep(self._atraso_s)
+                if self.fechado:
+                    break
             yield linha
-        if self._travar is not None:
+        if self._travar is not None and not self.fechado:
             self._travar.wait(timeout=5)
 
     def close(self) -> None:
@@ -85,10 +96,11 @@ class _StdoutFalso:
 
 class _ProcFalso:
     def __init__(self, linhas: list[str] | None = None, *,
-                 codigo_poll: int | None = None, travar: bool = False) -> None:
-        self._travar = threading.Event() if travar else None
+                 codigo_poll: int | None = None, travar: bool = False,
+                 atraso_s: float = 0.0) -> None:
+        self._travar = threading.Event() if (travar or atraso_s > 0) else None
         self.stdin = _StdinFalso()
-        self.stdout = _StdoutFalso(linhas or [], self._travar)
+        self.stdout = _StdoutFalso(linhas or [], self._travar, atraso_s=atraso_s)
         self._codigo_poll = codigo_poll
         self.chamadas: list[str] = []
 
@@ -460,6 +472,74 @@ class TestClaudeCLI(unittest.TestCase):
         gen = cli.pedir_stream({"messages": [{"role": "user", "content": "oi"}]})
         gen.close()
         abrir.assert_not_called()
+
+    def test_aviso_de_limite_nao_pausa(self):
+        # allowed_warning com utilization 0.80 e resetsAt futuro: não pausa
+        rel = _Relogio(1000.0)
+        info_ok = {
+            "status": "allowed_warning",
+            "resetsAt": 5000,
+            "isUsingOverage": False,
+            "unifiedWindows": {
+                "five_hour": {"utilization": 0.80, "resetsAt": 2000},
+                "seven_day": {"utilization": 0.50, "resetsAt": 5000},
+            },
+        }
+        proc_ok = _ProcFalso([_ev_delta("ok"), _ev_limite(info_ok), _ev_result(False)])
+        cli = self._cli(lambda *a, **kw: proc_ok, relogio=rel)
+        resp = list(cli.pedir_stream({"messages": [{"role": "user", "content": "oi"}]}))
+        self.assertEqual(resp, ["ok"])
+        self.assertTrue(cli.disponivel())
+
+        # allowed_warning com utilization 0.91: pausa até resetsAt da janela
+        info_alto = {
+            "status": "allowed_warning",
+            "resetsAt": 5000,
+            "isUsingOverage": False,
+            "unifiedWindows": {
+                "five_hour": {"utilization": 0.91, "resetsAt": 2000},
+                "seven_day": {"utilization": 0.50, "resetsAt": 5000},
+            },
+        }
+        proc_alto = _ProcFalso([_ev_delta("ok"), _ev_limite(info_alto), _ev_result(False)])
+        cli2 = self._cli(lambda *a, **kw: proc_alto, relogio=rel)
+        with mock.patch("builtins.print"):
+            resp2 = list(cli2.pedir_stream({"messages": [{"role": "user", "content": "oi"}]}))
+        self.assertEqual(resp2, ["ok"])
+        self.assertFalse(cli2.disponivel())
+        rel.t = 1999.0
+        self.assertFalse(cli2.disponivel())
+        rel.t = 2000.0
+        self.assertTrue(cli2.disponivel())
+
+    def test_eventos_sem_texto_nao_renovam_o_prazo(self):
+        rel = _Relogio(1000.0)
+        retry = json.dumps({"type": "system", "subtype": "api_retry"}) + "\n"
+        # 50 eventos a cada 0.02s = 1.0s se cada evento renovasse o prazo de 0.05s
+        proc = _ProcFalso([retry] * 50, atraso_s=0.02)
+        cfg = {**CFG_C, "timeout_s": 0.05, "pausa_falha_s": 60}
+        cli = self._cli(lambda *a, **kw: proc, cfg=cfg, relogio=rel)
+        t0 = time.monotonic()
+        with mock.patch("builtins.print"), self.assertRaises(llm_nuvem.SemNuvem):
+            list(cli.pedir_stream({"messages": [{"role": "user", "content": "oi"}]}))
+        duracao = time.monotonic() - t0
+        self.assertLess(duracao, 0.4)
+        self.assertIn("kill", proc.chamadas)
+        self.assertFalse(cli.disponivel())
+
+    def test_pasta_temporaria_recriada(self):
+        cwds = []
+        proc = _ProcFalso([_ev_delta("ok"), _ev_result(False)])
+
+        def abrir(cmd, **kw):
+            cwds.append((kw["cwd"], os.path.isdir(kw["cwd"])))
+            return proc
+
+        cli = self._cli(abrir)
+        shutil.rmtree(cli._dir_tmp.name)
+        self.assertFalse(os.path.exists(cli._dir_tmp.name))
+        self.assertEqual(list(cli.pedir_stream({"messages": [{"role": "user", "content": "oi"}]})), ["ok"])
+        self.assertEqual(cwds, [(cli._dir_tmp.name, True)])
 
 
 if __name__ == "__main__":

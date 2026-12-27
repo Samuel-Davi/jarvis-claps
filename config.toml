@@ -62,6 +62,22 @@ fuso = "America/Manaus"    # data e hora no início da mensagem do usuário de c
 timeout_transcricao_s = 60
 timeout_chat_s = 180
 
+[llm]
+# Quem responde a conversa: "claude", "gemini" ou "local". Ferramentas usam sempre o Gemini
+# (com o local de reserva); em "local" nada vai à nuvem. Por voz: "usa o Claude".
+provedor = "gemini"
+
+[llm_claude]
+# Claude pelo programa oficial `claude`, com o login da sua assinatura (gasta o limite do plano, o mesmo
+# do Claude Code). O histórico da sessão (perfil, agenda, notas, falas) vai para a Anthropic.
+ativo = false
+modelo = "sonnet"
+effort = "low"
+binario = ""          # vazio: procura no PATH, em ~/.local/bin e no nvm
+timeout_s = 3         # sem texto neste tempo, o pedido vai ao Gemini
+pausa_falha_s = 60
+uso_max = 0.90        # acima disso do limite de 5 h ou semanal, usa o Gemini até renovar
+
 [llm_nuvem]
 # Gemini (API do Google, rota compatível com a OpenAI) na frente do LLM local de [servidor].
 # Chave GEMINI_API_KEY no .env. O histórico da sessão (perfil, agenda, falas) vai para o
