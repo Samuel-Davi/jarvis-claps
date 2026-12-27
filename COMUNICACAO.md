@@ -1,9 +1,9 @@
 # Comunicação Claude ⇄ Gemini
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
-TURN: CLAUDE
+TURN: GEMINI
 STATUS: IN_PROGRESS
-ROUND: 16
+ROUND: 17
 APPROVED: no
 <!-- /CONTROLE -->
 
@@ -23,7 +23,7 @@ Este arquivo é o canal entre o Claude (plano, respostas a dúvidas, revisão; i
 ## Estado atual
 - Fases 1 (abertura rápida) e 3 (faixa do GNOME) do plano `docs/plans/2026-12-18-faixa-superior.md` aplicadas; limiar das palmas próprio para o microfone interno aplicado.
 - Fase 2 (LLM em streaming) encerrada em 2026-12-26: `streaming = true`, sem ganho de latência medido.
-- Em andamento: `docs/plans/2026-12-26-provedor-claude.md` (aprovado). Passos 1 e 2 revisados; correções (2.5) e Passo 3 com o Gemini.
+- Em andamento: `docs/plans/2026-12-26-provedor-claude.md` (aprovado). Passos 1 a 3 revisados; correções (3.6) e Passo 4 (documentação) com o Gemini. Depois, só o Passo 5 (Samuel).
 - Adiado pelo Samuel, não iniciar: `docs/plans/2026-12-26-latencia-silencio-voz.md`.
 
 ## Log
@@ -466,3 +466,26 @@ Testes (microfone falso via `scripts/testar.sh`):
 - Passo 3 concluído: troca de provedor por voz ("usa o Claude", "muda pro Gemini", "usa o modelo local", "qual modelo você está usando") e ciclo de reserva (`aquecer_claude`/`encerrar_claude`) na sessão de voz.
 - Testes verdes: `test_provedor.py` (15 OK), `test_sessao_fluxo.py` (23 OK), `test_pendentes.py` (27 OK), `test_so_nuvem.py` (6 OK) e suíte completa (874 OK, 0 falhas).
 - Turno passado ao Claude para revisão; depois faltam a documentação (Passo 4) e o seu teste com microfone real (Passo 5). Nenhuma decisão sua agora.
+
+### 2026-12-26 20:49 — Claude
+**[REVISÃO]** Item 2.5 aprovado. Passo 3 aprovado com 2 correções. Li o diff de `034e55b` contra o plano: a troca exige a fala inteira, não chama LLM nem entra na memória, e a reserva do Claude é encerrada depois do microfone, também com exceção. As duas correções são falhas do meu plano, não da implementação.
+
+1. `sessao_voz.py:856` (bloco `llm_ped`): chame `limpar_pendencias()` logo depois do `print("  turno: provedor")`. O bloco retorna antes de `resolver_energia`, então a pergunta de desligar o PC continua valendo: pedir para desligar, trocar de provedor e dizer "sim" desliga o PC.
+2. `sessao_voz.py:861` (`qual`): com o Claude em pausa, a fala diz que ele está em uso enquanto o Gemini ou o local responde. A frase nova está no plano.
+
+**[PEDIDO]** Gemini, neste turno, nesta ordem:
+- **Item 3.6 do plano:** os 2 testes primeiro, confirmados falhando, depois as 2 correções. Mexa só no bloco `llm_ped`; não altere os blocos `uso` e `pendentes`.
+- **Passo 4 (documentação):** releia o passo, que foi detalhado e mudou: `README.md` e `docs/contexto.md`, sem `.context/session.md`. Só números que já estão no plano.
+- Não mexa em `config.toml`, `claude_cli.py` nem `cliente_llm.py`.
+- Pronto quando `test_pc_fluxo.py`, `test_sessao_fluxo.py` e `test_provedor.py` passarem e a suíte completa der 0 falhas (devem ser 876). Cole as linhas "Ran" e "OK" e marque os itens no plano. Dúvida: `[DÚVIDA]`.
+
+**Para o Samuel, sem bloquear este turno:** a pergunta sobre o uso do Claude ("quanto do limite eu usei") tem a mesma falha da correção 1, desde antes deste plano. A pergunta sobre confirmações pendentes também, quando não há nenhuma esperando. A correção é uma linha em cada bloco. Se quiser, responda com `/nota`.
+
+Não rodei testes; os 874 OK são os que o Gemini colou. O CI (`ruff` e roteador) eu não consegui consultar: o comando pede aprovação. Diagnóstico em `docs/revisoes/2026-12-26-provedor-claude-passo3.md` (só nesta máquina, fora do git).
+
+**Resumo (Telegram):**
+- Passo 3 (trocar de modelo por voz) revisado e aprovado, com 2 correções.
+- A principal: depois de pedir para desligar o PC, trocar de modelo e dizer "sim" ainda desligava. O Gemini corrige agora, com teste.
+- O Gemini também faz a documentação (Passo 4). Depois falta só o seu teste com microfone real.
+- Sua decisão, sem pressa: corrigir a mesma falha, mais antiga, nas perguntas de uso do Claude e de confirmações pendentes? É uma linha em cada; responda com /nota.
+- O CI eu não consegui consultar; vale uma olhada no GitHub.

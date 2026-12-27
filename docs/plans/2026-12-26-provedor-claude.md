@@ -359,18 +359,41 @@ _LLM_QUAL = re.compile(r"(?:qual|que) (?:modelo|ia|inteligencia)(?: (?:e que )?(
 - [x] **3.4 Rodar** `test_provedor.py`, `test_sessao_fluxo.py` e `test_pendentes.py`: tudo OK. O roteador
   (`evals/eval_roteador.py`, 77/77) roda no CI.
 - [x] **3.5 Suíte completa:** 0 falhas (`ruff` fica para o CI).
+- [ ] **3.6 Correções da revisão de 2026-12-26 (rodada 17).** Os 2 testes primeiro (vê-los falhar), depois o
+  código, só no bloco `llm_ped` de `sessao_voz.processar_texto`:
+
+| O que mudar | Teste |
+|---|---|
+| Chamar `limpar_pendencias()` logo depois do `print("  turno: provedor")`. Hoje o bloco retorna antes de `resolver_energia`: "desliga o notebook", "usa o Gemini", "sim" desliga o PC, e o contrato de `resolver_energia` diz que outro assunto não executa. Vale também para fechar app, cancelar lembretes e memória | `test_troca_de_provedor_descarta_desligar` em `test_pc_fluxo.py`, classe `TestFluxoSessao`, no molde de `test_ambiguo_ruido_ou_outro_assunto_nao_executa`: subtestes com "usa o Gemini" e "qual modelo você está usando?" entre o pedido de desligar e o "sim"; nada é agendado. Fixe `_PROVEDOR`, `_CLAUDE`, `_NUVEM` e `_SO_NUVEM` |
+| Em `"qual"`, se `_PROVEDOR == "claude"` e `_CLAUDE` é `None` ou está com `disponivel()` falso, falar `O Claude está em pausa, senhor. Por enquanto respondo pelo Gemini.` (`pelo modelo local.` se `_NUVEM is None`). Hoje diz que usa o Claude enquanto outro responde | `test_qual_modelo_com_claude_em_pausa` em `test_sessao_fluxo.py`, classe `TestSessaoProvedor`: `disponivel()` falso, com e sem `_NUVEM` |
 
 ## Passo 4 — Documentação
 
-**Arquivos:** `README.md`, `docs/contexto.md`, `.context/session.md`.
+**Arquivos:** `README.md`, `docs/contexto.md`. Ajustado em 2026-12-26 (rodada 17): o `.context/session.md` saiu,
+porque no agentbridge o `COMUNICACAO.md` o substitui. Não altere outras seções.
 
-- [ ] **4.1 `README.md`:** linha de `llm/claude_cli.py` na tabela de módulos; linha do Claude na tabela do que
-  sai da máquina (dados enviados, e `ativo = false` para desligar); os comandos de voz; e o aviso de que
-  cada pessoa usa a própria conta do Claude.
-- [ ] **4.2 `docs/contexto.md`:** o módulo na tabela, a decisão "um processo por pergunta com reserva aberta"
-  e as armadilhas (PATH do systemd, `rate_limit_event` depois do texto, nada pessoal nos argumentos).
-  Retirar de "Ideias futuras" o item "Claude como reserva".
-- [ ] **4.3 `.context/session.md`:** feito, pendente e próximo passo (máximo 20 linhas).
+- [ ] **4.1 `README.md`:**
+  - Módulos: linha de `llm/claude_cli.py` (cliente do programa oficial `claude`, um processo por pergunta com
+    reserva aberta na sessão); em `llm/cliente_llm.py`, citar a escolha do provedor.
+  - "O que ele faz", item "Com LLM": Claude opcional para a conversa, desligado por padrão; ferramentas seguem
+    no Gemini; comandos de voz "usa o Claude", "usa o Gemini", "usa o modelo local" e "qual modelo você está
+    usando"; a troca vale até o serviço reiniciar.
+  - "O que sai da máquina": linha do Claude (`[llm_claude]`, desligado por padrão), que recebe instruções,
+    histórico da sessão, perfil, fatos e trechos do RAG usados no turno; sem ele, Gemini ou local
+    (`ativo = false`). Trocar "desative os três" por "desative todos". Dizer que `provedor = "local"` só tira
+    o **LLM** da nuvem: o texto das respostas ainda vai ao Fish Audio se `[voz.fish]` estiver ativo.
+  - "Serviços na nuvem": como ligar (`[llm_claude] ativo = true` e `[llm] provedor = "claude"`),
+    `--testar-claude`, e o aviso de que cada pessoa usa a própria conta do Claude, gastando o limite do
+    próprio plano.
+- [ ] **4.2 `docs/contexto.md`:**
+  - Seção 2: linha de `llm/claude_cli.py`; em `llm/cliente_llm.py`, somar `_CLAUDE` e `_PROVEDOR` às globais.
+  - Seção 3: decisão "um processo por pergunta, com reserva aberta só na sessão" e o motivo; ferramentas ficam
+    no Gemini (Haiku fez 6/8). Copie os números de "O que foi medido" deste plano, sem inventar outros.
+  - Seção 4: o `PATH` do systemd não tem o `claude` (`achar_binario` procura no nvm); o `rate_limit_event`
+    chega depois do texto, então resposta cortada ou interrompida não atualiza o uso; nada pessoal nos
+    argumentos (o `ps` mostra), só no stdin; bloco que retorna antes de `resolver_energia` precisa chamar
+    `limpar_pendencias()`.
+  - Seção 6: retirar de "Ideias futuras" o item "Claude como reserva".
 
 ## Passo 5 — Ligar e medir (Samuel; usa microfone real)
 
