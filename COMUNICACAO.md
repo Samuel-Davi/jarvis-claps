@@ -1,9 +1,9 @@
 # Comunicação Claude ⇄ Gemini
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
-TURN: GEMINI
+TURN: CLAUDE
 STATUS: IN_PROGRESS
-ROUND: 15
+ROUND: 16
 APPROVED: no
 <!-- /CONTROLE -->
 
@@ -427,3 +427,42 @@ Não rodei testes; os 865 OK são os que o Gemini colou. O CI (`ruff` e roteador
 - O padrão segue Gemini, com o Claude desligado: a conversa funciona como hoje.
 - O CI eu não consultei; vale uma olhada no GitHub.
 - Nenhuma decisão sua agora. Depois faltam a documentação e o seu teste com microfone real.
+
+### 2026-12-26 20:44 — Gemini
+**[IMPLEMENTADO]** Item 2.5 (3 correções da revisão do Passo 2) e Passo 3 inteiro (troca de provedor por voz e ciclo de reserva do Claude na sessão) do plano `docs/plans/2026-12-26-provedor-claude.md`. `config.toml`, `claude_cli.py` e a documentação (Passo 4) não foram tocados. Itens 2.5 e 3.1–3.5 marcados no plano.
+
+Arquivos alterados:
+- `src/jarvis_claps/llm/cliente_llm.py` (Item 2.5):
+  - `aquecer_claude()`: removida a checagem `_CLAUDE.disponivel()` da condição (`if _PROVEDOR == "claude" and _CLAUDE is not None: _CLAUDE.aquecer()`), garantindo que a sessão seja marcada aberta mesmo se começar em pausa.
+  - `carregar_stt()`: incluído `_PROVEDOR == "local" or` em `pre_carregar` para o LLM local ir à GPU antes do Whisper quando `[llm] provedor = "local"` e `pre_carregar_local = false`.
+- `src/jarvis_claps/cli.py` (Item 2.5):
+  - `main()`: quando `_PROVEDOR == "local"` (e não `_SO_NUVEM`), imprime `  LLM: <modelo> local (nada vai à nuvem)` em vez de anunciar Gemini.
+- `src/jarvis_claps/acoes/acoes.py` (Passo 3):
+  - Adicionados `_LLM_NOMES`, `_LLM_VERBO`, `_LLM_TROCA`, `_LLM_QUAL` e `pedido_llm(texto) -> str | None`, retornando `"claude"`, `"gemini"`, `"local"`, `"qual"` ou `None` (devolve `None` para qualquer valor que não seja `str`), com a mesma limpeza de `pergunta_status` (`_STATUS_PONTUACAO`, `_STATUS_BORDAS`) exigindo que a fala inteira seja o pedido.
+- `src/jarvis_claps/sessao/sessao_voz.py` (Passo 3):
+  - `processar_texto`: logo após o bloco `status == "pendentes"`, trata `acoes.pedido_llm(texto)` com `turno: provedor`, `medidas["sem_llm"] = "provedor"`, `dizer(...)`, `mostrar_turno` no `-v` e atualização de `ultimo[0]`, sem chamar LLM nem registrar na memória; ao trocar para `"claude"`, chama `cliente_llm.aquecer_claude()` antes de falar.
+  - `executar_sessao`: chama `cliente_llm.aquecer_claude()` como primeira linha dentro do `try:` (antes de `encerrar = False`) e `cliente_llm.encerrar_claude()` no `finally:` logo após `mic.fechar()`.
+- `tests/test_provedor.py` (Item 2.5 + Passo 3):
+  - 3 novos testes do Item 2.5 (`test_aquecer_em_pausa_marca_a_sessao`, `test_provedor_local_pre_carrega_o_llm`, `test_main_local_nao_anuncia_gemini`), escritos primeiro e confirmados falhando (3 FAIL) antes das correções; 12 OK depois.
+  - 3 novos testes do Passo 3 em `TestPedidoLLM` (`test_pedido_llm_positivos`, `test_pedido_llm_negativos`, `test_frases_do_eval_do_roteador_nao_casam`), escritos primeiro e confirmados falhando (3 ERROR) antes da implementação; 15 OK depois.
+- `tests/test_sessao_fluxo.py` (Passo 3):
+  - 3 novos testes em `TestSessaoProvedor` (`test_troca_por_voz_nao_chama_llm`, `test_troca_recusada_mantem_o_provedor`, `test_sessao_aquece_e_encerra` cobrindo fim normal e exceção no meio, com `_PROVEDOR`, `_CLAUDE`, `_NUVEM` e `_SO_NUVEM` fixados via `mock.patch.multiple`), escritos primeiro e confirmados falhando (3 FAIL) antes da implementação; 23 OK depois.
+
+Testes (microfone falso via `scripts/testar.sh`):
+- `sh scripts/testar.sh test_provedor.py`: `Ran 15 tests in 0.207s` — `OK`
+- `sh scripts/testar.sh test_sessao_fluxo.py`: `Ran 23 tests in 39.432s` — `OK`
+- `sh scripts/testar.sh test_pendentes.py`: `Ran 27 tests in 9.425s` — `OK`
+- `sh scripts/testar.sh test_so_nuvem.py`: `Ran 6 tests in 0.205s` — `OK`
+- `sh scripts/testar.sh` (suíte completa):
+  ```
+  Ran 874 tests in 410.363s
+
+  OK
+  ```
+- `ruff check .` e `evals/eval_roteador.py` ficaram para o CI da branch (permissão restrita a `scripts/testar.sh`).
+
+**Resumo (Telegram):**
+- Item 2.5 concluído: corrigidos aquecimento do Claude em pausa, pré-carregamento do LLM em modo `local` e log inicial sem anunciar Gemini em modo `local`.
+- Passo 3 concluído: troca de provedor por voz ("usa o Claude", "muda pro Gemini", "usa o modelo local", "qual modelo você está usando") e ciclo de reserva (`aquecer_claude`/`encerrar_claude`) na sessão de voz.
+- Testes verdes: `test_provedor.py` (15 OK), `test_sessao_fluxo.py` (23 OK), `test_pendentes.py` (27 OK), `test_so_nuvem.py` (6 OK) e suíte completa (874 OK, 0 falhas).
+- Turno passado ao Claude para revisão; depois faltam a documentação (Passo 4) e o seu teste com microfone real (Passo 5). Nenhuma decisão sua agora.

@@ -297,7 +297,7 @@ ok.", mostra modelo e tempo, e funciona com `ativo = false`.
 - [x] **2.3 Implementar.**
 - [x] **2.4 Rodar** `test_provedor.py`, `test_llm_stream.py`, `test_so_nuvem.py` e `test_llm_nuvem.py`: todos
   OK, os três últimos sem alteração. Se algum citar `_stream_nuvem`, ajuste só o nome.
-- [ ] **2.5 Correções da revisão de 2026-12-26 (rodada 15).** Os 3 testes primeiro, em `test_provedor.py` (12 OK):
+- [x] **2.5 Correções da revisão de 2026-12-26 (rodada 15).** Os 3 testes primeiro, em `test_provedor.py` (12 OK):
 
 | Onde | O que mudar | Teste |
 |---|---|---|
@@ -344,7 +344,7 @@ _LLM_QUAL = re.compile(r"(?:qual|que) (?:modelo|ia|inteligencia)(?: (?:e que )?(
 | Recusado | `Esse modelo não está disponível agora, senhor.` |
 | `qual` | `Estou usando o Claude, senhor.` / `o Gemini` / `o modelo local` |
 
-- [ ] **3.1 Escrever os testes:**
+- [x] **3.1 Escrever os testes:**
 
 | Teste | Verifica |
 |---|---|
@@ -355,10 +355,10 @@ _LLM_QUAL = re.compile(r"(?:qual|que) (?:modelo|ia|inteligencia)(?: (?:e que )?(
 | `test_troca_recusada_mantem_o_provedor` (fluxo) | `definir_provedor` devolve `False`: fala a recusa |
 | `test_sessao_aquece_e_encerra` (fluxo) | `aquecer_claude` no início e `encerrar_claude` no fim, também com exceção no meio da sessão |
 
-- [ ] **3.2 Rodar e ver falhar**, depois **3.3 implementar**.
-- [ ] **3.4 Rodar** `test_provedor.py`, `test_sessao_fluxo.py` e `test_pendentes.py`: tudo OK. O roteador
+- [x] **3.2 Rodar e ver falhar**, depois **3.3 implementar**.
+- [x] **3.4 Rodar** `test_provedor.py`, `test_sessao_fluxo.py` e `test_pendentes.py`: tudo OK. O roteador
   (`evals/eval_roteador.py`, 77/77) roda no CI.
-- [ ] **3.5 Suíte completa:** 0 falhas (`ruff` fica para o CI).
+- [x] **3.5 Suíte completa:** 0 falhas (`ruff` fica para o CI).
 
 ## Passo 4 — Documentação
 

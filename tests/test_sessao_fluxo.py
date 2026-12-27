@@ -509,5 +509,158 @@ class TestSessaoStreaming(unittest.TestCase):
         self.assertIn("LLM 1.10s", buf2.getvalue())
 
 
+class TestSessaoProvedor(unittest.TestCase):
+    """Passo 3 do plano provedor-claude: troca por voz e ciclo de reserva na sessão."""
+
+    def setUp(self):
+        warnings.simplefilter("ignore", ResourceWarning)
+        self.cfg = copy.deepcopy(CFG)
+        self.cfg["gravacao"]["descartar_abertura_s"] = 0.1
+        self.cfg["sessao"]["abertura"] = "rapida"
+        self.cfg["servidor"]["streaming"] = False
+
+    def test_troca_por_voz_nao_chama_llm(self):
+        eventos: list = []
+        registradas: list = []
+        claude = mock.Mock(modelo="sonnet")
+        claude.disponivel.return_value = True
+        claude.aquecer.side_effect = lambda: eventos.append(("aquecer",))
+        nuvem = mock.Mock(modelo="gemini-teste")
+        voz = _VozStreamingFalsa(eventos=eventos)
+        falas = [
+            "usa o Claude",
+            "qual modelo você está usando?",
+            "usa o Gemini",
+            "usa o modelo local",
+            "qual modelo você está usando?",
+            "tchau",
+        ]
+        restantes = list(falas)
+        real_reg = claps.Memoria.registrar
+
+        def registrar(self_, pergunta, resposta):
+            registradas.append((pergunta, resposta))
+            return real_reg(self_, pergunta, resposta)
+
+        conv = mock.Mock(side_effect=AssertionError("conversar não deveria ser chamado"))
+        conv_stream = mock.Mock(side_effect=AssertionError("conversar_stream não deveria ser chamado"))
+        saida = io.StringIO()
+        with mock.patch.multiple(
+            sessao_voz.cliente_llm, _PROVEDOR="gemini", _CLAUDE=claude,
+            _NUVEM=nuvem, _SO_NUVEM=False,
+        ), mock.patch.object(claps.Memoria, "registrar", registrar), \
+                trocar("Microfone", lambda c: MicrofoneFalso(c, ritmo=0.05)), \
+                trocar("tocar_bipe", lambda c: None), \
+                trocar("transcrever", lambda _c, _w: {"text": restantes.pop(0) if restantes else "tchau",
+                                                      "language": "pt", "confidence": 1.0}), \
+                trocar("conversar", conv), \
+                trocar("conversar_stream", conv_stream), \
+                trocar("fone_conectado", lambda: False), \
+                contextlib.redirect_stdout(saida):
+            claps.executar_sessao(self.cfg, voz=voz, tela=None)
+            self.assertEqual(sessao_voz.cliente_llm._PROVEDOR, "local")
+
+        conv.assert_not_called()
+        conv_stream.assert_not_called()
+        self.assertEqual(registradas, [])
+        self.assertIn("turno: provedor", saida.getvalue())
+        self.assertEqual(voz.falas[:5], [
+            "Certo, senhor, agora converso pelo Claude.",
+            "Estou usando o Claude, senhor.",
+            "Certo, senhor, agora converso pelo Gemini.",
+            "Certo, senhor, agora uso só o modelo local.",
+            "Estou usando o modelo local, senhor.",
+        ])
+        self.assertLess(
+            eventos.index(("aquecer",)),
+            eventos.index(("voz", "Certo, senhor, agora converso pelo Claude.")),
+        )
+
+    def test_troca_recusada_mantem_o_provedor(self):
+        nuvem = mock.Mock(modelo="gemini-teste")
+        voz = _VozStreamingFalsa()
+        restantes = ["usa o Claude", "qual modelo você está usando?", "tchau"]
+        conv = mock.Mock(side_effect=AssertionError("conversar não deveria ser chamado"))
+        conv_stream = mock.Mock(side_effect=AssertionError("conversar_stream não deveria ser chamado"))
+        saida = io.StringIO()
+        with mock.patch.multiple(
+            sessao_voz.cliente_llm, _PROVEDOR="gemini", _CLAUDE=None,
+            _NUVEM=nuvem, _SO_NUVEM=False,
+        ), trocar("Microfone", lambda c: MicrofoneFalso(c, ritmo=0.05)), \
+                trocar("tocar_bipe", lambda c: None), \
+                trocar("transcrever", lambda _c, _w: {"text": restantes.pop(0) if restantes else "tchau",
+                                                      "language": "pt", "confidence": 1.0}), \
+                trocar("conversar", conv), \
+                trocar("conversar_stream", conv_stream), \
+                trocar("fone_conectado", lambda: False), \
+                contextlib.redirect_stdout(saida):
+            claps.executar_sessao(self.cfg, voz=voz, tela=None)
+            self.assertEqual(sessao_voz.cliente_llm._PROVEDOR, "gemini")
+
+        conv.assert_not_called()
+        conv_stream.assert_not_called()
+        self.assertEqual(voz.falas[:2], [
+            "Esse modelo não está disponível agora, senhor.",
+            "Estou usando o Gemini, senhor.",
+        ])
+
+    def test_sessao_aquece_e_encerra(self):
+        eventos: list[str] = []
+        claude = mock.Mock(modelo="sonnet")
+        claude.disponivel.return_value = True
+
+        def criar_mic(c):
+            m = MicrofoneFalso(c, ritmo=0.05)
+            fechar_real = m.fechar
+
+            def fechar_com_log():
+                fechar_real()
+                eventos.append("mic_fechar")
+
+            m.fechar = fechar_com_log
+            return m
+
+        # 1) Sessão normal: aquece no início, encerra no fim depois de fechar o microfone
+        with mock.patch.multiple(
+            sessao_voz.cliente_llm, _PROVEDOR="claude", _CLAUDE=claude,
+            _NUVEM=None, _SO_NUVEM=False,
+        ), mock.patch.object(
+            sessao_voz.cliente_llm, "aquecer_claude", side_effect=lambda: eventos.append("aquecer")
+        ) as aq, mock.patch.object(
+            sessao_voz.cliente_llm, "encerrar_claude", side_effect=lambda: eventos.append("encerrar")
+        ) as enc, trocar("Microfone", criar_mic), \
+                trocar("tocar_bipe", lambda c: None), \
+                trocar("transcrever", lambda _c, _w: (eventos.append("stt"),
+                                                      {"text": "tchau", "language": "pt", "confidence": 1.0})[1]), \
+                trocar("fone_conectado", lambda: False), \
+                contextlib.redirect_stdout(io.StringIO()):
+            claps.executar_sessao(self.cfg, voz=None, tela=None)
+
+        aq.assert_called_once()
+        enc.assert_called_once()
+        self.assertEqual(eventos, ["aquecer", "stt", "mic_fechar", "encerrar"])
+
+        # 2) Exceção no meio da sessão: ainda encerra depois de fechar o microfone
+        eventos.clear()
+        with mock.patch.multiple(
+            sessao_voz.cliente_llm, _PROVEDOR="claude", _CLAUDE=claude,
+            _NUVEM=None, _SO_NUVEM=False,
+        ), mock.patch.object(
+            sessao_voz.cliente_llm, "aquecer_claude", side_effect=lambda: eventos.append("aquecer")
+        ) as aq2, mock.patch.object(
+            sessao_voz.cliente_llm, "encerrar_claude", side_effect=lambda: eventos.append("encerrar")
+        ) as enc2, trocar("Microfone", criar_mic), \
+                trocar("tocar_bipe", lambda c: None), \
+                trocar("transcrever", mock.Mock(side_effect=RuntimeError("falha no meio"))), \
+                trocar("fone_conectado", lambda: False), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "falha no meio"):
+                claps.executar_sessao(self.cfg, voz=None, tela=None)
+
+        aq2.assert_called_once()
+        enc2.assert_called_once()
+        self.assertEqual(eventos, ["aquecer", "mic_fechar", "encerrar"])
+
+
 if __name__ == "__main__":
     unittest.main()

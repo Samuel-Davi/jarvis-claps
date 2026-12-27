@@ -222,6 +222,43 @@ def pergunta_status(texto) -> str | None:
 
 
 # ---------------------------------------------------------------------------
+# Troca de provedor de LLM por voz: "usa o Claude", "qual modelo você está usando?"
+# ---------------------------------------------------------------------------
+
+_LLM_NOMES = {
+    "claude": r"(?:claude|claud|clode|cloud|claudio)",
+    "gemini": r"(?:gemini|gemine|jemini|geminai)",
+    "local": r"(?:(?:modelo )?local|qwen)",
+}
+_LLM_VERBO = (
+    r"(?:usa|use|usar|troca|troque|trocar|muda|mude|mudar|volta|volte|voltar)"
+    r"(?: (?:para|pra|pro|por|a|ao))?(?: (?:o|a))?(?: modelo)? "
+)
+_LLM_TROCA = tuple(
+    (nome, re.compile(_LLM_VERBO + padrao)) for nome, padrao in _LLM_NOMES.items()
+)
+_LLM_QUAL = re.compile(
+    r"(?:qual|que) (?:modelo|ia|inteligencia)(?: (?:e que )?(?:voce|tu))?"
+    r"(?: (?:esta|ta))? (?:usando|usa)"
+)
+
+
+def pedido_llm(texto) -> str | None:
+    """"claude", "gemini", "local", "qual" ou None. A fala inteira tem de ser o
+    pedido (mesma limpeza de pergunta_status): frases comuns não casam."""
+    if not isinstance(texto, str):
+        return None
+    t = _STATUS_PONTUACAO.sub(" ", _sem_acentos(texto))
+    t = _STATUS_BORDAS.sub("", " ".join(t.split()))
+    if _LLM_QUAL.fullmatch(t):
+        return "qual"
+    for nome, padrao in _LLM_TROCA:
+        if padrao.fullmatch(t):
+            return nome
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Pesquisa
 # ---------------------------------------------------------------------------
 

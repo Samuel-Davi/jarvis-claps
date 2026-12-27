@@ -68,8 +68,8 @@ def definir_provedor(nome: str) -> bool:
 
 
 def aquecer_claude() -> None:
-    """Abre o processo de reserva do Claude só quando ele é o provedor ativo e está disponível."""
-    if _PROVEDOR == "claude" and _CLAUDE is not None and _CLAUDE.disponivel():
+    """Marca a sessão aberta e abre a reserva do Claude quando ele é o provedor ativo."""
+    if _PROVEDOR == "claude" and _CLAUDE is not None:
         _CLAUDE.aquecer()
 
 
@@ -312,7 +312,8 @@ def carregar_stt(cfg: dict, verboso: bool) -> None:
             print("  STT: servidor (/v1/speech/transcribe)")
         return
     from jarvis_claps.audio.stt_local import TranscritorLocal
-    pre_carregar = _NUVEM is None or cfg.get("llm_nuvem", {}).get("pre_carregar_local", True)
+    pre_carregar = (_PROVEDOR == "local" or _NUVEM is None
+                    or cfg.get("llm_nuvem", {}).get("pre_carregar_local", True))
     if cfg["stt"].get("device", "cpu") == "cuda" and pre_carregar:
         # O LLM vai para a GPU antes do Whisper: se o Whisper ocupar a memória primeiro, o
         # Ollama põe parte do LLM na CPU (medido: ~21%, metade da velocidade).

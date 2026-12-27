@@ -1,15 +1,26 @@
 """Escolha do provedor em cliente_llm: Claude, Gemini e local, tudo com mocks."""
 
+import contextlib
+import io
+import os
 import sys
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
 PASTA = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PASTA / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from jarvis_claps import cli as claps  # noqa: E402
+from jarvis_claps.acoes import acoes  # noqa: E402
+from jarvis_claps.integracoes import routinely  # noqa: E402
+from jarvis_claps.llm import claude_cli  # noqa: E402
 from jarvis_claps.llm import cliente_llm  # noqa: E402
 from jarvis_claps.llm import llm_nuvem  # noqa: E402
+from jarvis_claps.llm import rag_fts  # noqa: E402
+from microfone_falso import trocar  # noqa: E402
 
 CFG = {
     "servidor": {
@@ -232,6 +243,107 @@ class TestProvedor(unittest.TestCase):
             self.assertTrue(cliente_llm.definir_provedor("gemini"))
             self.assertEqual(cliente_llm._PROVEDOR, "gemini")
             claude_ok.encerrar.assert_called_once()
+
+    def test_aquecer_em_pausa_marca_a_sessao(self):
+        claude = _claude_mock(lambda p: iter(()), disponivel=False)
+        with mock.patch.multiple(cliente_llm, _PROVEDOR="claude", _CLAUDE=claude):
+            cliente_llm.aquecer_claude()
+        claude.aquecer.assert_called_once()
+
+    def test_provedor_local_pre_carrega_o_llm(self):
+        cfg_stt = {
+            **CFG,
+            "stt": {"backend": "local", "device": "cuda"},
+            "llm_nuvem": {"ativo": True, "pre_carregar_local": False},
+        }
+        nuvem = _nuvem_mock()
+        stt_mod = types.SimpleNamespace(TranscritorLocal=mock.Mock(return_value=mock.Mock()))
+        with mock.patch.dict(sys.modules, {"jarvis_claps.audio.stt_local": stt_mod}), \
+                mock.patch.multiple(cliente_llm, _NUVEM=nuvem, _TRANSCRITOR=None,
+                                    _PROVEDOR="local"), \
+                mock.patch.object(cliente_llm, "conversar", return_value="ok") as conv:
+            cliente_llm.carregar_stt(cfg_stt, verboso=False)
+        conv.assert_called_once_with(cfg_stt, "Responda só: ok.", so_local=True)
+
+        with mock.patch.dict(sys.modules, {"jarvis_claps.audio.stt_local": stt_mod}), \
+                mock.patch.multiple(cliente_llm, _NUVEM=nuvem, _TRANSCRITOR=None,
+                                    _PROVEDOR="gemini"), \
+                mock.patch.object(cliente_llm, "conversar", return_value="ok") as conv:
+            cliente_llm.carregar_stt(cfg_stt, verboso=False)
+        conv.assert_not_called()
+
+    def test_main_local_nao_anuncia_gemini(self):
+        nuvem = mock.Mock(modelo="gemini-teste")
+        cfg = {
+            "servidor": {"fuso": "", "modelo": "qwen3.5:4b"},
+            "sessao": {"ativo": False},
+            "llm": {"provedor": "local"},
+        }
+        env = {k: v for k, v in os.environ.items() if k != "JARVIS_SO_NUVEM"}
+        saida = io.StringIO()
+        with mock.patch.multiple(
+            cliente_llm, _NUVEM=None, _CLAUDE=None, _PROVEDOR="gemini",
+            _ROUTINELY=None, _SO_NUVEM=False, _ULTIMO_LLM="",
+        ), mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(sys, "argv", ["claps.py", "--sem-tela"]), \
+                mock.patch.object(claps.signal, "signal"), \
+                mock.patch.object(claps.shutil, "which", return_value="/usr/bin/x"), \
+                mock.patch.object(llm_nuvem, "cliente", return_value=nuvem), \
+                mock.patch.object(claude_cli, "cliente", return_value=None), \
+                mock.patch.object(routinely, "cliente", return_value=None), \
+                mock.patch.object(rag_fts, "iniciar_indexacao", return_value=None), \
+                trocar("carregar_config", return_value=cfg), \
+                trocar("testar_servidor", return_value=True), \
+                trocar("carregar_stt", return_value=None), \
+                trocar("carregar_voz", return_value=None), \
+                trocar("modo_escuta", return_value=None), \
+                contextlib.redirect_stdout(saida):
+            claps.main()
+            self.assertEqual(cliente_llm._PROVEDOR, "local")
+        texto = saida.getvalue()
+        self.assertIn("  LLM: qwen3.5:4b local (nada vai à nuvem)", texto)
+        self.assertNotIn("Gemini", texto)
+
+
+class TestPedidoLLM(unittest.TestCase):
+    def test_pedido_llm_positivos(self):
+        casos = [
+            ("Jarvis, usa o Claude", "claude"),
+            ("muda pro Gemini", "gemini"),
+            ("volta para o Claude", "claude"),
+            ("usa o modelo local", "local"),
+            ("troca pro cloud", "claude"),
+            ("qual modelo você está usando?", "qual"),
+            ("troca pro qwen", "local"),
+            ("usa o geminai", "gemini"),
+            ("que IA você tá usando", "qual"),
+        ]
+        for frase, esperado in casos:
+            self.assertEqual(acoes.pedido_llm(frase), esperado, frase)
+
+    def test_pedido_llm_negativos(self):
+        casos = [
+            "não usa o Claude",
+            "usa o Claude pra me explicar DNS",
+            "uso do Claude",
+            "quanto custa o Claude",
+            "abre o Claude",
+            "muda a música",
+            "volta a música",
+            "",
+            None,
+            3,
+            b"usa o claude",
+        ]
+        for entrada in casos:
+            self.assertIsNone(acoes.pedido_llm(entrada), repr(entrada))
+
+    def test_frases_do_eval_do_roteador_nao_casam(self):
+        sys.path.insert(0, str(PASTA / "evals"))
+        import eval_roteador  # só leitura dos casos
+        for _grupo, entrada, _esp in eval_roteador.CASOS:
+            texto = entrada.get("text", "") if isinstance(entrada, dict) else entrada
+            self.assertIsNone(acoes.pedido_llm(texto), texto)
 
 
 if __name__ == "__main__":

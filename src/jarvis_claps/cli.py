@@ -300,6 +300,8 @@ def main() -> None:
                 cliente_llm._PROVEDOR = fallback
             if cliente_llm._SO_NUVEM:
                 print(f"  LLM: Gemini {cliente_llm._NUVEM.modelo} (sem reserva local)")
+            elif cliente_llm._PROVEDOR == "local":
+                print(f"  LLM: {cfg['servidor']['modelo']} local (nada vai à nuvem)")
             elif cliente_llm._NUVEM is not None:
                 print(f"  LLM: Gemini {cliente_llm._NUVEM.modelo} (reserva: {cfg['servidor']['modelo']} local)")
             if cliente_llm._PROVEDOR == "claude" and cliente_llm._CLAUDE is not None:

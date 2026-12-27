@@ -853,6 +853,31 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
                 mostrar_turno(medidas, voz)
             ultimo[0] = time.monotonic()
             return False
+        llm_ped = acoes.pedido_llm(texto)
+        if llm_ped is not None:
+            print("  turno: provedor")
+            medidas["sem_llm"] = "provedor"
+            medidas["t_resposta"] = time.monotonic()
+            if llm_ped == "qual":
+                rotulos = {"claude": "o Claude", "gemini": "o Gemini", "local": "o modelo local"}
+                rotulo = rotulos.get(cliente_llm._PROVEDOR, cliente_llm._PROVEDOR)
+                fala_llm = f"Estou usando {rotulo}, senhor."
+            elif cliente_llm.definir_provedor(llm_ped):
+                if llm_ped == "claude":
+                    cliente_llm.aquecer_claude()
+                falas_troca = {
+                    "claude": "Certo, senhor, agora converso pelo Claude.",
+                    "gemini": "Certo, senhor, agora converso pelo Gemini.",
+                    "local": "Certo, senhor, agora uso só o modelo local.",
+                }
+                fala_llm = falas_troca[llm_ped]
+            else:
+                fala_llm = "Esse modelo não está disponível agora, senhor."
+            dizer(fala_llm)
+            if verboso:
+                mostrar_turno(medidas, voz)
+            ultimo[0] = time.monotonic()
+            return False
         resolvido_e = resolver_energia(texto)
         if resolvido_e is not None:
             categoria_e, fala_e, agendar_e = resolvido_e
@@ -1072,6 +1097,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
     # Microfone interno (sem fone): limiar próprio para encerrar/interromper por palmas.
     det.limiar = limiar_palmas(cfg, getattr(mic, "mic", None))
     try:
+        cliente_llm.aquecer_claude()
         encerrar = False
         if pedido_inicial:
             ultimo[0] = time.monotonic()
@@ -1168,6 +1194,7 @@ def executar_sessao(cfg: dict, voz: "Voz | None", tela: "Tela | None",
             encerrar = processar_texto(texto, medidas)
     finally:
         mic.fechar()
+        cliente_llm.encerrar_claude()
         if lemb_local and repo_lemb is not None:
             repo_lemb.fechar()
         if verboso and mic.perdidos_fila:
