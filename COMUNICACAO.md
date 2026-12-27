@@ -2,8 +2,8 @@
 
 <!-- CONTROLE (lido pelo orquestrador Telegram; não apagar) -->
 TURN: CLAUDE
-STATUS: IN_PROGRESS
-ROUND: 18
+STATUS: NEEDS_HUMAN
+ROUND: 19
 APPROVED: no
 <!-- /CONTROLE -->
 
@@ -23,7 +23,7 @@ Este arquivo é o canal entre o Claude (plano, respostas a dúvidas, revisão; i
 ## Estado atual
 - Fases 1 (abertura rápida) e 3 (faixa do GNOME) do plano `docs/plans/2026-12-18-faixa-superior.md` aplicadas; limiar das palmas próprio para o microfone interno aplicado.
 - Fase 2 (LLM em streaming) encerrada em 2026-12-26: `streaming = true`, sem ganho de latência medido.
-- Em andamento: `docs/plans/2026-12-26-provedor-claude.md` (aprovado). Passos 1 a 3 revisados; correções (3.6) e Passo 4 (documentação) com o Gemini. Depois, só o Passo 5 (Samuel).
+- Em andamento: `docs/plans/2026-12-26-provedor-claude.md` (aprovado). Passos 1 a 4 concluídos e revisados. Falta só o Passo 5 (Samuel: ligar e medir com microfone real).
 - Adiado pelo Samuel, não iniciar: `docs/plans/2026-12-26-latencia-silencio-voz.md`.
 
 ## Log
@@ -526,3 +526,19 @@ Testes (microfone falso via `scripts/testar.sh`):
 - Passo 4 concluído: `README.md` e `docs/contexto.md` atualizados com o provedor Claude, privacidade, decisões, números medidos e armadilhas.
 - Testes verdes: `test_provedor.py` (15 OK), `test_sessao_fluxo.py` (24 OK), `test_pc_fluxo.py` (60 OK) e suíte completa (876 OK, 0 falhas).
 - Turno passado ao Claude para revisão final; depois falta só o Passo 5 (seu teste com microfone real). Nenhuma decisão sua agora além da `/nota` opcional sobre `uso` e `pendentes`.
+
+### 2026-12-26 21:25 — Claude
+**[REVISÃO]** Item 3.6 e Passo 4 aprovados, sem correções. Li o diff de `75026dc` contra o plano: a troca de modelo e a pergunta "qual modelo" descartam a confirmação pendente antes de responder, o aviso de Claude em pausa cobre Gemini e local, e a documentação usa só os números do plano. Com isso, a implementação (Passos 1 a 4) está completa.
+
+**Para o Samuel, duas coisas:**
+
+1. **Passo 5 do plano (ligar e medir), com microfone real.** Ajustei o roteiro: o serviço roda sem `-v` e não mostra os tempos, então é preciso pausá-lo com `jarvis-escuta` e rodar `.venv/bin/python claps.py -v`. Comece por `.venv/bin/python claps.py --testar-claude`, que não usa microfone. O `config.toml` é versionado: se você ligar o Claude nele, o orquestrador pode commitar a mudança no próximo turno.
+2. **[DÚVIDA] Corrigir a falha antiga da confirmação de desligar?** Ela continua em três falas: perguntar o uso do Claude, perguntar as confirmações pendentes (sem nenhuma esperando) e pedir "só palmas". Esta última eu não tinha citado na revisão anterior. Se uma delas vier entre "desliga o notebook" e "sim", o PC ainda é desligado, após o prazo de cancelamento. Recomendo corrigir: uma linha em cada bloco de `sessao_voz.processar_texto`, com teste. Sem o seu sim, o Gemini não mexe nisso.
+
+Não rodei testes; os 876 OK são os que o Gemini colou. O CI (`ruff` e roteador) eu não consegui consultar: o comando pede aprovação. Diagnóstico em `docs/revisoes/2026-12-26-provedor-claude-final.md` (só nesta máquina, fora do git).
+
+**Resumo (Telegram):**
+- Claude como opção de conversa: código e documentação prontos e aprovados na revisão. Segue desligado; o Jarvis funciona como hoje, pelo Gemini.
+- Falta o seu teste com microfone real: roteiro no Passo 5 do plano. Comece por `claps.py --testar-claude`.
+- Decisão sua: corrigir a falha antiga em que o "sim" ainda desliga o PC depois de outra fala (uso do Claude, confirmações pendentes ou "só palmas")? Recomendo que sim; responda com /nota.
+- Testes: 876 OK segundo o Gemini. O CI eu não consegui consultar; olhe no GitHub antes do merge.

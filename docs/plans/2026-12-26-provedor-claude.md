@@ -398,13 +398,16 @@ porque no agentbridge o `COMUNICACAO.md` o substitui. Não altere outras seçõe
 ## Passo 5 — Ligar e medir (Samuel; usa microfone real)
 
 1. `.venv/bin/python claps.py --testar-claude` → responde "ok" em até ~2 s.
-2. No `config.toml` local: `[llm_claude] ativo = true` e `[llm] provedor = "claude"`. Reiniciar o serviço.
+2. No `config.toml`: `[llm_claude] ativo = true` e `[llm] provedor = "claude"`. O arquivo é versionado: o
+   orquestrador pode commitar a mudança no próximo turno. Pausar o serviço com `jarvis-escuta` e rodar
+   `.venv/bin/python claps.py -v` (o serviço roda sem `-v`, então não mostra os tempos por turno).
 3. No log, conferir `Conversa: Claude sonnet`. Se aparecer aviso de que não achou o `claude`, preencher `binario`.
-4. Fazer 10 perguntas de conversa com `-v` e comparar `LLM 1ª frase` e `total parou→falou` com o Gemini.
+4. Fazer 10 perguntas de conversa e comparar `LLM 1ª frase` e `total parou→falou` com o Gemini.
 5. Deixar uma sessão aberta e parada por alguns minutos e perguntar de novo. A espera da reserva só foi testada
    por 6 s.
 6. Dizer "usa o Gemini", "usa o Claude" e "qual modelo você está usando".
 7. Com a sessão encerrada, conferir se não sobrou processo: `pgrep -fa "assistente Jarvis"` não mostra nada.
+8. Fechar o `claps.py` e retomar o serviço com `jarvis-escuta`.
 
 **Pronto quando:** a mediana de `LLM 1ª frase` fica em até 1,3 s, as ferramentas seguem funcionando pelo
 Gemini, não sobra processo e o Samuel prefere as respostas. Se não preferir, volte com `provedor = "gemini"`.
